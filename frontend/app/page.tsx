@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import ProfileSection from "./profile-section";
 
 type Branding = {
   display_name: string;
@@ -92,6 +93,9 @@ export default function Home() {
             />
             <span>Backend {statusLabel}</span>
           </div>
+          <a className="profile-link rounded-lg border px-4 py-2" href="#profile">
+            Profile
+          </a>
         </header>
 
         <section className="hero-panel mt-16 rounded-2xl border p-8 md:mt-24 md:p-14">
@@ -125,24 +129,26 @@ export default function Home() {
         >
           <article className="info-panel rounded-2xl border p-6 md:p-8">
             <p className="eyebrow">Development phase</p>
-            <h2 className="mt-5 text-xl font-medium">M0.5 · Foundations</h2>
+            <h2 className="mt-5 text-xl font-medium">M1.1 · Personal profile</h2>
             <p className="supporting-text mt-3">
-              Establishing the local API and interface.
+              Store and review profile details locally.
             </p>
           </article>
           <article className="info-panel rounded-2xl border p-6 md:p-8">
             <p className="eyebrow">System scope</p>
             <h2 className="mt-5 text-xl font-medium">
-              Career features are not implemented
+              Career automation is not implemented
             </h2>
             <p className="supporting-text mt-3">
-              Job discovery, applications, and AI assistance are future work.
+              Job discovery, application preparation, and AI assistance are future work.
             </p>
           </article>
         </section>
 
+        <ProfileSection backendUrl={backendUrl} />
+
         <footer className="supporting-text mt-10 border-t pt-5">
-          Local development · No external services connected
+          Local development · Profile data stays on this device
         </footer>
       </div>
     </main>

@@ -6,9 +6,9 @@ FRIDAY (`career-agent`) is a personal-first project for career research and appl
 
 ## Status
 
-**M0.5 — Backend and frontend foundations: completed.**
+**M1.1 — Personal profile and secure local storage: implemented.**
 
-The local FastAPI backend and Next.js dashboard currently provide health and public branding only. Job discovery, applications, AI assistance, and other career features are future work.
+The local app stores professional details and career preferences in SQLite, and encrypts private profile details in a separate vault. Job discovery, application preparation, and AI assistance are future work.
 
 ## Local development (Windows PowerShell)
 
@@ -25,7 +25,21 @@ Install the frontend dependencies from the lockfile:
 npm.cmd --prefix frontend ci
 ```
 
-Start the backend in one PowerShell window:
+Before starting the backend, create a local authorization token in its PowerShell window. Copy it to the clipboard to enter it in the Profile section when updating private details:
+
+```powershell
+$bytes = New-Object byte[] 32
+$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+$rng.GetBytes($bytes)
+$env:FRIDAY_PROFILE_TOKEN = [Convert]::ToBase64String($bytes)
+$rng.Dispose()
+Set-Clipboard -Value $env:FRIDAY_PROFILE_TOKEN
+```
+
+The token remains in that PowerShell process and is not stored by the frontend. Close the window to clear the process environment.
+After pasting the token into the Profile section, clear the clipboard with `Set-Clipboard -Value ''`.
+
+Start the backend in that window:
 
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
@@ -37,7 +51,7 @@ Start the frontend in another:
 npm.cmd --prefix frontend run dev
 ```
 
-The frontend uses `http://127.0.0.1:8000` by default. To override it for the frontend process, set the public URL before starting Next.js:
+Open `http://127.0.0.1:3000`. The frontend uses `http://127.0.0.1:8000` by default. To override it for the frontend process, set the public URL before starting Next.js:
 
 ```powershell
 $env:NEXT_PUBLIC_BACKEND_URL = "http://127.0.0.1:8000"
@@ -50,6 +64,12 @@ Run backend tests, frontend type checking, and the production build:
 npm.cmd --prefix frontend run typecheck
 npm.cmd --prefix frontend run build
 ```
+
+## Profile data
+
+The database is stored at `data\profile.sqlite3`. Private fields are encrypted with AES-GCM; the encryption key is stored separately at `data\private\vault.key`. On Windows, the key file is protected with DPAPI for the current Windows user. Keep both files in backups. If the key is lost or the original Windows DPAPI context is unavailable, encrypted data cannot be recovered.
+
+This is a local, single-user development system, not production-grade security or multi-user isolation. The profile token protects local sensitive API operations; it does not replace operating-system access controls.
 
 ## Principles
 

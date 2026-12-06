@@ -8,6 +8,7 @@
 | M0.4 — Repository simplification and architecture documentation | Completed |
 | M0.5 — Backend and frontend foundations | Completed |
 | M0.6 — Foundation review | Completed |
+| M1.1 — Personal profile and secure vault | Completed |
 
 ## M0.5 verified results
 
@@ -25,5 +26,15 @@
 - No non-empty secret-like assignments or email addresses were found in the 24 reviewable project files. `.env.example` contains blank credential placeholders; ignored environment files and generated dependency/build directories remain excluded by Git rules.
 - Storage measured: `.venv` 43.42 MiB; `frontend/node_modules` 386.59 MiB; `frontend/.next` 64.76 MiB; source/config/docs/lockfiles 98,549 bytes (0.09 MiB); total project contents excluding `.git` 494.99 MiB.
 - README PowerShell commands were reviewed and the documented frontend type-check command succeeded from the repository root. Only the FRIDAY development servers were stopped after verification.
+
+## M1.1 verified results
+
+- Added a versioned SQLite profile store under ignored `data/`. Professional details and preferences are stored separately from encrypted personal and application information. Profile fields use Pydantic validation, partial updates, confirmation metadata, and explicit unknown results for missing or unapproved answers.
+- Added AES-GCM encryption with a separate generated key file. On Windows, DPAPI protects that key for the current Windows user. Sensitive updates and profile deletion require a local bearer token; normal profile responses contain no sensitive values.
+- Added a Profile section for editing professional details and career preferences, updating private details without displaying stored values, and explicitly confirming entered information. The token is held in component memory only and cleared after submission.
+- Backend tests: 22 passed. `pip check`, frontend type checking, and the production build passed.
+- Local integration testing verified health, branding, profile creation and updates, encrypted private-data storage, exclusion of private values from ordinary responses, and the frontend's connected, disconnected, and retry states. Browser tests used synthetic data; temporary integration data was removed and both test servers were stopped.
+- Current storage: `.venv` 55.90 MiB; `frontend/node_modules` 386.59 MiB; `frontend/.next` 66.41 MiB; source and configuration 0.27 MiB; total project contents excluding `.git` 509.30 MiB.
+- This remains a local single-user development system. Losing the vault key or access to the original Windows DPAPI context makes encrypted information unrecoverable; it is not production-grade security or multi-user isolation.
 
 This file records milestone status only; it does not define requirements for pending work.
