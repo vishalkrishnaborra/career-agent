@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import ProfileSection from "./profile-section";
 import DocumentsSection from "./documents-section";
 import KnowledgeSection from "./knowledge-section";
+import OnboardingSection from "./onboarding-section";
 
 type Branding = {
   display_name: string;
@@ -139,9 +140,9 @@ export default function Home() {
         >
           <article className="info-panel rounded-2xl border p-6 md:p-8">
             <p className="eyebrow">Development phase</p>
-            <h2 className="mt-5 text-xl font-medium">M1.3 · Knowledge Base</h2>
+            <h2 className="mt-5 text-xl font-medium">M1.4 · Onboarding and Validation</h2>
             <p className="supporting-text mt-3">
-              Manage professional information, proficiency, confirmation and evidence.
+              Guided profile setup, completeness tracking, and validation review.
             </p>
           </article>
           <article className="info-panel rounded-2xl border p-6 md:p-8">
@@ -155,6 +156,7 @@ export default function Home() {
           </article>
         </section>
 
+        <OnboardingSection backendUrl={backendUrl} />
         <ProfileSection backendUrl={backendUrl} />
         <DocumentsSection backendUrl={backendUrl} />
         <KnowledgeSection backendUrl={backendUrl} />

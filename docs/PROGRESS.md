@@ -59,4 +59,13 @@
 - No dependencies were added. Retrieval is deterministic; embeddings, semantic search, AI calls, GitHub integrations and cloud processing are not included.
 - This remains a local single-user development system, not production-grade security or multi-user isolation.
 
+## M1.4 verified results
+
+- Added guided onboarding with saved step progress, optional-field skips, and links to the existing Profile, Knowledge Base, and Documents editors. Added country of residence and employment types to the Profile editor.
+- Final confirmation checks required profile information, confirmation of professional entries, and review of extracted document candidates. It identifies conflicts with confirmed profile values using the same rule as document approval. Profile edits invalidate final confirmation, and profile deletion clears onboarding progress.
+- The local bearer token protects onboarding. Review responses are marked no-store and omit private profile values and raw document candidate values. Existing Windows DPAPI-backed vault encryption remains in use. The app is for a single local user, with loopback HTTP and operating-system access controls.
+- The full backend suite passed with 60 tests. Frontend type checking, the production build, and `pip check` passed. The npm audit reported zero vulnerabilities, and OSV returned no advisories for 31 installed Python distributions.
+- A local production browser and HTTP check verified private profile entry, progress after reload, the qualification gate, final confirmation, session locking, and CORS. Tests used synthetic data.
+- No dependencies or paid services were added.
+
 This file records milestone status only; it does not define requirements for pending work.

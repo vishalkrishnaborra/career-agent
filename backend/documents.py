@@ -173,6 +173,17 @@ def _json_bytes(value: Any) -> bytes:
     ).encode("utf-8")
 
 
+def conflicts_with_confirmed_value(
+    path: str, proposed: Any, current: Any, confirmed: list[str]
+) -> bool:
+    return (
+        (path == "professional.summary" or path.startswith("professional.links."))
+        and current is not None
+        and str(current) != proposed
+        and any(_paths_overlap(existing, path) for existing in confirmed)
+    )
+
+
 def _matching_index(values: list[dict[str, Any]], candidate: dict[str, Any]) -> int | None:
     candidate_data = {key: value for key, value in candidate.items() if key != "provenance"}
     serialized = _json_bytes(candidate_data)
@@ -263,9 +274,8 @@ def _approve_candidate(
             link_name = path.rpartition(".")[2]
             links = profile.professional.links
             current_value = getattr(links, link_name)
-            if current_value is not None and str(current_value) != value:
-                if any(_paths_overlap(existing, path) for existing in public_confirmed):
-                    raise DocumentConflictError()
+            if conflicts_with_confirmed_value(path, value, current_value, public_confirmed):
+                raise DocumentConflictError()
             updated_links = links.model_copy(
                 update={
                     link_name: value,
@@ -291,9 +301,7 @@ def _approve_candidate(
             if not isinstance(value, str):
                 raise DocumentConflictError()
             current = profile.professional.summary
-            if current is not None and current != value and any(
-                _paths_overlap(existing, path) for existing in public_confirmed
-            ):
+            if conflicts_with_confirmed_value(path, value, current, public_confirmed):
                 raise DocumentConflictError()
             provenance = _with_document_evidence(
                 profile.professional.summary_provenance, candidate.document_id
@@ -760,6 +768,20 @@ class DocumentStore:
 
     def list_candidates(self, document_id: str) -> list[DocumentCandidate]:
         return self._decode_candidates(self._get_row(document_id))
+
+    @contextmanager
+    def pending_candidates(self) -> Generator[list[DocumentCandidate], None, None]:
+        with self._connection() as connection:
+            connection.execute("BEGIN")
+            rows = connection.execute(
+                "SELECT document_id, candidates_ciphertext FROM documents ORDER BY uploaded_at DESC"
+            ).fetchall()
+            yield [
+                candidate
+                for row in rows
+                for candidate in self._decode_candidates(row)
+                if candidate.status == "pending"
+            ]
 
     def review_candidate(
         self,

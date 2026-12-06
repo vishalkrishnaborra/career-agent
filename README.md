@@ -8,7 +8,7 @@ FRIDAY (`career-agent`) is a personal-first project for career research and appl
 
 **M1.3 — Professional knowledge base: implemented.**
 
-The local app stores profile and career information in SQLite, protects private profile details with encryption, and supports protected document uploads with deterministic text extraction. Its knowledge base organizes professional details with confirmation state and evidence references. Document-derived facts remain candidates until reviewed. Job discovery, application preparation, and AI assistance are future work.
+The local app stores profile and career information in SQLite, protects private profile details with encryption, and supports protected document uploads with deterministic text extraction. Its knowledge base organizes professional details with confirmation state and evidence references. Guided onboarding saves progress and brings together your profile, knowledge base, and document review. Job discovery, application preparation, and AI assistance are future work.
 
 ## Local development (Windows PowerShell)
 
@@ -25,7 +25,7 @@ Install the frontend dependencies from the lockfile:
 npm.cmd --prefix frontend ci
 ```
 
-Before starting the backend, create a local authorization token in its PowerShell window. Copy it to the clipboard to enter it in Profile when updating private details, or in Documents and Knowledge Base when using those protected sections:
+Before starting the backend, create a local authorization token in its PowerShell window. Copy it to the clipboard for Onboarding, private updates in Profile, Documents, and Knowledge Base:
 
 ```powershell
 $bytes = New-Object byte[] 32
@@ -37,7 +37,7 @@ Set-Clipboard -Value $env:FRIDAY_PROFILE_TOKEN
 ```
 
 The token remains in that PowerShell process and is not stored by the frontend. Close the window to clear the process environment.
-After pasting the token into the Profile section, clear the clipboard with `Set-Clipboard -Value ''`.
+After pasting the token where needed, clear the clipboard with `Set-Clipboard -Value ''`.
 
 Start the backend in that window:
 
@@ -65,6 +65,12 @@ npm.cmd --prefix frontend run typecheck
 npm.cmd --prefix frontend run build
 ```
 
+## Guided onboarding
+
+Open Guided onboarding with your local profile token. Use the links in each step to add private details, enter career preferences, manage professional entries, or review documents. Return to the wizard and select **Refresh review** after changes. Your saved step and skipped fields are restored when you reopen onboarding.
+
+Final confirmation requires a name, email address, country of residence, target roles, employment types, work modes, and at least one professional entry. Confirm professional entries in Knowledge Base and approve or reject any pending document candidates. Uploads and other fields are optional. Profile edits after confirmation require a new final review. Use **Lock onboarding** to clear the wizard's token and review from the current page.
+
 ## Profile and document data
 
 The profile database is stored at `data\profile.sqlite3`. Documents and their metadata are stored under `data\documents\` and `data\documents.sqlite3`. PDF, DOCX, TXT, Markdown and LaTeX source files up to 10 MiB are supported. Text extraction is deterministic; extracted values are candidates and require review before they change the profile. Scanned PDFs have little or no selectable text, and OCR is not included.
@@ -73,7 +79,7 @@ Professional entries use the existing profile database and cover education, skil
 
 Document files, extracted text, filenames and candidate evidence are encrypted with AES-GCM. The profile and document encryption keys are stored separately at `data\private\vault.key` and `data\private\documents.key`. On Windows, each key file is protected with DPAPI for the current Windows user. Back up the complete `data\` directory and retain access to the original Windows account and DPAPI context; losing a key or that context makes the corresponding encrypted data unrecoverable.
 
-This is a local, single-user development system, not production-grade security or multi-user isolation. The profile token protects sensitive profile updates and document and knowledge operations; it does not replace operating-system access controls.
+Run FRIDAY on loopback for a single local user. The profile token protects onboarding, sensitive profile updates, documents, and knowledge operations. The existing public profile endpoints expose professional information and preferences on loopback, and those profile fields are stored in SQLite without vault encryption. Onboarding responses report missing fields and document conflicts without returning private profile values or raw candidate values. Operating-system access controls protect the local files.
 
 ## Principles
 

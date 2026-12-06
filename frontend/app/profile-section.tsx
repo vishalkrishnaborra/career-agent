@@ -6,6 +6,7 @@ import type { FormEvent } from "react";
 type Profile = {
   preferences: {
     target_roles: string[];
+    employment_types: string[];
     preferred_country_weights: Record<string, number>;
     work_modes: Array<"remote" | "hybrid" | "on_site">;
   };
@@ -54,6 +55,7 @@ function isProfile(value: unknown): value is Profile {
   return (
     isRecord(preferences) &&
     isStringArray(preferences.target_roles) &&
+    isStringArray(preferences.employment_types) &&
     isCountryWeights(preferences.preferred_country_weights) &&
     isWorkModes(preferences.work_modes) &&
     isStringArray(value.confirmed_fields) &&
@@ -141,6 +143,7 @@ export default function ProfileSection({ backendUrl }: ProfileSectionProps) {
   const [status, setStatus] = useState<ProfileStatus>("loading");
   const [profileRefresh, setProfileRefresh] = useState(0);
   const [targetRoles, setTargetRoles] = useState("");
+  const [employmentTypes, setEmploymentTypes] = useState("");
   const [countryWeights, setCountryWeights] = useState("");
   const [workModes, setWorkModes] = useState<WorkMode[]>([]);
   const [confirmRoles, setConfirmRoles] = useState(false);
@@ -148,6 +151,7 @@ export default function ProfileSection({ backendUrl }: ProfileSectionProps) {
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
+  const [residence, setResidence] = useState("");
   const [authorizationToken, setAuthorizationToken] = useState("");
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
@@ -177,6 +181,7 @@ export default function ProfileSection({ backendUrl }: ProfileSectionProps) {
         if (active) {
           setProfile(data);
           setTargetRoles(data.preferences.target_roles.join(", "));
+          setEmploymentTypes(data.preferences.employment_types.join(", "));
           setCountryWeights(
             formatCountryWeights(data.preferences.preferred_country_weights),
           );
@@ -224,6 +229,9 @@ export default function ProfileSection({ backendUrl }: ProfileSectionProps) {
       if (phone.trim()) {
         personal.phone_numbers = [phone.trim()];
       }
+      if (residence.trim()) {
+        personal.country_of_residence = residence.trim();
+      }
       const hasPersonalUpdate = Object.keys(personal).length > 0;
       if (hasPersonalUpdate && authorizationToken.trim().length < 32) {
         throw new Error("Enter the local profile token to update private details.");
@@ -236,6 +244,7 @@ export default function ProfileSection({ backendUrl }: ProfileSectionProps) {
       const publicPayload = {
         preferences: {
           target_roles: roles,
+          employment_types: listFromText(employmentTypes),
           preferred_country_weights: countries,
           work_modes: workModes,
         },
@@ -296,6 +305,7 @@ export default function ProfileSection({ backendUrl }: ProfileSectionProps) {
         setFullName("");
         setEmail("");
         setPhone("");
+        setResidence("");
         setAuthorizationToken("");
         setConfirmPersonalDetails(false);
       }
@@ -386,6 +396,16 @@ export default function ProfileSection({ backendUrl }: ProfileSectionProps) {
               </label>
             </div>
 
+            <label className="profile-field block">
+              Employment types, separated by commas
+              <input
+                className="profile-input mt-2 w-full rounded-lg border p-3"
+                placeholder="Full-time, contract"
+                value={employmentTypes}
+                onChange={(event) => setEmploymentTypes(event.target.value)}
+              />
+            </label>
+
             <fieldset className="space-y-2">
               <legend className="profile-field">Work preferences</legend>
               {(
@@ -420,7 +440,7 @@ export default function ProfileSection({ backendUrl }: ProfileSectionProps) {
               </label>
             </div>
 
-            <div className="border-t pt-6">
+            <div id="profile-private" className="border-t pt-6">
               <h3 className="text-lg font-medium">Private details</h3>
               <p className="supporting-text mt-2">
                 {profile?.has_sensitive_information
@@ -428,7 +448,7 @@ export default function ProfileSection({ backendUrl }: ProfileSectionProps) {
                   : "Private information is encrypted before it is saved."}
                 {" "}Leave fields blank to keep existing values.
               </p>
-              <div className="mt-4 grid gap-4 md:grid-cols-3">
+              <div className="mt-4 grid gap-4 md:grid-cols-2">
                 <label className="profile-field">
                   Full name
                   <input
@@ -456,6 +476,15 @@ export default function ProfileSection({ backendUrl }: ProfileSectionProps) {
                     type="tel"
                     value={phone}
                     onChange={(event) => setPhone(event.target.value)}
+                  />
+                </label>
+                <label className="profile-field">
+                  Country of residence
+                  <input
+                    autoComplete="country-name"
+                    className="profile-input mt-2 w-full rounded-lg border p-3"
+                    value={residence}
+                    onChange={(event) => setResidence(event.target.value)}
                   />
                 </label>
               </div>

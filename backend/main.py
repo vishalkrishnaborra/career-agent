@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Annotated
 from urllib.parse import unquote
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Body, Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -28,6 +28,14 @@ from backend.knowledge import (
     KnowledgeEntry,
     KnowledgeEntryInput,
     KnowledgeError,
+)
+from backend.onboarding import (
+    FinalConfirmation,
+    OnboardingError,
+    OnboardingState,
+    OnboardingStep,
+    OnboardingStore,
+    ReviewReport,
 )
 from backend.profile import (
     ProfileAlreadyExistsError,
@@ -74,6 +82,9 @@ def create_app(
     app.state.knowledge_base = KnowledgeBase(
         app.state.profile_store, app.state.document_store
     )
+    app.state.onboarding_store = OnboardingStore(
+        app.state.profile_store, app.state.document_store, app.state.knowledge_base
+    )
     configured_token = (
         local_auth_token
         if local_auth_token is not None
@@ -105,13 +116,20 @@ def create_app(
         if (
             not separator
             or scheme.lower() != "bearer"
-            or not hmac.compare_digest(supplied, expected)
+            or not hmac.compare_digest(supplied.encode(), expected.encode())
         ):
             raise HTTPException(
                 status_code=401,
                 detail="Sensitive profile authorization is required.",
                 headers={"WWW-Authenticate": "Bearer"},
             )
+
+    @app.middleware("http")
+    async def prevent_onboarding_caching(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path.startswith("/api/onboarding/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.exception_handler(RequestValidationError)
     async def validation_error_handler(
@@ -195,6 +213,16 @@ def create_app(
         return JSONResponse(
             status_code=error.status_code,
             content={"detail": error.public_message},
+        )
+
+    @app.exception_handler(OnboardingError)
+    async def onboarding_error_handler(
+        request: Request, error: OnboardingError
+    ) -> JSONResponse:
+        del request
+        return JSONResponse(
+            status_code=error.status_code,
+            content={"detail": str(error)},
         )
 
     @app.get("/api/health")
@@ -397,6 +425,39 @@ def create_app(
         app.state.knowledge_base.remove_document_evidence(document_id)
         return Response(status_code=204)
 
+    onboarding = APIRouter(
+        prefix="/api/onboarding", dependencies=[Depends(authorize_sensitive_operation)]
+    )
+
+    @onboarding.get("/state", response_model=OnboardingState)
+    def onboarding_state() -> OnboardingState:
+        return app.state.onboarding_store.get_state()
+
+    @onboarding.post("/step", response_model=OnboardingState)
+    def onboarding_set_step(step: OnboardingStep = Body(...)) -> OnboardingState:
+        return app.state.onboarding_store.update_step(step)
+
+    @onboarding.post("/complete-step", response_model=OnboardingState)
+    def onboarding_complete_step(step: OnboardingStep = Body(...)) -> OnboardingState:
+        return app.state.onboarding_store.complete_step(step)
+
+    @onboarding.post("/skip", response_model=OnboardingState)
+    def onboarding_skip_fields(fields: Annotated[list[str], Body(max_length=32)]) -> OnboardingState:
+        return app.state.onboarding_store.skip_fields(fields)
+
+    @onboarding.post("/finalize", response_model=OnboardingState)
+    def onboarding_finalize(confirmation: FinalConfirmation) -> OnboardingState:
+        return app.state.onboarding_store.finalize()
+
+    @onboarding.post("/reopen", response_model=OnboardingState)
+    def onboarding_reopen() -> OnboardingState:
+        return app.state.onboarding_store.reopen()
+
+    @onboarding.get("/review", response_model=ReviewReport)
+    def onboarding_review() -> ReviewReport:
+        return app.state.onboarding_store.get_review()
+
+    app.include_router(onboarding)
     return app
 
 
