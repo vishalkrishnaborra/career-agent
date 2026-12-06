@@ -148,9 +148,9 @@ export default function Home() {
         >
           <article className="info-panel rounded-2xl border p-6 md:p-8">
             <p className="eyebrow">Development phase</p>
-            <h2 className="mt-5 text-xl font-medium">M2.2 · Workflow orchestration</h2>
+            <h2 className="mt-5 text-xl font-medium">M2.3 · Specialist agents</h2>
             <p className="supporting-text mt-3">
-              Run, pause, and resume local sample workflows.
+              Review local career evidence with six specialists.
             </p>
           </article>
           <article className="info-panel rounded-2xl border p-6 md:p-8">

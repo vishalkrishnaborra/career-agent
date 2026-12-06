@@ -11,6 +11,8 @@ from langsmith import tracing_context
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.ai import ModelGateway, ProviderError
+from backend.specialist_tools import ToolRegistry
+from backend.specialists import delegate, select_specialists, summarize
 from backend.workflow_store import (
     ErrorCode,
     Objective,
@@ -51,9 +53,13 @@ class _OwnershipLost(Exception):
 class WorkflowEngine:
     """Run the supervisor on local inputs or an explicitly injected model gateway."""
 
-    def __init__(self, data_dir: Path, *, model_gateway: ModelGateway | None = None) -> None:
+    def __init__(
+        self, data_dir: Path, *, model_gateway: ModelGateway | None = None,
+        tools: ToolRegistry | None = None,
+    ) -> None:
         self.store = WorkflowStore(data_dir)
         self._model_gateway = model_gateway
+        self._tools = tools
         self._tasks: dict[str, asyncio.Task[None]] = {}
 
         graph = StateGraph(_GraphState, context_schema=_Run)
@@ -92,7 +98,10 @@ class WorkflowEngine:
 
     async def _plan(self, data: _GraphState, runtime: Runtime[_Run]) -> _GraphState:
         state = WorkflowState.model_validate(data["workflow"])
-        state.plan = WorkflowPlan(operation=state.objective, item_count=len(state.context))
+        state.plan = WorkflowPlan(
+            operation=state.objective, item_count=len(state.context),
+            delegates=select_specialists(state.objective),
+        )
         self._advance(state, "execution")
         if state.pause_after_plan:
             state.status = "interrupted"
@@ -102,7 +111,10 @@ class WorkflowEngine:
         state = WorkflowState.model_validate(data["workflow"])
         owner = runtime.context.owner
         plan = state.plan
-        if plan is None or plan.item_count != len(state.context) or plan.operation != state.objective:
+        if (
+            plan is None or plan.item_count != len(state.context) or plan.operation != state.objective
+            or plan.delegates != select_specialists(state.objective)
+        ):
             state.add_issue("invalid_result")
             self._finish(state, "failed")
             return self._checkpoint(state, owner)
@@ -113,6 +125,8 @@ class WorkflowEngine:
 
         state.attempts += 1
         self._checkpoint(state, owner)
+        if plan.delegates:
+            return await self._execute_specialists(state, owner)
         try:
             async with asyncio.timeout(_ATTEMPT_SECONDS):
                 if self._model_gateway is None:
@@ -143,6 +157,19 @@ class WorkflowEngine:
             await asyncio.sleep(0.1 * 2 ** (state.attempts - 1))
         return checkpoint
 
+    async def _execute_specialists(self, state: WorkflowState, owner: str) -> _GraphState:
+        assigned = select_specialists(state.objective)
+        finished = [report.agent for report in state.specialist_reports]
+        if self._tools is None or finished != assigned[:len(finished)]:
+            state.add_issue("execution_error")
+            self._finish(state, "failed")
+            return self._checkpoint(state, owner)
+        for agent in assigned[len(finished):]:
+            state.specialist_reports.append(await delegate(agent, self._tools))
+            self._checkpoint(state, owner)
+        self._advance(state, "validation")
+        return self._checkpoint(state, owner)
+
     @staticmethod
     def _retry_or_finish(state: WorkflowState, code: ErrorCode) -> None:
         state.add_issue(code)
@@ -151,7 +178,13 @@ class WorkflowEngine:
 
     async def _validate(self, data: _GraphState, runtime: Runtime[_Run]) -> _GraphState:
         state = WorkflowState.model_validate(data["workflow"])
-        if state.result != self._calculate(state.objective, state.context):
+        assigned = select_specialists(state.objective)
+        if assigned:
+            state.specialist_summary = summarize(assigned, state.specialist_reports)
+            valid = state.specialist_summary is not None
+        else:
+            valid = state.result == self._calculate(state.objective, state.context)
+        if not valid:
             state.result = None
             state.add_issue("invalid_result")
             self._finish(state, "failed")

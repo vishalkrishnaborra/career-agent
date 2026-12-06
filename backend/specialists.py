@@ -1,0 +1,95 @@
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import Field, NonNegativeInt
+
+from backend.specialist_tools import (
+    Agent,
+    EvidenceRequest,
+    InventoryRequest,
+    PreferenceRequest,
+    ToolExecution,
+    ToolModel,
+    ToolName,
+    ToolRegistry,
+)
+
+SpecialistObjective = Agent | Literal["career_review"]
+DeferredAction = Literal[
+    "job_search", "job_fit", "resume_generation", "application_submission",
+    "external_communication", "career_recommendations",
+]
+
+_DEFERRED: dict[Agent, DeferredAction] = {
+    "job_discovery": "job_search",
+    "job_evaluation": "job_fit",
+    "resume_tailoring": "resume_generation",
+    "application": "application_submission",
+    "communication": "external_communication",
+    "career_intelligence": "career_recommendations",
+}
+_RESUMES = ("document_inventory", InventoryRequest(category="resume"))
+_PREFERENCES = ("preferences", PreferenceRequest())
+_ASSIGNMENTS: dict[Agent, tuple[tuple[ToolName, ToolModel], ...]] = {
+    "job_discovery": (_PREFERENCES,),
+    "job_evaluation": (
+        _PREFERENCES,
+        ("professional_evidence", EvidenceRequest(categories=["skill", "experience", "education"])),
+    ),
+    "resume_tailoring": (
+        ("professional_evidence", EvidenceRequest(categories=["experience", "project", "skill", "achievement"])),
+        _RESUMES,
+    ),
+    "application": (_PREFERENCES, _RESUMES),
+    "communication": (
+        ("professional_evidence", EvidenceRequest(categories=["experience", "project"])),
+    ),
+    "career_intelligence": (
+        ("professional_evidence", EvidenceRequest(categories=["skill", "certification", "education", "experience", "project"])),
+    ),
+}
+
+
+class SpecialistReport(ToolModel):
+    agent: Agent
+    tools: list[ToolExecution] = Field(min_length=1, max_length=2)
+    deferred: DeferredAction
+
+
+class SpecialistSummary(ToolModel):
+    agents: NonNegativeInt
+    successful_tools: NonNegativeInt
+    unsuccessful_tools: NonNegativeInt
+
+
+def select_specialists(objective: str) -> list[Agent]:
+    if objective == "career_review":
+        return list(_ASSIGNMENTS)
+    return [agent for agent in _ASSIGNMENTS if agent == objective]
+
+
+async def delegate(agent: Agent, tools: ToolRegistry) -> SpecialistReport:
+    results = [await tools.execute(agent, name, args) for name, args in _ASSIGNMENTS[agent]]
+    return SpecialistReport(agent=agent, tools=results, deferred=_DEFERRED[agent])
+
+
+def summarize(assigned: list[Agent], reports: list[SpecialistReport]) -> SpecialistSummary | None:
+    if [report.agent for report in reports] != assigned:
+        return None
+    successes = 0
+    failures = 0
+    for report in reports:
+        names = [name for name, _ in _ASSIGNMENTS[report.agent]]
+        if [call.tool for call in report.tools] != names or report.deferred != _DEFERRED[report.agent]:
+            return None
+        for call in report.tools:
+            if call.status == "succeeded":
+                if call.result is None or call.result.kind != call.tool:
+                    return None
+                successes += 1
+            elif call.result is not None:
+                return None
+            else:
+                failures += 1
+    return SpecialistSummary(agents=len(reports), successful_tools=successes, unsuccessful_tools=failures)

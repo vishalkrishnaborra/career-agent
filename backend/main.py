@@ -58,6 +58,7 @@ from backend.profile import (
 )
 from backend.workflow_store import WorkflowError, WorkflowStart, WorkflowState
 from backend.workflows import WorkflowEngine
+from backend.specialist_tools import ToolRegistry
 
 
 class AISettingsUpdate(BaseModel):
@@ -106,7 +107,9 @@ def create_app(
 ) -> FastAPI:
     public_branding: dict[str, str] = load_public_branding(config_dir)
     profiles = profile_store or ProfileStore()
-    workflows = WorkflowEngine(profiles.data_dir)
+    documents = document_store or DocumentStore(profiles.data_dir)
+    knowledge = KnowledgeBase(profiles, documents)
+    workflows = WorkflowEngine(profiles.data_dir, tools=ToolRegistry(profiles, knowledge, documents))
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -117,12 +120,8 @@ def create_app(
 
     app = FastAPI(lifespan=lifespan)
     app.state.profile_store = profiles
-    app.state.document_store = document_store or DocumentStore(
-        app.state.profile_store.data_dir
-    )
-    app.state.knowledge_base = KnowledgeBase(
-        app.state.profile_store, app.state.document_store
-    )
+    app.state.document_store = documents
+    app.state.knowledge_base = knowledge
     app.state.onboarding_store = OnboardingStore(
         app.state.profile_store, app.state.document_store, app.state.knowledge_base
     )

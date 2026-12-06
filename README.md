@@ -6,7 +6,7 @@ FRIDAY (`career-agent`) is a personal-first project for career research and appl
 
 ## Status
 
-**M2.2 — Workflow orchestration.**
+**M2.3 — Specialist agents and local tool execution.**
 
 The local app supports encrypted profile details, document review, a professional knowledge base, and guided onboarding. The dashboard can store a Gemini API key, check access to a selected model, and run sample workflows locally. Job discovery and application preparation are planned milestones.
 
@@ -67,11 +67,22 @@ npm.cmd --prefix frontend run build
 
 ## Workflows
 
-Open **Workflows** with your local profile token. Select **Sum** or **Maximum** and start a run with the sample numbers. Leave **Pause after planning** selected to inspect the saved plan, then resume. You can also pause a running workflow, cancel it, or open a recent run after a reload. Cancelled runs are terminal.
+Open **Workflows** with your local profile token. Select **Career review** to run all six specialists, or select a single specialist. Leave **Pause after planning** selected to inspect the supervisor's delegation, then resume. Expand a specialist's report to see tool results and deferred actions. **Sum** and **Maximum** remain available as local sample workflows.
+
+| Specialist | Available now | Deferred |
+|---|---|---|
+| Job Discovery | Review coverage of target roles, geographic preferences, and work modes | Finding live listings |
+| Job Evaluation | Review preference coverage and relevant skill, experience, and education evidence | Scoring a specific listing |
+| Resume Tailoring | Review résumé inventory and evidence categories | Tailoring and generation |
+| Application | Review profile preferences and résumé availability | Application preparation and submission |
+| Communication | Review coverage of experience and project evidence | Message drafting and sending |
+| Career Intelligence | Review evidence coverage across core professional categories | Recommendations |
 
 LangGraph runs planning, execution, validation, and completion. FRIDAY saves the latest checkpoint for each run as JSON in the ignored local SQLite database. One workflow can run at a time. Each active session has a 10-second budget and execution has at most three attempts, including attempts reserved before an interruption. A cooperative shutdown pauses active runs. After an abrupt stop, the last checkpoint becomes resumable when the execution lease expires, typically within 12 seconds of the start or last resume. A resume may repeat an unfinished stage.
 
-The dashboard runs the workflow deterministically. The graph can use the existing model gateway with a mock provider in tests. Live generation and hosted tracing are disabled for workflows. The stored state contains bounded numeric inputs, stage progress, timestamps, and normalized error codes. It has no access to profile data or saved provider keys. The local checkpoint database is readable by the OS account running FRIDAY and relies on filesystem access controls.
+The supervisor chooses specialists and tools from fixed lists. Each read-only tool validates its arguments and results and enforces a specialist allowlist. A failed or timed-out tool is recorded in the report and other tools can continue. Resuming a workflow preserves completed specialist reports. The dashboard runs deterministically, and live generation, external workflow actions, and hosted tracing remain disabled.
+
+Specialist results store counts, category labels, and work-mode selections. Raw profile and document text, private vault values, and saved provider credentials stay outside workflow state. The local checkpoint database relies on filesystem access controls. A timed-out local read may finish in the background without publishing a result.
 
 ## AI provider settings
 

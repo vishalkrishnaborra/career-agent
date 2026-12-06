@@ -8,12 +8,12 @@ This is the approved direction for a personal-first, extensible career intellige
 
 ## Functional requirements
 
-1. **Job discovery:** Find opportunities from supported job boards, public APIs, company career pages, ATS platforms, GitHub repositories, and manual input, respecting source permissions.
-2. **Job assessment:** Verify eligibility, deduplicate listings, rank opportunities, and support configurable geographic preferences with country weights.
+1. **Job discovery:** Find opportunities from supported job boards, public APIs, company career pages, ATS platforms, GitHub repositories, and manual input, respecting source permissions. Cover early-stage startups, growth-stage companies, mid-sized businesses, unicorns, MAANG, established enterprises, research organizations, and non-tech employers.
+2. **Job assessment:** Verify eligibility, deduplicate listings, and rank opportunities by role fit, evidence, and user preferences. Preserve configurable geographic preferences, including country weights. Avoid favoring employers based on company size or prestige.
 3. **Knowledge base:** Maintain a dynamic professional evidence base for resumes, certificates, projects, education, skills, and supporting evidence.
 4. **Private profile vault:** Protect contact details, addresses, work authorization, visa status, and reusable application information.
 5. **Document preparation:** Tailor resumes and cover letters using evidence, align keywords for ATS readability, use locked LaTeX templates, generate PDFs, retain versions, and compare before/after changes.
-6. **Application assistance:** Recognize application forms, perform verified autofill, use approved answers, escalate unknown questions, permit manual takeover, verify submissions, and prevent duplicates.
+6. **Application assistance:** Support permitted application paths across all employer groups covered by discovery, including direct employer and ATS forms and manual handoff where needed. Recognize forms, perform verified autofill, use approved answers, escalate unknown questions, permit manual takeover, verify submissions, and prevent duplicates.
 7. **Autonomy:** Support manual, assisted, and configurable autonomous execution; assisted is the default.
 8. **Application lifecycle:** Track applications; support Gmail monitoring, recruiter communication, follow-ups, calendar integration, and interview preparation where authorized.
 9. **Career intelligence:** Provide skill-gap analysis, resume feedback, learning recommendations, and outcome analytics.

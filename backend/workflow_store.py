@@ -8,11 +8,15 @@ from pathlib import Path
 from typing import Annotated, Iterator, Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, model_validator
+
+from backend.specialist_tools import Agent
+from backend.specialists import SpecialistObjective, SpecialistReport, SpecialistSummary
 
 Stage = Literal["planning", "execution", "validation", "completion"]
 Status = Literal["running", "interrupted", "completed", "cancelled", "failed", "timed_out"]
 Objective = Literal["sum", "maximum"]
+WorkflowObjective = Objective | SpecialistObjective
 ErrorCode = Literal[
     "interrupted", "provider_unavailable", "rate_limited", "provider_error",
     "attempt_timeout", "deadline", "attempt_limit", "invalid_result", "execution_error",
@@ -33,9 +37,15 @@ class WorkflowError(RuntimeError):
 class WorkflowStart(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    objective: Objective
-    values: list[Sample] = Field(min_length=1, max_length=32)
+    objective: WorkflowObjective
+    values: list[Sample] = Field(default_factory=list, max_length=32)
     pause_after_plan: StrictBool = False
+
+    @model_validator(mode="after")
+    def validate_context(self) -> WorkflowStart:
+        if bool(self.values) != (self.objective in ("sum", "maximum")):
+            raise ValueError("Sample workflows require numbers. Specialist workflows use local records.")
+        return self
 
 
 class WorkflowIssue(BaseModel):
@@ -45,13 +55,14 @@ class WorkflowIssue(BaseModel):
 
 
 class WorkflowPlan(BaseModel):
-    operation: Objective
-    item_count: int = Field(ge=1, le=32)
+    operation: WorkflowObjective
+    item_count: int = Field(ge=0, le=32)
+    delegates: list[Agent] = Field(default_factory=list, max_length=6)
 
 
 class WorkflowState(BaseModel):
     id: str
-    objective: Objective
+    objective: WorkflowObjective
     context: list[Sample]
     pause_after_plan: bool
     status: Status = "running"
@@ -60,6 +71,8 @@ class WorkflowState(BaseModel):
     plan: WorkflowPlan | None = None
     attempts: int = 0
     result: int | None = None
+    specialist_reports: list[SpecialistReport] = Field(default_factory=list, max_length=6)
+    specialist_summary: SpecialistSummary | None = None
     errors: list[WorkflowIssue] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=now)
     updated_at: datetime = Field(default_factory=now)

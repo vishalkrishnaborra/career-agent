@@ -29,21 +29,88 @@ const errorLabels: Record<string, string> = {
   execution_error: "Execution failed.",
 };
 
+const agentLabels = {
+  job_discovery: "Job Discovery Agent",
+  job_evaluation: "Job Evaluation Agent",
+  resume_tailoring: "Resume Tailoring Agent",
+  application: "Application Agent",
+  communication: "Communication Agent",
+  career_intelligence: "Career Intelligence Agent",
+};
+type Agent = keyof typeof agentLabels;
+const objectiveLabels = { career_review: "Career review", ...agentLabels, sum: "Sum", maximum: "Maximum" };
+const deferredLabels = {
+  job_search: "Finding live job listings",
+  job_fit: "Scoring fit for a specific listing",
+  resume_generation: "Tailoring or generating a résumé",
+  application_submission: "Preparing or submitting an application",
+  external_communication: "Drafting or sending messages",
+  career_recommendations: "Generating career recommendations",
+};
+const toolLabels = {
+  preferences: "Career preferences",
+  professional_evidence: "Professional evidence",
+  document_inventory: "Document inventory",
+};
+const toolStatuses = {
+  succeeded: "Completed",
+  denied: "Permission denied",
+  invalid_input: "Invalid input",
+  invalid_output: "Invalid output",
+  failed: "Read failed",
+  timed_out: "Timed out",
+};
+type ToolResult =
+  | { kind: "preferences"; profile_exists: boolean; target_roles: number; preferred_countries: number; preferred_locations: number; work_modes: string[] }
+  | { kind: "professional_evidence"; categories: { category: string; entries: number; confirmed: number; confirmed_with_evidence: number }[] }
+  | { kind: "document_inventory"; category: string; by_status: Record<string, number> };
+type Report = {
+  agent: Agent;
+  deferred: keyof typeof deferredLabels;
+  tools: { tool: keyof typeof toolLabels; status: keyof typeof toolStatuses; result: ToolResult | null }[];
+};
+
 type Workflow = {
   id: string;
-  objective: "sum" | "maximum";
+  objective: keyof typeof objectiveLabels;
   status: keyof typeof statusLabels;
   stage: (typeof stages)[number];
   completed_stages: (typeof stages)[number][];
-  plan: { operation: Workflow["objective"]; item_count: number } | null;
+  plan: { operation: Workflow["objective"]; item_count: number; delegates: Agent[] } | null;
   attempts: number;
   result: number | null;
   errors: { code: string; at: string }[];
+  specialist_reports: Report[];
+  specialist_summary: { agents: number; successful_tools: number; unsuccessful_tools: number } | null;
 };
 
-const objectiveLabels = { sum: "Sum", maximum: "Maximum" };
 const sample = [3, 7, -2];
 const button = "retry-button rounded-lg border px-4 py-2";
+
+function ToolDetails({ result }: { result: ToolResult }) {
+  switch (result.kind) {
+    case "preferences":
+      if (!result.profile_exists) return <p className="supporting-text">No profile has been saved.</p>;
+      return (
+        <p className="supporting-text">
+                  Target roles {result.target_roles} · Weighted countries {result.preferred_countries} · Preferred locations {result.preferred_locations}
+          {result.work_modes.length > 0 && ` · ${result.work_modes.map((mode) => mode.replaceAll("_", "-")).join(", ")}`}
+        </p>
+      );
+    case "professional_evidence":
+      return (
+        <ul className="supporting-text list-disc pl-5">
+          {result.categories.map((item) => <li key={item.category}>{item.category} · {item.entries} entries, {item.confirmed} confirmed, {item.confirmed_with_evidence} confirmed with evidence</li>)}
+        </ul>
+      );
+    case "document_inventory":
+      return Object.keys(result.by_status).length > 0 ? (
+        <ul className="supporting-text list-disc pl-5">
+          {Object.entries(result.by_status).map(([status, count]) => <li key={status}>{count} {result.category} · {status.replaceAll("_", " ")}</li>)}
+        </ul>
+      ) : <p className="supporting-text">No documents in this category.</p>;
+  }
+}
 
 async function workflowRequest(
   backendUrl: string, token: string, route = "", method = "GET", body?: object, signal?: AbortSignal,
@@ -66,12 +133,13 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
   const [token, setToken] = useState("");
   const [runs, setRuns] = useState<Workflow[] | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [objective, setObjective] = useState<Workflow["objective"]>("sum");
+  const [objective, setObjective] = useState<Workflow["objective"]>("career_review");
   const [pauseAfterPlan, setPauseAfterPlan] = useState(true);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const selected = runs?.find((run) => run.id === selectedId) ?? runs?.[0];
   const running = runs?.some((run) => run.status === "running") ?? false;
+  const sampleObjective = objective === "sum" || objective === "maximum";
 
   useEffect(() => {
     if (!running || busy) return;
@@ -126,7 +194,7 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
   return (
     <section id="workflows" aria-labelledby="workflows-title" className="info-panel mt-5 rounded-2xl border p-6 md:p-8">
       <h2 id="workflows-title" className="text-2xl font-medium">Workflows</h2>
-      <p className="supporting-text mt-2">Try the supervisor with sample numbers. The workflow runs locally.</p>
+      <p className="supporting-text mt-2">Review local evidence and see which specialists and tools the supervisor uses.</p>
       {runs === null ? (
         <form className="mt-4 space-y-3" onSubmit={(event) => { event.preventDefault(); void run(refresh); }}>
           <label className="profile-field block max-w-lg">
@@ -139,16 +207,22 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
         <div className="mt-4 space-y-5">
           <form className="space-y-3" onSubmit={(event) => {
             event.preventDefault();
-            void run(() => change("", { objective, values: sample, pause_after_plan: pauseAfterPlan }));
+            void run(() => change("", {
+              objective, ...(sampleObjective ? { values: sample } : {}), pause_after_plan: pauseAfterPlan,
+            }));
           }}>
             <label className="profile-field">
               Objective
-              <select className="profile-input ml-2 rounded-lg border p-2" value={objective} onChange={(event) => setObjective(event.target.value === "maximum" ? "maximum" : "sum")} disabled={busy}>
-                <option value="sum">Sum</option>
-                <option value="maximum">Maximum</option>
+              <select className="profile-input ml-2 max-w-full rounded-lg border p-2" value={objective} onChange={(event) => setObjective(event.target.value as Workflow["objective"])} disabled={busy}>
+                <option value="career_review">Career review (all specialists)</option>
+                {Object.entries(agentLabels).map(([agent, label]) => <option key={agent} value={agent}>{label}</option>)}
+                <optgroup label="Local samples">
+                  <option value="sum">Sum</option>
+                  <option value="maximum">Maximum</option>
+                </optgroup>
               </select>
             </label>
-            <p className="supporting-text">Sample values are {sample.join(", ")}.</p>
+            {sampleObjective && <p className="supporting-text">Sample values are {sample.join(", ")}.</p>}
             <label className="profile-check">
               <input checked={pauseAfterPlan} className="profile-checkbox" disabled={busy} onChange={(event) => setPauseAfterPlan(event.target.checked)} type="checkbox" />
               Pause after planning
@@ -167,9 +241,38 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
               <ol className="supporting-text list-decimal pl-5">
                 {stages.map((stage) => <li key={stage}>{stageLabels[stage]}{selected.completed_stages.includes(stage) ? " ✓" : selected.stage === stage ? " · Current stage" : ""}</li>)}
               </ol>
-              {selected.plan && <p className="supporting-text">Plan {objectiveLabels[selected.plan.operation]} over {selected.plan.item_count} values</p>}
+              {selected.plan?.delegates.length ? (
+                <div>
+                  <h3 className="font-medium">Delegated specialists</h3>
+                  <ul className="supporting-text list-disc pl-5">
+                    {selected.plan.delegates.map((agent) => <li key={agent}>{agentLabels[agent]}</li>)}
+                  </ul>
+                </div>
+              ) : selected.plan && <p className="supporting-text">Plan {objectiveLabels[selected.plan.operation]} over {selected.plan.item_count} values</p>}
               <p className="supporting-text">Execution attempts {selected.attempts}</p>
-              {selected.status === "completed" && <p>Result <strong>{selected.result}</strong></p>}
+              {selected.status === "completed" && selected.result !== null && <p>Result <strong>{selected.result}</strong></p>}
+              {selected.specialist_summary && (
+                <p role="status">Specialist reports {selected.specialist_summary.agents} · Tools completed {selected.specialist_summary.successful_tools} · Tools unsuccessful {selected.specialist_summary.unsuccessful_tools}</p>
+              )}
+              {selected.specialist_reports.length > 0 && (
+                <div className="space-y-3">
+                  <h3 className="font-medium">Tool results</h3>
+                  {selected.specialist_reports.map((report) => (
+                    <details className="border rounded-lg p-3" key={report.agent}>
+                      <summary>{agentLabels[report.agent]}</summary>
+                      <ul className="mt-2 space-y-2">
+                        {report.tools.map((tool) => (
+                          <li key={tool.tool}>
+                            <p>{toolLabels[tool.tool]} · {toolStatuses[tool.status]}</p>
+                            {tool.result && <ToolDetails result={tool.result} />}
+                          </li>
+                        ))}
+                      </ul>
+                      <p className="supporting-text mt-2">Deferred to a later milestone · {deferredLabels[report.deferred]}</p>
+                    </details>
+                  ))}
+                </div>
+              )}
               {selected.errors.map((error, index) => <p className="supporting-text" key={`${error.at}-${index}`}>{errorLabels[error.code] ?? "Execution issue."}</p>)}
               <div className="flex flex-wrap gap-2">
                 {selected.status === "running" && <button className={button} disabled={busy} onClick={() => void run(() => change(`/${selected.id}/pause`))} type="button">Pause workflow</button>}

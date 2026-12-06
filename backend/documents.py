@@ -738,6 +738,18 @@ class DocumentStore:
             ).fetchall()
         return [self._summary(row) for row in rows]
 
+    def extraction_counts(self, category: DocumentCategory) -> dict[str, int]:
+        """Read inventory metadata without opening document ciphertext."""
+        with self._connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT extraction_status, COUNT(*) AS total FROM documents
+                WHERE category = ? GROUP BY extraction_status
+                """,
+                (category,),
+            ).fetchall()
+        return {row["extraction_status"]: row["total"] for row in rows}
+
     def preview(self, document_id: str) -> DocumentPreview:
         row = self._get_row(document_id)
         if row["extraction_status"] == "encrypted":

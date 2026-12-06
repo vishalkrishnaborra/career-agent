@@ -14,6 +14,7 @@
 | M1.4 — Guided onboarding and profile validation | Completed |
 | M2.1 — AI provider integration and secure BYOK | Completed |
 | M2.2 — LangGraph orchestration and agent state | Completed |
+| M2.3 — Specialist agents and tool calling | Completed |
 
 ## M0.5 verified results
 
@@ -86,5 +87,14 @@
 - Added token-protected APIs and a dashboard for starting, inspecting, pausing, cancelling, and resuming workflows. The stored state excludes vault data, API credentials, and raw exceptions. Hosted tracing and live generation are disabled for workflows.
 - All 90 backend tests passed, along with frontend type checking, the production build, and `pip check`. Production browser and HTTP checks verified a real backend restart, checkpoint resumption, stage display, cancellation, authorization, and CORS.
 - LangGraph 1.2.25 was the only new direct dependency. npm audit found zero vulnerabilities, OSV returned no advisories for 56 installed Python distributions, and the frontend build scan found no credential markers.
+
+## M2.3 verified results
+
+- Added six specialists under the LangGraph supervisor. A workflow can delegate to one specialist or run a career review with all six. The supervisor validates and aggregates typed reports. Resuming keeps completed specialist reports.
+- Added a shared registry for read-only preference summaries, category-specific professional evidence counts, and résumé extraction inventory. Each tool checks the specialist's permission, validates inputs and outputs, and reports failures and timeouts without stopping unrelated tools.
+- The dashboard shows delegation, tool results, and deferred capabilities. Specialist workflows use only fixed objectives and typed summaries. They do not read private vault values, submit external actions, or use live model generation.
+- The blueprint now requires broad discovery and application coverage across employer groups, preserves geographic preferences, and rules out size and prestige bias in ranking.
+- All 95 backend tests passed. Frontend type checking, the production build, and `pip check` passed. Production browser and HTTP checks verified a backend restart, single- and multi-specialist delegation, tool results, authorization, and CORS.
+- The npm audit found zero vulnerabilities, and OSV returned no advisories for 56 installed Python distributions. No dependencies were added.
 
 This file records milestone status only; it does not define requirements for pending work.
