@@ -6,9 +6,10 @@ import sqlite3
 import time
 from collections import OrderedDict
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
-from typing import Annotated, Iterator, Literal, TypeVar
+from typing import Annotated, Callable, Iterator, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
@@ -52,6 +53,13 @@ class RoutingPaused(ProviderError):
     def __init__(self, retry_at: float | None = None) -> None:
         super().__init__("routing_paused")
         self.retry_at = retry_at
+
+
+@dataclass(frozen=True)
+class RoutePermit:
+    provider: ProviderID
+    guard: Callable[[str, bool], None]
+    observe: Callable[[Literal["check", "result"], bool, ProviderReply | None], None]
 
 
 class Usage(BaseModel):
@@ -245,11 +253,12 @@ def _failure_delay(error: ProviderError, attempt: int) -> float:
 
 class ModelRouter:
     def __init__(self, providers: dict[str, ModelProvider], credentials: CredentialStore, *,
-                 generation_enabled: bool = False) -> None:
+                 generation_enabled: bool = False, require_approval: bool = False) -> None:
         self.providers = providers
         self.credentials = credentials
         self.store = RoutingStore(credentials)
         self.generation_enabled = generation_enabled
+        self.require_approval = require_approval
         self._cache: OrderedDict[str, tuple[float, str]] = OrderedDict()
 
     def view(self, provider: ModelProvider) -> ProviderView:
@@ -295,8 +304,9 @@ class ModelRouter:
         self, prompt: str, output: type[_Output], *, task: Task = "planning",
         privacy: Literal["local", "public"] = "local",
         allowed_cloud: frozenset[ProviderID] = frozenset(),
+        permit: RoutePermit | None = None,
     ) -> _Output:
-        if not self.generation_enabled:
+        if not self.generation_enabled or (self.require_approval and permit is None):
             raise ProviderError("generation_disabled")
         if privacy not in ("local", "public") or task not in ("planning", "extraction", "evaluation"):
             raise ProviderError("invalid_request")
@@ -308,14 +318,15 @@ class ModelRouter:
         eligible = [
             self.providers[name] for name in getattr(policy, task)
             if name in self.providers and (name == "ollama" or (privacy == "public" and name in allowed_cloud))
+            and (permit is None or name == permit.provider)
         ]
         try:
             async with asyncio.timeout(_ROUTE_TIMEOUT):
-                return await self._route(eligible, policy, task, privacy, prompt, schema, context, output)
+                return await self._route(eligible, policy, task, privacy, prompt, schema, context, output, permit)
         except TimeoutError:
             raise RoutingPaused() from None
 
-    async def _route(self, eligible, policy, task, privacy, prompt, schema, context, output):
+    async def _route(self, eligible, policy, task, privacy, prompt, schema, context, output, permit):
         next_times: list[float] = []
         candidates = eligible
         for round_number in range(policy.retries + 1):
@@ -327,6 +338,8 @@ class ModelRouter:
                 except (ProviderError, VaultError):
                     continue
                 model, timeout, key, version = snapshot
+                if permit:
+                    permit.guard(version, False)
                 timeout = min(timeout, _PROVIDER_TIMEOUT)
                 snapshot = model, timeout, key, version
                 probe = self.store.probe(provider.id, version)
@@ -341,7 +354,11 @@ class ModelRouter:
                 ):
                     try:
                         probe = await self._check(provider, snapshot)
+                        if permit:
+                            permit.observe("check", True, None)
                     except ProviderError:
+                        if permit:
+                            permit.observe("check", False, None)
                         failed = self.store.probe(provider.id, version)
                         if failed and failed.blocked_until > moment:
                             next_times.append(failed.blocked_until)
@@ -361,7 +378,7 @@ class ModelRouter:
                     continue
                 # A cache hit still requires an eligible route and the same provider configuration.
                 fingerprint = sha256(f"{provider.id}:{version}:{task}:{privacy}:".encode() + context).hexdigest()
-                cached = self._cache.get(fingerprint) if privacy == "public" and policy.cache_seconds else None
+                cached = self._cache.get(fingerprint) if permit is None and privacy == "public" and policy.cache_seconds else None
                 if cached and time.monotonic() - cached[0] <= policy.cache_seconds:
                     self._cache.move_to_end(fingerprint)
                     return validate_reply(cached[1], output)
@@ -373,6 +390,8 @@ class ModelRouter:
                     tomorrow = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
                     next_times.append(tomorrow.timestamp())
                     continue
+                if permit:
+                    permit.guard(version, True)
                 try:
                     async with asyncio.timeout(timeout):
                         raw = await provider.generate_json(model, key, timeout, prompt, schema)
@@ -380,6 +399,9 @@ class ModelRouter:
                     error = failure if isinstance(failure, ProviderError) else ProviderError("timeout")
                     delay = _failure_delay(error, round_number)
                     self.store.record_result(provider.id, version, day, quota=error.quota, delay=delay)
+                    if permit:
+                        permit.observe("result", False, None)
+                        raise RoutingPaused(time.time() + delay) from None
                     next_times.append(time.time() + delay)
                     if error.code in _TRANSIENT and delay <= 0.8:
                         retry_delays.append(delay)
@@ -387,13 +409,15 @@ class ModelRouter:
                     continue
                 reply = raw if isinstance(raw, ProviderReply) else ProviderReply(text=raw)
                 self.store.record_result(provider.id, version, day, reply=reply, quota=reply.quota, delay=_quota_delay(reply.quota))
+                if permit:
+                    permit.observe("result", (reply.reported_cost_usd or 0) == 0, reply)
                 if (reply.reported_cost_usd or 0) > 0:
                     raise RoutingPaused()
                 try:
                     result = validate_reply(reply, output)
                 except ProviderError:
                     continue
-                if privacy == "public" and policy.cache_seconds and len(reply.text.encode()) <= 65536:
+                if permit is None and privacy == "public" and policy.cache_seconds and len(reply.text.encode()) <= 65536:
                     self._cache[fingerprint] = (time.monotonic(), reply.text)
                     self._cache.move_to_end(fingerprint)
                     if len(self._cache) > 64:

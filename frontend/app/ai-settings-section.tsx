@@ -159,7 +159,7 @@ export default function AISettingsSection({ backendUrl }: { backendUrl: string }
   return (
     <section id="ai-settings" aria-labelledby="ai-settings-title" className="info-panel mt-5 rounded-2xl border p-6 md:p-8">
       <h2 id="ai-settings-title" className="text-2xl font-medium">AI provider settings</h2>
-      <p className="supporting-text mt-2">Routing requires verified zero-cost eligibility. Live generation is disabled.</p>
+      <p className="supporting-text mt-2">Routing requires verified zero-cost eligibility. Enable model samples and review each request in Workflows.</p>
       {preferences && provider ? (
         <div className="mt-4 space-y-6">
           <form className="space-y-3" onSubmit={saveProvider}>

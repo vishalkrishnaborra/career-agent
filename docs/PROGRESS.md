@@ -16,6 +16,7 @@
 | M2.2 — LangGraph orchestration and agent state | Completed |
 | M2.3 — Specialist agents and tool calling | Completed |
 | M2.4 — Model routing and quota management | Completed |
+| M2.5 — Human approval and execution recovery | Completed |
 
 ## M0.5 verified results
 
@@ -105,5 +106,13 @@
 - Recorded generation attempts, metadata checks, available token totals and quota data, and estimated and reported costs. Unknown cloud pricing or billing eligibility prevents routing. Live generation remains disabled.
 - All 109 backend tests passed. Frontend type checking, the production build, and `pip check` passed. Production browser and HTTP checks used mocked providers and verified independent settings, quota display, routing preferences, authorization, and CORS.
 - The npm audit found zero vulnerabilities, OSV returned no advisories for 56 installed Python distributions, and the frontend bundle scan found no credential markers. No dependencies were added. Testing used mocked Ollama responses without installing software or downloading models.
+
+## M2.5 verified results
+
+- Added persisted manual, assisted, and autonomous modes, scoped read and model permissions, attempt and tool limits, and an emergency stop. Assisted is the default. Model dispatch requires an explicit current approval in every mode.
+- Added revisioned previews, approval and rejection, modification, and expiration. Approved model samples bind the reviewed numbers to one provider configuration and one generation dispatch. Existing strict zero-cost routing checks remain in effect. External write actions remain disabled.
+- Added a redacted execution journal and dashboard for approvals, history, policy, and emergency stop. Approval and dispatch transitions persist with workflow checkpoints. Stale leases recover local work and mark uncertain model dispatches as terminal. Start request IDs prevent duplicate runs.
+- All 120 backend tests passed. Frontend type checking, the production build, and `pip check` passed. Production browser and HTTP checks verified policy, preview revision, approval, mocked model usage, emergency stop, authorization, and CORS.
+- The npm audit found zero vulnerabilities, and OSV returned no advisories for 56 installed Python distributions. The bundle scan found no credential markers. No dependencies were added and testing used mocked providers without live generation.
 
 This file records milestone status only; it does not define requirements for pending work.

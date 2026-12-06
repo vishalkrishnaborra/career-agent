@@ -6,9 +6,9 @@ FRIDAY (`career-agent`) is a personal-first project for career research and appl
 
 ## Status
 
-**M2.4 — Model routing and quota management.**
+**M2.5 — Human approval and execution recovery.**
 
-The local app supports encrypted profile details, document review, a professional knowledge base, and guided onboarding. The dashboard supports local specialist workflows and AI provider settings. Live model generation remains disabled.
+The local app supports encrypted profile details, document review, a professional knowledge base, and guided onboarding. The dashboard includes specialist workflows, provider settings, approval previews, and execution history. Model generation is off by default.
 
 ## Local development (Windows PowerShell)
 
@@ -67,7 +67,15 @@ npm.cmd --prefix frontend run build
 
 ## Workflows
 
-Open **Workflows** with your local profile token. Select **Career review** to run all six specialists, or select a single specialist. Leave **Pause after planning** selected to inspect the supervisor's delegation, then resume. Expand a specialist's report to see tool results and deferred actions. **Sum** and **Maximum** remain available as local sample workflows.
+Open **Workflows** with your local profile token. Select **Career review** to run all six specialists, or select a single specialist. Review the action preview when prompted, then approve and resume. Expand each specialist's report to see tool results and deferred actions. **Sum** and **Maximum** are available as local sample workflows.
+
+| Mode | Review required |
+|---|---|
+| Manual | Every workflow |
+| Assisted (default) | Workspace summaries and all model requests |
+| Autonomous | All model requests. Permitted local reads may run without review. |
+
+Set the mode, permissions, maximum attempts and tool calls, and approval lifetime under **Autonomy and permissions**. Each approval applies to a single workflow and preview revision. You can reject a request or revise the numbers or model destination on a numeric preview. Revisions require a new approval. Expiration cancels an unexecuted request, and approval alone leaves the workflow paused until you resume it.
 
 | Specialist | Available now | Deferred |
 |---|---|---|
@@ -78,11 +86,11 @@ Open **Workflows** with your local profile token. Select **Career review** to ru
 | Communication | Review coverage of experience and project evidence | Message drafting and sending |
 | Career Intelligence | Review evidence coverage across core professional categories | Recommendations |
 
-LangGraph runs planning, execution, validation, and completion. FRIDAY saves the latest checkpoint for each run as JSON in the ignored local SQLite database. One workflow can run at a time. Each active session has a 10-second budget and execution has at most three attempts, including attempts reserved before an interruption. A cooperative shutdown pauses active runs. After an abrupt stop, the last checkpoint becomes resumable when the execution lease expires, typically within 12 seconds of the start or last resume. A resume may repeat an unfinished stage.
+LangGraph runs planning, execution, validation, and completion. One workflow can run at a time, with a 10-second active-session budget. The latest checkpoint, approvals, and execution history survive a restart. After an abrupt stop, FRIDAY reconciles a stale lease when the app reopens or the workflow is next inspected. The dashboard supplies a request ID so resending a start request returns the existing run. Model workflow API requests require this ID.
 
-The supervisor chooses specialists and tools from fixed lists. Each read-only tool validates its arguments and results and enforces a specialist allowlist. A failed or timed-out tool is recorded in the report and other tools can continue. Resuming a workflow preserves completed specialist reports. The dashboard runs deterministically, and live generation, external workflow actions, and hosted tracing remain disabled.
+**Emergency stop** persists across restarts and revokes active workflow leases. Releasing it leaves paused runs at their checkpoints for manual resumption. Local read-only stages can resume within their limits, preserving completed specialist reports. If FRIDAY loses a lease, gets interrupted, or loses a usable response after reserving a model dispatch, it marks delivery as uncertain and prevents that workflow from resending. A request already in flight cannot be retracted.
 
-Specialist results store counts, category labels, and work-mode selections. Raw profile and document text, private vault values, and saved provider credentials stay outside workflow state. The local checkpoint database relies on filesystem access controls. A timed-out local read may finish in the background without publishing a result.
+The execution history records decisions, approvals, tool calls, provider usage, errors, and outcomes using fixed fields. It excludes prompts, raw provider responses, credentials, and vault values. The journal and checkpoints use the local single-user SQLite database and rely on operating-system permissions. Hosted tracing, application submission, email sending, and other external writes remain disabled.
 
 ## AI provider settings
 
@@ -94,7 +102,9 @@ Configure fallback order separately for planning, extraction, and evaluation. Ro
 
 Usage shows metadata checks and generation attempts separately for the current UTC day. Token totals and reported costs are shown when the provider supplies them. Daily request budgets, retry limits, context limits, and the public response cache are configurable. Transient failures trigger cooldowns and eligible fallback; when no route is available, a routed workflow pauses and can be resumed. Prompts and cached responses stay out of SQLite. The in-memory cache accepts only validated responses to context marked public.
 
-Context defaults to local-only. An internal caller must classify context as public and explicitly allow each cloud provider before it can receive a prompt. The running app exposes no generation or authorization switch. Configuration, quotas, and costs are stored locally; keys use AES-GCM with a DPAPI-protected key file on Windows. The local OS account, backend process, and any loopback Ollama daemon must be trusted.
+To run a model sample, enable **Allow approved model samples** in Workflows, select a numeric objective and destination, then approve the exact preview and resume. Cloud samples also require **Allow approved public samples on OpenRouter**. An approval permits one dispatch to the shown model and provider configuration. It covers only the reviewed numbers and grants no fallback to another destination. FRIDAY checks strict zero-cost eligibility and permissions again at dispatch. Local specialist workflows remain deterministic.
+
+Configuration, quotas, and costs are stored locally. Keys use AES-GCM with a DPAPI-protected key file on Windows. The local OS account, backend process, and any loopback Ollama daemon must be trusted.
 
 ## Guided onboarding
 

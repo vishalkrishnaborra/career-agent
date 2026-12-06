@@ -21,7 +21,7 @@ This is the approved direction for a personal-first, extensible career intellige
 11. **Background work:** Support on-demand execution and, when available, scheduled discovery, email monitoring, priority alerts, application preparation, deadline monitoring, follow-ups, daily briefings, and weekly reports. Scheduling must support quiet hours, resource-aware limits, and pause/resume.
 12. **Dashboard:** Provide conversational commands, a job feed, application tracking, approvals, resume previews, analytics, execution logs, notifications, and configurable themes.
 13. **AI providers:** Support BYOK through independent provider adapters, encrypted credential storage, quota monitoring, caching, model routing, and optional local inference. Strict zero-cost routing requires verified pricing and billing eligibility. Preserve the task's privacy restrictions across fallback routes.
-14. **Protection and control:** Require human approval for consequential actions; apply least privilege, prompt-injection defenses, audit logs, sensitive-data redaction, secure browser sessions, and user data export/deletion.
+14. **Protection and control:** Require current human approval for consequential actions in every execution mode. Bind approval to the previewed scope and enforce permission and execution limits at dispatch. Apply least privilege, prompt-injection defenses, an emergency stop, audit logs, sensitive-data redaction, secure browser sessions, and user data export/deletion. Reconcile uncertain deliveries before any retry.
 15. **Evaluation:** Measure factual consistency, job ranking, resume quality, workflow reliability, time saved, resource consumption, and security using practical evaluations. Do not invent performance claims.
 
 ## Planned technical approach

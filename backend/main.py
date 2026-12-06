@@ -34,6 +34,7 @@ from backend.knowledge import (
     KnowledgeError,
 )
 from backend.gemini import GeminiProvider
+from backend.execution import Approval, ApprovalDecision, AuditEvent, EmergencySwitch, ExecutionPolicy
 from backend.onboarding import (
     FinalConfirmation,
     OnboardingError,
@@ -110,11 +111,10 @@ def create_app(
     profiles = profile_store or ProfileStore()
     documents = document_store or DocumentStore(profiles.data_dir)
     knowledge = KnowledgeBase(profiles, documents)
-    workflows = WorkflowEngine(profiles.data_dir, tools=ToolRegistry(profiles, knowledge, documents))
-
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         try:
+            workflows.store.recover()
             yield
         finally:
             await workflows.close()
@@ -133,8 +133,12 @@ def create_app(
         "ollama": OllamaProvider(),
     }
     credentials = CredentialStore(app.state.profile_store.data_dir)
-    router = ModelRouter(providers, credentials)
+    router = ModelRouter(providers, credentials, generation_enabled=True, require_approval=True)
+    workflows = WorkflowEngine(
+        profiles.data_dir, tools=ToolRegistry(profiles, knowledge, documents), approved_router=router,
+    )
     app.state.model_gateway = router
+    app.state.workflows = workflows
     configured_token = (
         local_auth_token
         if local_auth_token is not None
@@ -558,7 +562,15 @@ def create_app(
     async def test_ai_connection(payload: ConnectionTest, provider: ProviderID = "gemini") -> Response:
         if not payload.confirmed:
             raise HTTPException(status_code=422, detail="Confirm the connection test first.")
-        await router.check(providers[provider])
+        if workflows.store.policy()[1]:
+            raise WorkflowError(409, "Emergency stop is engaged.")
+        workflows.store.append_event(AuditEvent(event="provider_check_started", provider=provider))
+        ok = False
+        try:
+            await router.check(providers[provider])
+            ok = True
+        finally:
+            workflows.store.append_event(AuditEvent(event="provider_checked", provider=provider, provider_ok=ok))
         return Response(status_code=204)
 
     app.include_router(ai)
@@ -566,6 +578,29 @@ def create_app(
     workflow = APIRouter(
         prefix="/api/workflows", dependencies=[Depends(authorize_sensitive_operation)]
     )
+
+    @workflow.get("/control")
+    def execution_control() -> dict:
+        policy, stopped = workflows.store.policy()
+        return {"policy": policy, "emergency_stop": stopped}
+
+    @workflow.put("/control", status_code=204)
+    def update_execution_policy(policy: ExecutionPolicy) -> Response:
+        workflows.store.set_policy(policy)
+        return Response(status_code=204)
+
+    @workflow.post("/emergency", status_code=204)
+    async def emergency_stop(payload: EmergencySwitch) -> Response:
+        workflows.emergency(payload.engaged)
+        return Response(status_code=204)
+
+    @workflow.get("/approvals")
+    def workflow_approvals() -> list[Approval]:
+        return workflows.store.approvals()
+
+    @workflow.get("/history")
+    def execution_history() -> list[AuditEvent]:
+        return workflows.store.history()
 
     @workflow.get("")
     async def list_workflows() -> list[WorkflowState]:
@@ -582,6 +617,10 @@ def create_app(
     @workflow.post("/{workflow_id}/pause")
     async def pause_workflow(workflow_id: UUID) -> WorkflowState:
         return workflows.stop(str(workflow_id), cancel=False)
+
+    @workflow.post("/{workflow_id}/approval")
+    def review_workflow(workflow_id: UUID, decision: ApprovalDecision) -> Approval:
+        return workflows.decide(str(workflow_id), decision)
 
     @workflow.post("/{workflow_id}/cancel")
     async def cancel_workflow(workflow_id: UUID) -> WorkflowState:

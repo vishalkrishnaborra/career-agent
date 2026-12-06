@@ -1,0 +1,173 @@
+"use client";
+
+import type { FormEvent } from "react";
+
+export type Policy = {
+  mode: "manual" | "assisted" | "autonomous";
+  allow_workspace_reads: boolean;
+  allow_model_generation: boolean;
+  allow_cloud_samples: boolean;
+  max_attempts: number;
+  max_tools: number;
+  approval_seconds: number;
+};
+
+export type Controls = { policy: Policy; emergency_stop: boolean };
+
+export type Approval = {
+  workflow_id: string;
+  status: "pending" | "approved" | "rejected" | "expired" | "dispatching" | "used" | "uncertain" | "cancelled";
+  revision: number;
+  expires_at: string;
+  preview: {
+    kind: "local_compute" | "workspace_read" | "model_generation";
+    objective: string;
+    agents: string[];
+    tools: string[];
+    values: number[];
+    provider: "ollama" | "openrouter" | null;
+    model: string | null;
+  };
+};
+
+export type Audit = {
+  event: string;
+  workflow_id: string | null;
+  at: string;
+  status: string | null;
+  stage: string | null;
+  tool: string | null;
+  tool_status: string | null;
+  agent: string | null;
+  provider: string | null;
+  provider_ok: boolean | null;
+  tokens_in: number | null;
+  tokens_out: number | null;
+  reported_cost_usd: number | null;
+  issue: string | null;
+  approval: string | null;
+};
+
+const button = "retry-button rounded-lg border px-4 py-2";
+const input = "profile-input mt-1 w-full rounded-lg border p-2";
+const readable = (text: string) => text.replaceAll("_", " ");
+
+function ApprovalPreview({ approval, busy, decide }: {
+  approval: Approval;
+  busy: boolean;
+  decide: (id: string, body: object) => void;
+}) {
+  const preview = approval.preview;
+  function modify(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const provider = form.get("provider");
+    const values = form.get("values");
+    decide(approval.workflow_id, {
+      revision: approval.revision, decision: "modify",
+      ...(provider ? { provider } : {}),
+      ...(typeof values === "string" ? { values: values.split(",").map((item) => item.trim() ? Number(item) : null) } : {}),
+    });
+  }
+
+  return (
+    <article className="space-y-2 rounded-lg border p-3">
+      <h4 className="font-medium capitalize">{readable(preview.kind)} · {approval.status}</h4>
+      <p className="supporting-text">Workflow {approval.workflow_id.slice(0, 8)} · Revision {approval.revision} · Expires {new Date(approval.expires_at).toLocaleString()}</p>
+      {preview.agents.length > 0 && <p>{preview.agents.map(readable).join(", ")} can read {preview.tools.map(readable).join(", ")}.</p>}
+      {preview.values.length > 0 && <p>Compute the {preview.objective} of [{preview.values.join(", ")}].{preview.provider && " Return the numeric value."}</p>}
+      {preview.provider && <p>Destination {preview.provider} · Model {preview.model} · One zero-cost request. {preview.provider === "openrouter" ? "The sample numbers will be sent to OpenRouter." : "The sample stays on the loopback Ollama connection."}</p>}
+      {approval.status === "pending" && (
+        <>
+          {preview.values.length > 0 && (
+            <form className="flex flex-wrap items-end gap-2" onSubmit={modify}>
+              {preview.provider && <label>Revise destination<select name="provider" className={input} defaultValue={preview.provider}><option value="ollama">Ollama</option><option value="openrouter">OpenRouter</option></select></label>}
+              <label>Revise sample values<input className={input} name="values" defaultValue={preview.values.join(", ")} required /></label>
+              <button className={button} type="submit" disabled={busy}>Save revised preview</button>
+            </form>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <button className="profile-save rounded-lg border px-4 py-2" type="button" disabled={busy} onClick={() => decide(approval.workflow_id, { revision: approval.revision, decision: "approve" })}>Approve preview</button>
+            <button className={button} type="button" disabled={busy} onClick={() => decide(approval.workflow_id, { revision: approval.revision, decision: "reject" })}>Reject preview</button>
+          </div>
+        </>
+      )}
+    </article>
+  );
+}
+
+export default function ExecutionControls({ control, approvals, events, busy, save, setStop, decide }: {
+  control: Controls;
+  approvals: Approval[];
+  events: Audit[];
+  busy: boolean;
+  save: (policy: Policy) => void;
+  setStop: (engaged: boolean) => void;
+  decide: (id: string, body: object) => void;
+}) {
+  const policy = control.policy;
+  function savePolicy(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    save({
+      mode: fields.get("mode") as Policy["mode"],
+      allow_workspace_reads: fields.has("workspace"),
+      allow_model_generation: fields.has("models"),
+      allow_cloud_samples: fields.has("cloud"),
+      max_attempts: Number(fields.get("attempts")),
+      max_tools: Number(fields.get("tools")),
+      approval_seconds: Number(fields.get("expiry")),
+    });
+  }
+
+  return (
+    <div className="space-y-5 border-t pt-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <p role="status">Emergency stop {control.emergency_stop ? "engaged" : "ready"}</p>
+        <button className={button} type="button" disabled={busy && control.emergency_stop} onClick={() => setStop(!control.emergency_stop)}>
+          {control.emergency_stop ? "Release emergency stop" : "Engage emergency stop"}
+        </button>
+      </div>
+      <details>
+        <summary className="font-medium">Autonomy and permissions</summary>
+        <form key={JSON.stringify(policy)} className="mt-3 space-y-2" onSubmit={savePolicy}>
+          <fieldset className="space-y-2" disabled={busy}>
+            <legend className="sr-only">Execution policy</legend>
+            <label className="block max-w-xs">Execution mode<select name="mode" className={input} defaultValue={policy.mode}><option value="manual">Manual</option><option value="assisted">Assisted</option><option value="autonomous">Autonomous</option></select></label>
+            <p className="supporting-text">Manual reviews every run. Assisted reviews workspace reads and model requests. Autonomous can run permitted local reads. Model requests always require approval.</p>
+            <label className="profile-check"><input className="profile-checkbox" type="checkbox" name="workspace" defaultChecked={policy.allow_workspace_reads} />Allow local workspace summaries</label>
+            <label className="profile-check"><input className="profile-checkbox" type="checkbox" name="models" defaultChecked={policy.allow_model_generation} />Allow approved model samples</label>
+            <label className="profile-check"><input className="profile-checkbox" type="checkbox" name="cloud" defaultChecked={policy.allow_cloud_samples} />Allow approved public samples on OpenRouter</label>
+            <div className="grid gap-2 md:grid-cols-3">
+              <label>Maximum attempts<input className={input} type="number" name="attempts" defaultValue={policy.max_attempts} min={1} max={3} required /></label>
+              <label>Maximum tool calls<input className={input} type="number" name="tools" defaultValue={policy.max_tools} min={1} max={27} required /></label>
+              <label>Approval lifetime (seconds)<input className={input} type="number" name="expiry" defaultValue={policy.approval_seconds} min={5} max={900} required /></label>
+            </div>
+            <button className={button} type="submit">Save execution policy</button>
+          </fieldset>
+        </form>
+      </details>
+      <div className="space-y-2">
+        <h3 className="font-medium">Approvals</h3>
+        {approvals.length === 0 && <p className="supporting-text">No approval requests yet.</p>}
+        {approvals.slice(0, 12).map((approval) => <ApprovalPreview key={`${approval.workflow_id}:${approval.revision}`} approval={approval} busy={busy || control.emergency_stop} decide={decide} />)}
+      </div>
+      <details>
+        <summary className="font-medium">Execution history</summary>
+        {events.length === 0 && <p className="supporting-text">No execution events yet.</p>}
+        <ul className="supporting-text mt-2 space-y-2">
+          {events.map((event, index) => (
+            <li key={`${event.at}-${index}`}>
+              {new Date(event.at).toLocaleTimeString()} · {readable(event.event)}
+              {(event.workflow_id || event.agent || event.tool || event.provider || event.status || event.stage || event.issue || event.approval || event.tool_status) && " · "}
+              {[event.workflow_id?.slice(0, 8), event.agent, event.tool, event.provider, event.status, event.stage, event.issue, event.approval, event.tool_status].filter(Boolean).map((part) => readable(part!)).join(" · ")}
+              {event.provider_ok !== null && ` · ${event.provider_ok ? "ok" : "failed"}`}
+              {(event.tokens_in !== null || event.tokens_out !== null) && ` · tokens in ${event.tokens_in ?? "?"}, out ${event.tokens_out ?? "?"}`}
+              {event.reported_cost_usd !== null && ` · reported USD ${event.reported_cost_usd}`}
+            </li>
+          ))}
+        </ul>
+      </details>
+    </div>
+  );
+}

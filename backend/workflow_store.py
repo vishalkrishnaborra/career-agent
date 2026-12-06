@@ -3,36 +3,22 @@ from __future__ import annotations
 import sqlite3
 import time
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
-from typing import Annotated, Iterator, Literal
-from uuid import uuid4
+from typing import Iterator
+from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, model_validator
 
 from backend.specialist_tools import Agent
-from backend.specialists import SpecialistObjective, SpecialistReport, SpecialistSummary
+from backend.specialists import SpecialistReport, SpecialistSummary, planned_tools
 
-Stage = Literal["planning", "execution", "validation", "completion"]
-Status = Literal["running", "interrupted", "completed", "cancelled", "failed", "timed_out"]
-Objective = Literal["sum", "maximum"]
-WorkflowObjective = Objective | SpecialistObjective
-ErrorCode = Literal[
-    "interrupted", "provider_unavailable", "rate_limited", "provider_error",
-    "attempt_timeout", "deadline", "attempt_limit", "invalid_result", "execution_error",
-    "routing_paused",
-]
-Sample = Annotated[int, Field(strict=True, ge=-1000, le=1000)]
-
-
-def now() -> datetime:
-    return datetime.now(UTC)
-
-
-class WorkflowError(RuntimeError):
-    def __init__(self, status: int, detail: str) -> None:
-        self.status = status
-        super().__init__(detail)
+from backend.execution import (
+    ActionPreview, Approval, ApprovalDecision, AuditEvent, Destination, ErrorCode,
+    ExecutionPolicy, Objective, Sample, Stage, Status, WorkflowError, WorkflowObjective,
+    approval_row, initialize, log, now, read_policy, write_approval, write_policy,
+)
 
 
 class WorkflowStart(BaseModel):
@@ -41,11 +27,17 @@ class WorkflowStart(BaseModel):
     objective: WorkflowObjective
     values: list[Sample] = Field(default_factory=list, max_length=32)
     pause_after_plan: StrictBool = False
+    model_provider: Destination | None = None
+    request_id: UUID | None = None
 
     @model_validator(mode="after")
     def validate_context(self) -> WorkflowStart:
         if bool(self.values) != (self.objective in ("sum", "maximum")):
             raise ValueError("Sample workflows require numbers. Specialist workflows use local records.")
+        if self.model_provider is not None and not self.values:
+            raise ValueError("Only numeric samples support model execution.")
+        if self.model_provider is not None and self.request_id is None:
+            raise ValueError("Model samples require a request ID.")
         return self
 
 
@@ -71,6 +63,8 @@ class WorkflowState(BaseModel):
     completed_stages: list[Stage] = Field(default_factory=list)
     plan: WorkflowPlan | None = None
     attempts: int = 0
+    tool_calls: int = 0
+    model_provider: Destination | None = None
     result: int | None = None
     specialist_reports: list[SpecialistReport] = Field(default_factory=list, max_length=6)
     specialist_summary: SpecialistSummary | None = None
@@ -85,7 +79,7 @@ class WorkflowState(BaseModel):
 
 
 class WorkflowStore:
-    """Keep one JSON checkpoint per workflow and guard writes with a short-lived owner ID."""
+    """Persist checkpoints, approvals, idempotency keys and audit events together."""
 
     def __init__(self, data_dir: Path) -> None:
         self.path = data_dir / "workflows.sqlite3"
@@ -104,6 +98,7 @@ class WorkflowStore:
                             owner TEXT, lease_until REAL
                         )
                     """)
+                    initialize(connection)
                     if write:
                         connection.execute("BEGIN IMMEDIATE")
                     yield connection
@@ -114,92 +109,324 @@ class WorkflowStore:
 
     @staticmethod
     def _load(row: sqlite3.Row) -> WorkflowState:
-        state = WorkflowState.model_validate_json(row["state"])
-        if state.status == "running" and row["lease_until"] <= time.time():
-            state.status = "interrupted"
-            state.add_issue("interrupted")
-            state.errors[-1].at = datetime.fromtimestamp(row["lease_until"], UTC)
-            state.updated_at = state.errors[-1].at
-        return state
+        return WorkflowState.model_validate_json(row["state"])
 
     @staticmethod
-    def _find(connection: sqlite3.Connection, workflow_id: str) -> sqlite3.Row:
-        row = connection.execute("SELECT * FROM workflows WHERE id = ?", (workflow_id,)).fetchone()
+    def _find(db: sqlite3.Connection, workflow_id: str) -> sqlite3.Row:
+        row = db.execute("SELECT * FROM workflows WHERE id = ?", (workflow_id,)).fetchone()
         if row is None:
             raise WorkflowError(404, "Workflow not found.")
         return row
 
-    def get(self, workflow_id: str) -> WorkflowState:
-        with self._connection() as connection:
-            return self._load(self._find(connection, workflow_id))
-
-    def recent(self) -> list[WorkflowState]:
-        with self._connection() as connection:
-            rows = connection.execute(
-                "SELECT * FROM workflows ORDER BY updated_at DESC, id LIMIT 20"
-            ).fetchall()
-            return [self._load(row) for row in rows]
+    @staticmethod
+    def _owns(row: sqlite3.Row, owner: str) -> bool:
+        return row["owner"] == owner and row["lease_until"] > time.time()
 
     @staticmethod
-    def _save(
-        connection: sqlite3.Connection, state: WorkflowState,
-        owner: str | None, lease_until: float | None,
-    ) -> None:
+    def _save(db: sqlite3.Connection, state: WorkflowState, owner: str | None, lease_until: float | None) -> None:
         state.updated_at = now()
         if state.status != "running":
-            owner = None
-            lease_until = None
-        connection.execute("""
+            owner, lease_until = None, None
+        db.execute("""
             INSERT INTO workflows (id, state, updated_at, owner, lease_until)
             VALUES (?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at,
                 owner = excluded.owner, lease_until = excluded.lease_until
             """, (state.id, state.model_dump_json(), state.updated_at.isoformat(), owner, lease_until))
 
-    def claim(
-        self, workflow: WorkflowStart | str, lease_seconds: float,
-    ) -> tuple[WorkflowState, str]:
-        with self._connection(write=True) as connection:
+    @staticmethod
+    def _audit_state(db: sqlite3.Connection, state: WorkflowState, event: str = "checkpoint", issue=None) -> None:
+        log(db, AuditEvent(
+            event=event, workflow_id=state.id, objective=state.objective, stage=state.stage,
+            status=state.status, issue=issue, agents=state.plan.delegates if state.plan else [],
+        ))
+
+    @staticmethod
+    def _approval_change(db, approval, configuration, status, *, event=None) -> None:
+        approval.status = status
+        approval.revision += 1
+        approval.decided_at = now()
+        write_approval(db, approval, configuration)
+        log(db, AuditEvent(event="approval", workflow_id=approval.workflow_id, approval=event or status))
+
+    def _interrupt(self, db, state: WorkflowState, *, reason: ErrorCode, cancel: bool = False) -> None:
+        entry = approval_row(db, state.id)
+        if entry and entry[0].status == "dispatching":
+            self._approval_change(db, *entry, "uncertain")
+            state.status = "failed"
+            reason = "delivery_uncertain"
+        elif cancel:
+            state.status = "cancelled"
+            if entry and entry[0].status in ("pending", "approved"):
+                self._approval_change(db, *entry, "cancelled")
+        else:
+            state.status = "interrupted"
+        if reason != "interrupted" or not cancel:
+            state.add_issue(reason)
+        if state.status in ("cancelled", "failed"):
+            state.finished_at = now()
+        self._save(db, state, None, None)
+
+    def recover(self) -> None:
+        with self._connection(write=True) as db:
+            timestamp = time.time()
+            stale = db.execute(
+                "SELECT * FROM workflows WHERE owner IS NOT NULL AND lease_until <= ?", (timestamp,)
+            ).fetchall()
+            for row in stale:
+                state = self._load(row)
+                self._interrupt(db, state, reason="interrupted")
+                self._audit_state(db, state, "lease_recovered", state.errors[-1].code)
+            expired = db.execute("""
+                SELECT workflow_id FROM execution_approvals
+                WHERE status IN ('pending', 'approved') AND expires <= ?
+            """, (timestamp,)).fetchall()
+            for row in expired:
+                entry = approval_row(db, row["workflow_id"])
+                self._approval_change(db, *entry, "expired")
+                state = self._load(self._find(db, row["workflow_id"]))
+                if state.status in ("running", "interrupted", "awaiting_approval"):
+                    self._interrupt(db, state, reason="approval_expired", cancel=True)
+                    self._audit_state(db, state, issue="approval_expired")
+
+    def policy(self) -> tuple[ExecutionPolicy, bool]:
+        with self._connection() as db:
+            return read_policy(db)
+
+    def set_policy(self, policy: ExecutionPolicy) -> None:
+        with self._connection(write=True) as db:
+            _, stopped = read_policy(db)
+            write_policy(db, policy, stopped)
+            log(db, AuditEvent(event="policy_changed"))
+
+    def emergency(self, engaged: bool) -> None:
+        self.recover()
+        with self._connection(write=True) as db:
+            policy, stopped = read_policy(db)
+            if stopped == engaged:
+                return
+            write_policy(db, policy, engaged)
+            log(db, AuditEvent(event="stop_engaged" if engaged else "stop_released"))
+            if engaged:
+                for row in db.execute("SELECT * FROM workflows WHERE owner IS NOT NULL").fetchall():
+                    state = self._load(row)
+                    self._interrupt(db, state, reason="emergency_stop")
+                    self._audit_state(db, state, issue=state.errors[-1].code)
+
+    def get(self, workflow_id: str) -> WorkflowState:
+        self.recover()
+        with self._connection() as db:
+            return self._load(self._find(db, workflow_id))
+
+    def recent(self) -> list[WorkflowState]:
+        self.recover()
+        with self._connection() as db:
+            return [self._load(row) for row in db.execute(
+                "SELECT * FROM workflows ORDER BY updated_at DESC, id LIMIT 20"
+            ).fetchall()]
+
+    def approvals(self) -> list[Approval]:
+        self.recover()
+        with self._connection() as db:
+            return [Approval.model_validate_json(row["data"]) for row in db.execute("""
+                SELECT data FROM execution_approvals
+                ORDER BY (status = 'pending') DESC, expires DESC LIMIT 50
+            """).fetchall()]
+
+    def history(self) -> list[AuditEvent]:
+        self.recover()
+        with self._connection() as db:
+            return [AuditEvent.model_validate_json(row["data"]) for row in db.execute(
+                "SELECT data FROM execution_events ORDER BY sequence DESC LIMIT 100"
+            ).fetchall()]
+
+    @staticmethod
+    def _check_policy(policy: ExecutionPolicy, state: WorkflowState) -> None:
+        if state.model_provider and (
+            not policy.allow_model_generation
+            or (state.model_provider == "openrouter" and not policy.allow_cloud_samples)
+        ):
+            raise WorkflowError(403, "Model execution is outside the configured permissions.")
+        if not state.context and not policy.allow_workspace_reads:
+            raise WorkflowError(403, "Workspace reads are outside the configured permissions.")
+
+    @staticmethod
+    def needs_review(policy: ExecutionPolicy, state: WorkflowState) -> bool:
+        return (
+            state.model_provider is not None or policy.mode == "manual"
+            or (policy.mode == "assisted" and not state.context)
+        )
+
+    def claim(self, workflow: WorkflowStart | str, lease_seconds: float) -> tuple[WorkflowState, str | None]:
+        self.recover()
+        with self._connection(write=True) as db:
+            policy, stopped = read_policy(db)
             if isinstance(workflow, str):
-                state = self._load(self._find(connection, workflow))
+                state = self._load(self._find(db, workflow))
                 if state.status != "interrupted":
-                    raise WorkflowError(409, "Only interrupted workflows can resume.")
+                    raise WorkflowError(409, "Only interrupted or approved workflows can resume.")
                 if state.retry_after and state.retry_after > now():
                     raise WorkflowError(409, "The provider is still in its cooldown period.")
             else:
+                fingerprint = sha256(workflow.model_dump_json(exclude={"request_id"}).encode()).hexdigest()
+                if workflow.request_id:
+                    row = db.execute(
+                        "SELECT fingerprint, workflow_id FROM workflow_requests WHERE request_id = ?",
+                        (str(workflow.request_id),),
+                    ).fetchone()
+                    if row:
+                        if row["fingerprint"] != fingerprint:
+                            raise WorkflowError(409, "This request ID belongs to a different workflow.")
+                        return self._load(self._find(db, row["workflow_id"])), None
                 state = WorkflowState(
                     id=str(uuid4()), objective=workflow.objective, context=workflow.values,
-                    pause_after_plan=workflow.pause_after_plan,
+                    pause_after_plan=workflow.pause_after_plan, model_provider=workflow.model_provider,
                 )
+            if stopped:
+                raise WorkflowError(409, "Emergency stop is engaged.")
+            self._check_policy(policy, state)
             timestamp = time.time()
-            if connection.execute(
-                "SELECT 1 FROM workflows WHERE lease_until > ? LIMIT 1", (timestamp,)
-            ).fetchone():
+            if db.execute("SELECT 1 FROM workflows WHERE lease_until > ? LIMIT 1", (timestamp,)).fetchone():
                 raise WorkflowError(409, "A workflow is already running.")
             state.status = "running"
             state.retry_after = None
             owner = uuid4().hex
-            self._save(connection, state, owner, timestamp + lease_seconds)
+            self._save(db, state, owner, timestamp + lease_seconds)
+            if isinstance(workflow, WorkflowStart) and workflow.request_id:
+                db.execute("INSERT INTO workflow_requests VALUES (?, ?, ?)",
+                           (str(workflow.request_id), fingerprint, state.id))
+            self._audit_state(db, state, "resumed" if isinstance(workflow, str) else "started")
             return state, owner
 
-    def checkpoint(self, state: WorkflowState, owner: str) -> bool:
-        with self._connection(write=True) as connection:
-            row = self._find(connection, state.id)
-            if row["owner"] != owner or row["lease_until"] <= time.time():
+    def checkpoint(self, state: WorkflowState, owner: str, *, preview=None, configuration=None,
+                   model_finished: bool = False, abandon_dispatch: bool = False) -> bool:
+        with self._connection(write=True) as db:
+            row = self._find(db, state.id)
+            policy, stopped = read_policy(db)
+            if not self._owns(row, owner) or stopped:
                 return False
-            self._save(connection, state, owner, row["lease_until"])
+            previous = self._load(row)
+            state.tool_calls = previous.tool_calls
+            entry = approval_row(db, state.id)
+            if preview is not None and entry is None:
+                approval = Approval(workflow_id=state.id, preview=preview, expires_at=now() + timedelta(seconds=policy.approval_seconds))
+                write_approval(db, approval, configuration)
+                log(db, AuditEvent(event="approval", workflow_id=state.id, approval="pending"))
+                state.status = "awaiting_approval"
+            if model_finished and (not entry or entry[0].status != "dispatching"):
+                raise WorkflowError(409, "No approved model dispatch can be completed.")
+            if entry and (model_finished or (state.status == "completed" and entry[0].status == "approved")):
+                self._approval_change(db, *entry, "used")
+            elif entry and entry[0].status == "dispatching" and (abandon_dispatch or state.status != "running"):
+                self._approval_change(db, *entry, "uncertain")
+                state.status = "failed"
+                state.add_issue("delivery_uncertain")
+                state.finished_at = now()
+            self._save(db, state, owner, row["lease_until"])
+            if previous.stage != state.stage or previous.status != state.status or previous.errors != state.errors:
+                issue = state.errors[-1].code if previous.errors != state.errors else None
+                self._audit_state(db, state, issue=issue)
             return True
 
+    def approval(self, workflow_id: str) -> Approval | None:
+        with self._connection() as db:
+            item = approval_row(db, workflow_id)
+            return item[0] if item else None
+
+    def decide(self, workflow_id: str, decision: ApprovalDecision, *, model=None, configuration=None) -> Approval:
+        self.recover()
+        with self._connection(write=True) as db:
+            row = self._find(db, workflow_id)
+            state = self._load(row)
+            entry = approval_row(db, workflow_id)
+            if not entry or entry[0].status != "pending" or entry[0].revision != decision.revision or entry[0].expires_at <= now():
+                raise WorkflowError(409, "The approval changed or expired. Refresh the preview.")
+            approval, approved_config = entry
+            policy, stopped = read_policy(db)
+            if decision.decision == "modify":
+                if decision.provider is None and decision.values is None:
+                    raise WorkflowError(422, "Choose a revised destination or sample values.")
+                if decision.provider is not None:
+                    if not state.model_provider or not model or not configuration:
+                        raise WorkflowError(422, "Choose a configured model destination.")
+                    state.model_provider = approval.preview.provider = decision.provider
+                    approval.preview.model = model
+                    approved_config = configuration
+                if decision.values is not None:
+                    if not state.context:
+                        raise WorkflowError(422, "This preview has no numeric sample.")
+                    state.context = approval.preview.values = decision.values
+                    state.plan.item_count = len(state.context)
+                self._approval_change(db, approval, approved_config, "pending", event="modified")
+            elif decision.decision == "approve":
+                if decision.provider is not None or decision.values is not None:
+                    raise WorkflowError(422, "Save the revised preview before approving it.")
+                if stopped:
+                    raise WorkflowError(409, "Emergency stop is engaged.")
+                self._check_policy(policy, state)
+                self._approval_change(db, approval, approved_config, "approved")
+                state.status = "interrupted"
+            else:
+                if decision.provider is not None or decision.values is not None:
+                    raise WorkflowError(422, "Reject the current preview without modifications.")
+                self._approval_change(db, approval, approved_config, "rejected")
+                state.status = "cancelled"
+                state.finished_at = now()
+                state.add_issue("approval_rejected")
+            self._save(db, state, None, None)
+            self._audit_state(db, state, issue="approval_rejected" if decision.decision == "reject" else None)
+            return approval
+
+    def authorize(self, workflow_id: str, owner: str, *, provider=None, configuration=None,
+                  dispatch: bool = False, event: AuditEvent | None = None) -> None:
+        with self._connection(write=True) as db:
+            row = self._find(db, workflow_id)
+            policy, stopped = read_policy(db)
+            if stopped or not self._owns(row, owner):
+                raise WorkflowError(409, "The workflow no longer owns execution.")
+            state = self._load(row)
+            self._check_policy(policy, state)
+            if state.attempts > policy.max_attempts:
+                raise WorkflowError(403, "The workflow reached its execution attempt limit.")
+            if self.needs_review(policy, state):
+                entry = approval_row(db, workflow_id)
+                if not entry or entry[0].status != "approved" or entry[0].expires_at <= now():
+                    raise WorkflowError(409, "Current approval is required.")
+                preview = entry[0].preview
+                if (
+                    preview.objective != state.objective or preview.values != state.context
+                    or preview.provider != state.model_provider
+                    or preview.agents != (state.plan.delegates if state.plan else [])
+                    or preview.tools != planned_tools(preview.agents)
+                ):
+                    raise WorkflowError(409, "The workflow differs from its approved preview.")
+                if provider is not None and (provider != entry[0].preview.provider or configuration != entry[1]):
+                    raise WorkflowError(409, "The approved provider configuration changed.")
+                if dispatch:
+                    self._approval_change(db, *entry, "dispatching")
+            if event:
+                if event.event == "tool_started":
+                    if state.tool_calls >= policy.max_tools:
+                        raise WorkflowError(403, "The workflow reached its tool execution limit.")
+                    state.tool_calls += 1
+                    self._save(db, state, owner, row["lease_until"])
+                log(db, event)
+
+    def append_event(self, event: AuditEvent) -> None:
+        with self._connection(write=True) as db:
+            log(db, event)
+
     def stop(self, workflow_id: str, *, cancel: bool) -> WorkflowState:
-        with self._connection(write=True) as connection:
-            state = self._load(self._find(connection, workflow_id))
+        self.recover()
+        with self._connection(write=True) as db:
+            state = self._load(self._find(db, workflow_id))
             desired: Status = "cancelled" if cancel else "interrupted"
             if state.status == desired:
                 return state
-            if state.status not in ("running", "interrupted"):
+            if state.status not in ("running", "interrupted", "awaiting_approval"):
                 raise WorkflowError(409, "This workflow has already ended.")
-            state.status = desired
-            if cancel:
-                state.finished_at = now()
-            self._save(connection, state, None, None)
+            if state.status == "awaiting_approval" and not cancel:
+                return state
+            self._interrupt(db, state, reason="interrupted", cancel=cancel)
+            self._audit_state(db, state, issue=state.errors[-1].code if state.errors else None)
             return state

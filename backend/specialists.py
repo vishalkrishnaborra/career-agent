@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import Callable, Literal
 
 from pydantic import Field, NonNegativeInt
 
@@ -69,8 +69,20 @@ def select_specialists(objective: str) -> list[Agent]:
     return [agent for agent in _ASSIGNMENTS if agent == objective]
 
 
-async def delegate(agent: Agent, tools: ToolRegistry) -> SpecialistReport:
-    results = [await tools.execute(agent, name, args) for name, args in _ASSIGNMENTS[agent]]
+def planned_tools(agents: list[Agent]) -> list[ToolName]:
+    return list(dict.fromkeys(name for agent in agents for name, _ in _ASSIGNMENTS[agent]))
+
+
+async def delegate(
+    agent: Agent, tools: ToolRegistry, *,
+    before: Callable[[ToolName], None], after: Callable[[ToolExecution], None],
+) -> SpecialistReport:
+    results = []
+    for name, args in _ASSIGNMENTS[agent]:
+        before(name)
+        result = await tools.execute(agent, name, args)
+        after(result)
+        results.append(result)
     return SpecialistReport(agent=agent, tools=results, deferred=_DEFERRED[agent])
 
 

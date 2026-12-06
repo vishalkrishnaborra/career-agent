@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import ExecutionControls from "./execution-controls";
+import type { Approval, Audit, Controls } from "./execution-controls";
 
 const stages = ["planning", "execution", "validation", "completion"] as const;
 const stageLabels = {
@@ -12,6 +14,7 @@ const stageLabels = {
 const statusLabels = {
   running: "Running",
   interrupted: "Paused",
+  awaiting_approval: "Awaiting approval",
   completed: "Completed",
   cancelled: "Cancelled",
   failed: "Failed",
@@ -28,6 +31,11 @@ const errorLabels: Record<string, string> = {
   invalid_result: "The result failed validation.",
   execution_error: "Execution failed.",
   routing_paused: "Waiting for an eligible model route.",
+  permission_denied: "Execution permission or its configured limit prevented this action.",
+  approval_expired: "The approval expired.",
+  approval_rejected: "The preview was rejected.",
+  emergency_stop: "Execution paused after emergency stop.",
+  delivery_uncertain: "A model request may have been sent. This workflow will not resend it.",
 };
 
 const agentLabels = {
@@ -128,7 +136,16 @@ async function workflowRequest(
     const error = await response.json().catch(() => ({}));
     throw new Error(typeof error.detail === "string" ? error.detail : "Workflow request failed.");
   }
-  return response.json();
+  return response.status === 204 ? null : response.json();
+}
+
+async function workflowSnapshot(backendUrl: string, token: string, signal?: AbortSignal) {
+  const [runs, control, approvals, history] = await Promise.all(
+    ["", "/control", "/approvals", "/history"].map(
+      (path) => workflowRequest(backendUrl, token, path, "GET", undefined, signal),
+    ),
+  );
+  return { runs: runs as Workflow[], control: control as Controls, approvals: approvals as Approval[], history: history as Audit[] };
 }
 
 export default function WorkflowsSection({ backendUrl }: { backendUrl: string }) {
@@ -139,9 +156,21 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
   const [pauseAfterPlan, setPauseAfterPlan] = useState(true);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [control, setControl] = useState<Controls | null>(null);
+  const [approvals, setApprovals] = useState<Approval[]>([]);
+  const [history, setHistory] = useState<Audit[]>([]);
+  const [modelProvider, setModelProvider] = useState("");
+  const requestId = useRef<{ body: string; id: string } | null>(null);
   const selected = runs?.find((run) => run.id === selectedId) ?? runs?.[0];
   const running = runs?.some((run) => run.status === "running") ?? false;
   const sampleObjective = objective === "sum" || objective === "maximum";
+
+  function applySnapshot(snapshot: Awaited<ReturnType<typeof workflowSnapshot>>) {
+    setRuns(snapshot.runs);
+    setControl(snapshot.control);
+    setApprovals(snapshot.approvals);
+    setHistory(snapshot.history);
+  }
 
   useEffect(() => {
     if (!running || busy) return;
@@ -149,8 +178,8 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
       try {
-        const result: Workflow[] = await workflowRequest(backendUrl, token, "", "GET", undefined, controller.signal);
-        if (!controller.signal.aborted) setRuns(result);
+        const result = await workflowSnapshot(backendUrl, token, controller.signal);
+        if (!controller.signal.aborted) applySnapshot(result);
       } catch {
         if (!controller.signal.aborted) setMessage("Live status is unavailable. Refresh to try again.");
       }
@@ -164,7 +193,7 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
   }, [backendUrl, token, running, busy]);
 
   async function refresh() {
-    setRuns(await workflowRequest(backendUrl, token));
+    applySnapshot(await workflowSnapshot(backendUrl, token));
   }
 
   async function run(action: () => Promise<void>) {
@@ -191,6 +220,11 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
     setToken("");
     setSelectedId(null);
     setMessage("");
+    setControl(null);
+    setApprovals([]);
+    setHistory([]);
+    setModelProvider("");
+    requestId.current = null;
   }
 
   return (
@@ -209,9 +243,17 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
         <div className="mt-4 space-y-5">
           <form className="space-y-3" onSubmit={(event) => {
             event.preventDefault();
-            void run(() => change("", {
+            const body = {
               objective, ...(sampleObjective ? { values: sample } : {}), pause_after_plan: pauseAfterPlan,
-            }));
+              ...(sampleObjective && control?.policy.allow_model_generation && modelProvider ? { model_provider: modelProvider } : {}),
+            };
+            const fingerprint = JSON.stringify(body);
+            const id = requestId.current?.body === fingerprint ? requestId.current.id : crypto.randomUUID();
+            requestId.current = { body: fingerprint, id };
+            void run(async () => {
+              await change("", { ...body, request_id: id });
+              requestId.current = null;
+            });
           }}>
             <label className="profile-field">
               Objective
@@ -225,11 +267,20 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
               </select>
             </label>
             {sampleObjective && <p className="supporting-text">Sample values are {sample.join(", ")}.</p>}
+            {sampleObjective && control?.policy.allow_model_generation && (
+              <label className="profile-field block max-w-xs">Execution destination
+                <select className="profile-input ml-2 rounded-lg border p-2" disabled={busy} value={modelProvider} onChange={(event) => setModelProvider(event.target.value)}>
+                  <option value="">Deterministic local sample</option>
+                  <option value="ollama">Ollama with approval</option>
+                  {control.policy.allow_cloud_samples && <option value="openrouter">OpenRouter with approval</option>}
+                </select>
+              </label>
+            )}
             <label className="profile-check">
               <input checked={pauseAfterPlan} className="profile-checkbox" disabled={busy} onChange={(event) => setPauseAfterPlan(event.target.checked)} type="checkbox" />
               Pause after planning
             </label>
-            <button className="profile-save rounded-lg border px-4 py-2" disabled={busy || running} type="submit">Start workflow</button>
+            <button className="profile-save rounded-lg border px-4 py-2" disabled={busy || running || control?.emergency_stop} type="submit">Start workflow</button>
           </form>
           {selected && (
             <div className="space-y-3 border-t pt-4">
@@ -279,11 +330,27 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
               {selected.retry_after && <p className="supporting-text">Retry after {new Date(selected.retry_after).toLocaleString()}</p>}
               <div className="flex flex-wrap gap-2">
                 {selected.status === "running" && <button className={button} disabled={busy} onClick={() => void run(() => change(`/${selected.id}/pause`))} type="button">Pause workflow</button>}
-                {selected.status === "interrupted" && <button className={button} disabled={busy || running} onClick={() => void run(() => change(`/${selected.id}/resume`))} type="button">Resume workflow</button>}
-                {(selected.status === "running" || selected.status === "interrupted") && <button className={button} disabled={busy} onClick={() => void run(() => change(`/${selected.id}/cancel`))} type="button">Cancel workflow</button>}
+                {selected.status === "interrupted" && <button className={button} disabled={busy || running || control?.emergency_stop} onClick={() => void run(() => change(`/${selected.id}/resume`))} type="button">Resume workflow</button>}
+                {(selected.status === "running" || selected.status === "interrupted" || selected.status === "awaiting_approval") && <button className={button} disabled={busy} onClick={() => void run(() => change(`/${selected.id}/cancel`))} type="button">Cancel workflow</button>}
               </div>
             </div>
           )}
+          {control && <ExecutionControls control={control} approvals={approvals} events={history} busy={busy}
+            save={(policy) => void run(async () => {
+              await workflowRequest(backendUrl, token, "/control", "PUT", policy);
+              await refresh();
+              setMessage("Execution policy saved.");
+            })}
+            setStop={(engaged) => void run(async () => {
+              await workflowRequest(backendUrl, token, "/emergency", "POST", { engaged });
+              await refresh();
+            })}
+            decide={(id, body) => void run(async () => {
+              await workflowRequest(backendUrl, token, `/${id}/approval`, "POST", body);
+              setSelectedId(id);
+              await refresh();
+            })}
+          />}
           <div className="flex flex-wrap gap-2">
             <button className={button} disabled={busy} onClick={() => void run(refresh)} type="button">Refresh workflows</button>
             <button className={button} disabled={busy} onClick={lock} type="button">Lock workflows</button>

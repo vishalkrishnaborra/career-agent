@@ -12,9 +12,10 @@ from langsmith import tracing_context
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.ai import ModelGateway, ProviderError
-from backend.routing import ModelRouter, RoutingPaused
+from backend.execution import ActionPreview, ApprovalDecision, AuditEvent, Destination
+from backend.routing import ModelRouter, RoutePermit, RoutingPaused
 from backend.specialist_tools import ToolRegistry
-from backend.specialists import delegate, select_specialists, summarize
+from backend.specialists import delegate, planned_tools, select_specialists, summarize
 from backend.workflow_store import (
     ErrorCode,
     Objective,
@@ -28,7 +29,6 @@ from backend.workflow_store import (
     now,
 )
 
-_MAX_ATTEMPTS = 3
 _EXECUTION_SECONDS = 10
 _ATTEMPT_SECONDS = 2
 
@@ -57,10 +57,11 @@ class WorkflowEngine:
 
     def __init__(
         self, data_dir: Path, *, model_gateway: ModelGateway | ModelRouter | None = None,
-        tools: ToolRegistry | None = None,
+        tools: ToolRegistry | None = None, approved_router: ModelRouter | None = None,
     ) -> None:
         self.store = WorkflowStore(data_dir)
         self._model_gateway = model_gateway
+        self._approved_router = approved_router
         self._tools = tools
         self._tasks: dict[str, asyncio.Task[None]] = {}
 
@@ -79,8 +80,8 @@ class WorkflowEngine:
         state = WorkflowState.model_validate(data["workflow"])
         return state.stage if state.status == "running" else END
 
-    def _checkpoint(self, state: WorkflowState, owner: str) -> _GraphState:
-        if not self.store.checkpoint(state, owner):
+    def _checkpoint(self, state: WorkflowState, owner: str, **changes) -> _GraphState:
+        if not self.store.checkpoint(state, owner, **changes):
             raise _OwnershipLost
         return {"workflow": state.model_dump(mode="json")}
 
@@ -98,6 +99,24 @@ class WorkflowEngine:
     def _calculate(operation: Objective, values: list[int]) -> int:
         return sum(values) if operation == "sum" else max(values)
 
+    def _provider_configuration(self, provider: Destination) -> tuple[str, str]:
+        configured = self._approved_router.credentials.configured_model(provider) if self._approved_router else None
+        if configured is None:
+            raise WorkflowError(409, "Save the provider model and credentials first.")
+        return configured
+
+    def _review(self, state: WorkflowState, owner: str) -> _GraphState | None:
+        policy, _ = self.store.policy()
+        if not self.store.needs_review(policy, state) or self.store.approval(state.id):
+            return None
+        model, configuration = self._provider_configuration(state.model_provider) if state.model_provider else (None, None)
+        kind = "model_generation" if state.model_provider else "local_compute" if state.context else "workspace_read"
+        agents = state.plan.delegates if state.plan else []
+        return self._checkpoint(state, owner, preview=ActionPreview(
+            kind=kind, objective=state.objective, agents=agents, tools=planned_tools(agents),
+            values=state.context, provider=state.model_provider, model=model,
+        ), configuration=configuration)
+
     async def _plan(self, data: _GraphState, runtime: Runtime[_Run]) -> _GraphState:
         state = WorkflowState.model_validate(data["workflow"])
         state.plan = WorkflowPlan(
@@ -105,6 +124,8 @@ class WorkflowEngine:
             delegates=select_specialists(state.objective),
         )
         self._advance(state, "execution")
+        if review := self._review(state, runtime.context.owner):
+            return review
         if state.pause_after_plan:
             state.status = "interrupted"
         return self._checkpoint(state, runtime.context.owner)
@@ -120,7 +141,11 @@ class WorkflowEngine:
             state.add_issue("invalid_result")
             self._finish(state, "failed")
             return self._checkpoint(state, owner)
-        if state.attempts >= _MAX_ATTEMPTS:
+        if review := self._review(state, owner):
+            return review
+        self.store.authorize(state.id, owner)
+        policy, _ = self.store.policy()
+        if state.attempts >= policy.max_attempts:
             state.add_issue("attempt_limit")
             self._finish(state, "failed")
             return self._checkpoint(state, owner)
@@ -129,6 +154,8 @@ class WorkflowEngine:
         self._checkpoint(state, owner)
         if plan.delegates:
             return await self._execute_specialists(state, owner)
+        if state.model_provider is not None:
+            return await self._execute_approved(state, owner)
         try:
             async with asyncio.timeout(None if isinstance(self._model_gateway, ModelRouter) else _ATTEMPT_SECONDS):
                 if self._model_gateway is None:
@@ -145,15 +172,15 @@ class WorkflowEngine:
             if error.retry_at is not None:
                 state.retry_after = datetime.fromtimestamp(error.retry_at, UTC)
         except TimeoutError:
-            self._retry_or_finish(state, "attempt_timeout")
+            self._retry_or_finish(state, "attempt_timeout", policy.max_attempts)
         except ProviderError as error:
             match error.code:
                 case "timeout":
-                    self._retry_or_finish(state, "attempt_timeout")
+                    self._retry_or_finish(state, "attempt_timeout", policy.max_attempts)
                 case "unavailable":
-                    self._retry_or_finish(state, "provider_unavailable")
+                    self._retry_or_finish(state, "provider_unavailable", policy.max_attempts)
                 case "rate_limited":
-                    self._retry_or_finish(state, "rate_limited")
+                    self._retry_or_finish(state, "rate_limited", policy.max_attempts)
                 case _:
                     state.add_issue("provider_error")
                     self._finish(state, "failed")
@@ -164,6 +191,49 @@ class WorkflowEngine:
             await asyncio.sleep(0.1 * 2 ** (state.attempts - 1))
         return checkpoint
 
+    async def _execute_approved(self, state: WorkflowState, owner: str) -> _GraphState:
+        provider = state.model_provider
+        if not provider or not self._approved_router:
+            raise WorkflowError(409, "A configured model destination is required.")
+
+        def guard(version: str, dispatch: bool) -> None:
+            if self._provider_configuration(provider)[1] != version:
+                raise WorkflowError(409, "The approved provider configuration changed.")
+            self.store.authorize(
+                state.id, owner, provider=provider, configuration=version, dispatch=dispatch,
+                event=AuditEvent(event="provider_dispatched", workflow_id=state.id, provider=provider) if dispatch else None,
+            )
+
+        def observe(event, ok, reply) -> None:
+            self.store.append_event(AuditEvent(
+                event="provider_checked" if event == "check" else "provider_result",
+                workflow_id=state.id, provider=provider, provider_ok=ok,
+                tokens_in=reply.input_tokens if reply else None,
+                tokens_out=reply.output_tokens if reply else None,
+                reported_cost_usd=reply.reported_cost_usd if reply else None,
+            ))
+
+        try:
+            result = await self._approved_router.generate(
+                f"Compute the {state.objective} of {state.context}. Return the numeric value.",
+                _Result, privacy="public" if provider == "openrouter" else "local",
+                allowed_cloud=frozenset({provider}) if provider == "openrouter" else frozenset(),
+                permit=RoutePermit(provider, guard, observe),
+            )
+        except RoutingPaused as error:
+            state.status = "interrupted"
+            state.add_issue("routing_paused")
+            if error.retry_at is not None:
+                state.retry_after = datetime.fromtimestamp(error.retry_at, UTC)
+            return self._checkpoint(state, owner, abandon_dispatch=True)
+        except ProviderError:
+            state.add_issue("provider_error")
+            self._finish(state, "failed")
+            return self._checkpoint(state, owner, abandon_dispatch=True)
+        state.result = result.value
+        self._advance(state, "validation")
+        return self._checkpoint(state, owner, model_finished=True)
+
     async def _execute_specialists(self, state: WorkflowState, owner: str) -> _GraphState:
         assigned = select_specialists(state.objective)
         finished = [report.agent for report in state.specialist_reports]
@@ -172,15 +242,26 @@ class WorkflowEngine:
             self._finish(state, "failed")
             return self._checkpoint(state, owner)
         for agent in assigned[len(finished):]:
-            state.specialist_reports.append(await delegate(agent, self._tools))
+            def before(tool) -> None:
+                self.store.authorize(state.id, owner, event=AuditEvent(
+                    event="tool_started", workflow_id=state.id, agent=agent, tool=tool,
+                ))
+
+            def after(result) -> None:
+                self.store.append_event(AuditEvent(
+                    event="tool_finished", workflow_id=state.id, agent=agent, tool=result.tool,
+                    tool_status=result.status,
+                ))
+
+            state.specialist_reports.append(await delegate(agent, self._tools, before=before, after=after))
             self._checkpoint(state, owner)
         self._advance(state, "validation")
         return self._checkpoint(state, owner)
 
     @staticmethod
-    def _retry_or_finish(state: WorkflowState, code: ErrorCode) -> None:
+    def _retry_or_finish(state: WorkflowState, code: ErrorCode, max_attempts: int) -> None:
         state.add_issue(code)
-        if state.attempts >= _MAX_ATTEMPTS:
+        if state.attempts >= max_attempts:
             WorkflowEngine._finish(state, "timed_out" if code == "attempt_timeout" else "failed")
 
     async def _validate(self, data: _GraphState, runtime: Runtime[_Run]) -> _GraphState:
@@ -207,6 +288,8 @@ class WorkflowEngine:
 
     def start(self, workflow: WorkflowStart | str) -> WorkflowState:
         state, owner = self.store.claim(workflow, _EXECUTION_SECONDS + 2)
+        if owner is None:
+            return state
         task = asyncio.create_task(self._run(state, owner))
         self._tasks[state.id] = task
 
@@ -216,6 +299,16 @@ class WorkflowEngine:
 
         task.add_done_callback(forget)
         return state
+
+    def decide(self, workflow_id: str, decision: ApprovalDecision):
+        model, configuration = self._provider_configuration(decision.provider) if decision.provider else (None, None)
+        return self.store.decide(workflow_id, decision, model=model, configuration=configuration)
+
+    def emergency(self, engaged: bool) -> None:
+        self.store.emergency(engaged)
+        if engaged:
+            for task in self._tasks.values():
+                task.cancel()
 
     def stop(self, workflow_id: str, *, cancel: bool) -> WorkflowState:
         state = self.store.stop(workflow_id, cancel=cancel)
@@ -245,6 +338,8 @@ class WorkflowEngine:
             raise
         except TimeoutError:
             self._settle(state.id, owner, "timed_out", "deadline")
+        except WorkflowError:
+            self._settle(state.id, owner, "failed", "permission_denied")
         except Exception:
             self._settle(state.id, owner, "failed", "execution_error")
 

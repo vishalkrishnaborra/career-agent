@@ -174,6 +174,13 @@ class CredentialStore:
             row = self._read(connection, provider)
             return self._version(row) if row else None
 
+    def configured_model(self, provider: str) -> tuple[str, str] | None:
+        with self._connection() as connection:
+            row = self._read(connection, provider)
+            if row is None or (row["credential"] is None and provider != "ollama"):
+                return None
+            return row["model"], self._version(row)
+
     def snapshot(self, provider: str) -> tuple[str, int, SecretStr, str]:
         with self._connection() as connection:
             row = self._read(connection, provider)

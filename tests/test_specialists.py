@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from backend.documents import DocumentStore
+from backend.execution import ExecutionPolicy
 from backend.knowledge import KnowledgeBase
 from backend.main import create_app
 from backend.profile import ProfileStore
@@ -86,9 +87,13 @@ def test_supervisor_aggregates_protected_local_results(tmp_path: Path, monkeypat
                     assert value not in response.text
                 return response.json()
 
-            paused = await wait_for(read, lambda state: state["status"] == "interrupted")
+            paused = await wait_for(read, lambda state: state["status"] == "awaiting_approval")
             assert paused["plan"]["delegates"] == select_specialists("career_review")
             assert paused["specialist_reports"] == []
+            approval = (await http.get(f"{BASE}/approvals")).json()[0]
+            assert (await http.post(uri + "/approval", json={
+                "revision": approval["revision"], "decision": "approve",
+            })).status_code == 200
             assert (await http.post(uri + "/resume")).status_code == 202
             complete = await wait_for(read, lambda state: state["status"] == "completed")
             assert complete["specialist_summary"] == {"agents": 6, "successful_tools": 9, "unsuccessful_tools": 0}
@@ -148,6 +153,7 @@ def test_failed_tool_does_not_block_other_results(tmp_path: Path, monkeypatch):
 
     async def exercise():
         engine = WorkflowEngine(tmp_path, tools=registry)
+        engine.store.set_policy(ExecutionPolicy(mode="autonomous"))
         run = engine.start(WorkflowStart(objective="resume_tailoring"))
 
         async def read():
@@ -216,6 +222,7 @@ def test_resume_skips_checkpointed_specialists(tmp_path: Path, monkeypatch):
 
     async def exercise():
         engine = WorkflowEngine(tmp_path, tools=registry)
+        engine.store.set_policy(ExecutionPolicy(mode="autonomous"))
         run = engine.start(WorkflowStart(objective="career_review"))
         try:
             async with asyncio.timeout(3):

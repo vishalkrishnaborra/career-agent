@@ -148,9 +148,9 @@ export default function Home() {
         >
           <article className="info-panel rounded-2xl border p-6 md:p-8">
             <p className="eyebrow">Development phase</p>
-            <h2 className="mt-5 text-xl font-medium">M2.4 · Model routing</h2>
+            <h2 className="mt-5 text-xl font-medium">M2.5 · Approvals and recovery</h2>
             <p className="supporting-text mt-3">
-              Configure providers, fallback order, and request budgets.
+              Review action previews and manage workflow permissions.
             </p>
           </article>
           <article className="info-panel rounded-2xl border p-6 md:p-8">
