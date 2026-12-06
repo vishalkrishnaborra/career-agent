@@ -1,0 +1,3 @@
+# Configuration scaffold only; branding must not control business logic.
+display_name: FRIDAY
+description: Agentic Career Intelligence System

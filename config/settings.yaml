@@ -1,0 +1,53 @@
+# Configuration contract only; these settings are not enforced by runtime code.
+agent:
+  autonomy_mode: assisted
+  require_approval_for_consequential_actions: true
+  automatic_application_submission: false
+
+models:
+  provider_abstraction: true
+  proposed_primary_provider: gemini
+  byok_required_for_cloud_providers: true
+  paid_model_usage: false
+  cloud_fallbacks:
+    groq:
+      enabled: false
+    openrouter:
+      enabled: false
+    openai:
+      enabled: false
+    anthropic:
+      enabled: false
+  local_fallback:
+    provider: ollama
+    enabled: false
+    base_url_env: OLLAMA_BASE_URL
+
+scheduler:
+  enabled: false
+  timezone: ""
+  quiet_hours:
+    start: ""
+    end: ""
+  resource_limits:
+    max_concurrent_tasks: null
+    max_cpu_percent: null
+    max_memory_mb: null
+  active_tasks: []
+
+integrations:
+  google_oauth:
+    enabled: false
+  browser_automation:
+    enabled: false
+    requires_explicit_authorization: true
+  email_access:
+    enabled: false
+
+security:
+  consequential_actions:
+    default: deny
+    require_human_approval: true
+  sensitive_information_redaction:
+    enabled: true
+  secrets_in_source_control: false

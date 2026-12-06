@@ -1,0 +1,91 @@
+# FRIDAY Project Blueprint
+
+- **Working name:** FRIDAY
+- **Description:** Agentic Career Intelligence System
+- **Internal identifier:** `career-agent`
+
+This is the approved direction for a personal-first, extensible career intelligence system. It targets a minimal, futuristic JARVIS-inspired interface, local-first development, and eventual cloud-first hybrid deployment. Additional monetary cost is zero. Requirements below are goals, not implemented functionality.
+
+## Functional requirements
+
+1. **Job discovery:** Find opportunities from supported job boards, public APIs, company career pages, ATS platforms, GitHub repositories, and manual input, respecting source permissions.
+2. **Job assessment:** Verify eligibility, deduplicate listings, rank opportunities, and support configurable geographic preferences with country weights.
+3. **Knowledge base:** Maintain a dynamic professional evidence base for resumes, certificates, projects, education, skills, and supporting evidence.
+4. **Private profile vault:** Protect contact details, addresses, work authorization, visa status, and reusable application information.
+5. **Document preparation:** Tailor resumes and cover letters using evidence, align keywords for ATS readability, use locked LaTeX templates, generate PDFs, retain versions, and compare before/after changes.
+6. **Application assistance:** Recognize application forms, perform verified autofill, use approved answers, escalate unknown questions, permit manual takeover, verify submissions, and prevent duplicates.
+7. **Autonomy:** Support manual, assisted, and configurable autonomous execution; assisted is the default.
+8. **Application lifecycle:** Track applications; support Gmail monitoring, recruiter communication, follow-ups, calendar integration, and interview preparation where authorized.
+9. **Career intelligence:** Provide skill-gap analysis, resume feedback, learning recommendations, and outcome analytics.
+10. **Memory:** Provide persistent, editable, exportable, and deletable memory that learns from approved corrections without model retraining.
+11. **Background work:** Support on-demand execution and, when available, scheduled discovery, email monitoring, priority alerts, application preparation, deadline monitoring, follow-ups, daily briefings, and weekly reports. Scheduling must support quiet hours, resource-aware limits, and pause/resume.
+12. **Dashboard:** Provide conversational commands, a job feed, application tracking, approvals, resume previews, analytics, execution logs, notifications, and configurable themes.
+13. **AI providers:** Support BYOK through independent provider adapters, encrypted credential storage, quota monitoring, caching, model routing, and optional local inference.
+14. **Protection and control:** Require human approval for consequential actions; apply least privilege, prompt-injection defenses, audit logs, sensitive-data redaction, secure browser sessions, and user data export/deletion.
+15. **Evaluation:** Measure factual consistency, job ranking, resume quality, workflow reliability, time saved, resource consumption, and security using practical evaluations. Do not invent performance claims.
+
+## Planned technical approach
+
+- Python and FastAPI for the backend; Pydantic for structured data.
+- Next.js and TypeScript for the frontend.
+- LangGraph only for workflows that genuinely require agentic orchestration.
+- SQLite initially; introduce no larger database without a demonstrated requirement.
+- Gemini BYOK first; add other providers through independent adapters when required.
+- Ollama as optional local inference.
+- Add retrieval and embeddings when the knowledge base requires them.
+- Use Playwright only for permitted browser automation; LaTeX for resume generation.
+- Use lightweight scheduling and Pytest for backend testing.
+- Use Git and GitHub for version control.
+
+These are planned technologies, not assertions that tools are installed or functionality exists. Paid API usage is disabled by default. Do not introduce PostgreSQL, vector databases, Docker, distributed task queues, MCP, or other infrastructure until justified by an approved milestone.
+
+## Architecture
+
+Use a simple **modular monolith**, not microservices. Keep the frontend, backend API, conditional agent orchestration, functional modules, shared model gateway, private storage, and external tool integrations as clear responsibilities. Prefer deterministic functions over LLM calls where practical. Add abstractions only for concrete requirements.
+
+Keep branding, themes, templates, prompts, model configuration, preferences, and personal information independent from business logic.
+
+```mermaid
+flowchart LR
+    U[User] --> F[Frontend]
+    F --> A[Backend API]
+    A --> M[Functional modules]
+    M <--> D[(Private storage)]
+    M --> O[Agent orchestration when needed]
+    O --> G[Shared model gateway]
+    G --> P[Independent provider adapters]
+    M --> X[Permitted external tools]
+    C[Branding, themes, templates, prompts, preferences] -. independent configuration .-> F
+```
+
+## Roadmap
+
+Testing and security are part of every milestone, not deferred to the end.
+
+| Milestone | Direction |
+|---|---|
+| M0 | Environment and repository foundations |
+| M1 | Profile, knowledge base, and private vault |
+| M2 | Agent orchestration and BYOK |
+| M3 | Job discovery and ranking |
+| M4 | Resume tailoring and document generation |
+| M5 | Application preparation, automation, and approvals |
+| M6 | Communication, scheduling, and tracking |
+| M7 | Career intelligence and adaptive memory |
+| M8 | Complete dashboard and conversational interface |
+| M9 | Hybrid deployment and local worker |
+| M10 | Evaluation and security hardening |
+| M11 | Advanced agentic capabilities where justified |
+| M12 | Benchmarks, documentation, and final demonstration |
+
+The roadmap gives direction only; milestone-specific instructions and architect approval define implementation scope.
+
+## Operational limitations
+
+- BYOK does not remove provider quotas or availability limits.
+- Free hosting cannot guarantee continuous execution.
+- Paid API usage is disabled by default; do not activate paid services or trials requiring payment details.
+- External integrations must follow platform permissions and receive required authorization.
+- Never invent unknown personal information.
+- Local inference and browser tasks depend on local resource availability.
+- Do not claim unimplemented features or fabricate performance metrics.

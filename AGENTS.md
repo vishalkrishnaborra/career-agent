@@ -1,0 +1,24 @@
+# Engineering Rules
+
+- Follow architect-approved milestones and stop at the assigned milestone.
+- Preserve separation of concerns and loose coupling.
+- Never hardcode secrets, credentials, personal information, or user-specific preferences.
+- Keep branding, themes, templates, prompts, models, and profiles independent from core business logic.
+- Never fabricate test results or claim unverified functionality.
+- Prefer deterministic code where AI is unnecessary.
+- Maintain zero additional monetary cost; do not activate paid services or trials requiring payment details.
+- Require explicit owner approval for consequential external actions.
+- Never bypass platform access controls or weaken security settings.
+- Do not commit or push without explicit project-owner approval.
+- Inspect existing files before editing and preserve unrelated user changes.
+- Do not implement future milestones prematurely.
+- Report significant changes, assumptions, validation results, blockers, and unnecessary complexity discovered during implementation.
+- Stop when the assigned milestone is complete.
+- Keep file count and dependency count minimal.
+- Do not create speculative architecture; use a modular monolith and do not introduce microservices without explicit architectural approval.
+- Prefer simple functions over unnecessary classes. Split files when responsibility or maintainability requires it, not arbitrarily.
+- Avoid duplicated documentation and configuration; reuse existing code before adding new modules.
+- Never sacrifice security, correctness, or testability merely to reduce code size.
+- At the start of each new session, read [docs/BLUEPRINT.md](./docs/BLUEPRINT.md) and [docs/PROGRESS.md](./docs/PROGRESS.md).
+- Write public project content, interface text, comments and GitHub descriptions in natural, simple language. Keep it accurate, concise and professional; avoid unnecessary buzzwords, exaggerated claims, repetition, excessive headings, decorative emojis and corporate phrasing.
+- Start commit messages with a natural action ending in "-ing" (for example, "Setting the backend and frontend for FRIDAY"). Do not use conventional prefixes such as `feat:`, `fix:`, `chore:` or `refactor:`.
