@@ -6,9 +6,9 @@ FRIDAY (`career-agent`) is a personal-first project for career research and appl
 
 ## Status
 
-**M1.3 — Professional knowledge base: implemented.**
+**M2.1 — AI provider settings and secure BYOK.**
 
-The local app stores profile and career information in SQLite, protects private profile details with encryption, and supports protected document uploads with deterministic text extraction. Its knowledge base organizes professional details with confirmation state and evidence references. Guided onboarding saves progress and brings together your profile, knowledge base, and document review. Job discovery, application preparation, and AI assistance are future work.
+The local app stores profile and career information in SQLite, protects private profile details with encryption, and supports protected document uploads with deterministic text extraction. Its knowledge base organizes professional details with confirmation state and evidence references. Guided onboarding saves progress and brings together your profile, knowledge base, and document review. The dashboard also stores a Gemini API key and checks access to a selected model. Job discovery and application preparation are planned milestones.
 
 ## Local development (Windows PowerShell)
 
@@ -25,7 +25,7 @@ Install the frontend dependencies from the lockfile:
 npm.cmd --prefix frontend ci
 ```
 
-Before starting the backend, create a local authorization token in its PowerShell window. Copy it to the clipboard for Onboarding, private updates in Profile, Documents, and Knowledge Base:
+Before starting the backend, create a local authorization token in its PowerShell window. Copy it to the clipboard for AI settings, Onboarding, private updates in Profile, Documents, and Knowledge Base:
 
 ```powershell
 $bytes = New-Object byte[] 32
@@ -64,6 +64,16 @@ Run backend tests, frontend type checking, and the production build:
 npm.cmd --prefix frontend run typecheck
 npm.cmd --prefix frontend run build
 ```
+
+## AI provider settings
+
+Open **AI provider settings** with your local profile token. Enter a Gemini model ID, a timeout from 1 to 30 seconds, and your API key. Save to add or replace the key. Leave the key field blank to keep the current key, or use **Remove saved key** to remove it from FRIDAY. Removing a key locally leaves the key active in Google until you revoke it there.
+
+**Test connection** sends the saved key in an HTTPS header to Gemini's model metadata endpoint. The test checks whether the selected model is visible and advertises content generation. It sends no prompt or personal data and does not verify generation quota, billing eligibility, or structured output support. Saving settings never contacts Google. [Gemini model metadata reference](https://ai.google.dev/api/models)
+
+Model generation is disabled in the running app. Use a key from an eligible free-tier project without paid billing. Google controls eligibility, free model availability, quotas, and billing at the project or billing account level. Check your project in Google AI Studio and leave paid billing disabled for zero-cost use. [Google billing guide](https://ai.google.dev/gemini-api/docs/billing) [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing)
+
+Provider settings live in the ignored data directory. FRIDAY encrypts the key with the existing AES-GCM vault code and a separate key file protected by Windows DPAPI. The dashboard can see whether a credential is saved. A running backend must decrypt it for a provider request, so the local OS account, browser, and backend process still need to be trusted. After a backup restore, an older key may still exist in the backup. On platforms without DPAPI, the local vault key relies on filesystem permissions.
 
 ## Guided onboarding
 

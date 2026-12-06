@@ -11,6 +11,8 @@
 | M1.1 — Personal profile and secure vault | Completed |
 | M1.2 — Document upload and information extraction | Completed |
 | M1.3 — Professional knowledge base | Completed |
+| M1.4 — Guided onboarding and profile validation | Completed |
+| M2.1 — AI provider integration and secure BYOK | Completed |
 
 ## M0.5 verified results
 
@@ -67,5 +69,13 @@
 - The full backend suite passed with 60 tests. Frontend type checking, the production build, and `pip check` passed. The npm audit reported zero vulnerabilities, and OSV returned no advisories for 31 installed Python distributions.
 - A local production browser and HTTP check verified private profile entry, progress after reload, the qualification gate, final confirmation, session locking, and CORS. Tests used synthetic data.
 - No dependencies or paid services were added.
+
+## M2.1 verified results
+
+- Added a provider interface and a Gemini adapter with configurable model and timeout, validated structured output, and normalized errors for credentials, quota, transient limits, outages, and timeouts. Ambiguous provider limits have their own status.
+- Added token-protected settings for saving, replacing, testing, and removing a key. Keys use a separate credential store and the existing AES-GCM vault with Windows DPAPI. Settings responses report whether a key is saved.
+- The explicit connection test requests model metadata over HTTPS without sending prompt or profile data. It cannot establish generation access or billing eligibility. Generation remains disabled in the running app.
+- All 78 backend tests passed. Frontend type checking, the production build, and `pip check` passed. Production browser and HTTP checks covered key management, mocked tests, authorization, CORS, and persistence. The build scan found no credential markers.
+- The npm audit found zero vulnerabilities, and OSV returned no advisories for 31 installed Python distributions. No dependencies were added. Validation used synthetic keys and mocked provider responses.
 
 This file records milestone status only; it does not define requirements for pending work.

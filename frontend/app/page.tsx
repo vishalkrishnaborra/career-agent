@@ -5,6 +5,7 @@ import ProfileSection from "./profile-section";
 import DocumentsSection from "./documents-section";
 import KnowledgeSection from "./knowledge-section";
 import OnboardingSection from "./onboarding-section";
+import AISettingsSection from "./ai-settings-section";
 
 type Branding = {
   display_name: string;
@@ -96,7 +97,10 @@ export default function Home() {
             />
             <span>Backend {statusLabel}</span>
           </div>
-          <nav className="flex gap-2">
+          <nav className="flex flex-wrap gap-2">
+            <a className="profile-link rounded-lg border px-4 py-2" href="#ai-settings">
+              AI settings
+            </a>
             <a className="profile-link rounded-lg border px-4 py-2" href="#profile">
               Profile
             </a>
@@ -140,9 +144,9 @@ export default function Home() {
         >
           <article className="info-panel rounded-2xl border p-6 md:p-8">
             <p className="eyebrow">Development phase</p>
-            <h2 className="mt-5 text-xl font-medium">M1.4 · Onboarding and Validation</h2>
+            <h2 className="mt-5 text-xl font-medium">M2.1 · AI provider settings</h2>
             <p className="supporting-text mt-3">
-              Guided profile setup, completeness tracking, and validation review.
+              Manage your Gemini key and test access to a model.
             </p>
           </article>
           <article className="info-panel rounded-2xl border p-6 md:p-8">
@@ -151,11 +155,12 @@ export default function Home() {
               Career automation is not implemented
             </h2>
             <p className="supporting-text mt-3">
-              Job discovery, application preparation, and AI assistance are future work.
+              Job discovery and application preparation are planned milestones.
             </p>
           </article>
         </section>
 
+        <AISettingsSection backendUrl={backendUrl} />
         <OnboardingSection backendUrl={backendUrl} />
         <ProfileSection backendUrl={backendUrl} />
         <DocumentsSection backendUrl={backendUrl} />

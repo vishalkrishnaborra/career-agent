@@ -8,7 +8,10 @@ from fastapi import APIRouter, Body, Depends, FastAPI, Header, HTTPException, Re
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, field_validator
+from starlette.concurrency import run_in_threadpool
 
+from backend.ai import CredentialStore, ModelGateway, ModelProvider, ProviderError, ProviderSettings
 from backend.config import CONFIG_DIR, load_public_branding
 from backend.documents import (
     DocumentCandidate,
@@ -29,6 +32,7 @@ from backend.knowledge import (
     KnowledgeEntryInput,
     KnowledgeError,
 )
+from backend.gemini import GeminiProvider
 from backend.onboarding import (
     FinalConfirmation,
     OnboardingError,
@@ -52,6 +56,28 @@ from backend.profile import (
 )
 
 
+class AISettingsUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model: str = Field(min_length=1, max_length=80)
+    timeout_seconds: int = Field(default=10, strict=True, ge=1, le=30)
+    api_key: SecretStr | None = None
+
+    @field_validator("api_key")
+    @classmethod
+    def validate_key(cls, key: SecretStr | None) -> SecretStr | None:
+        if key is not None:
+            value = key.get_secret_value()
+            if not 16 <= len(value) <= 512 or any(not 33 <= ord(char) <= 126 for char in value):
+                raise ValueError("Enter a valid API key without spaces.")
+        return key
+
+
+class ConnectionTest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirmed: StrictBool
+
+
 def _reject_untrusted_knowledge_metadata(
     professional: ProfessionalProfile | None, confirmed_fields: list[str]
 ) -> None:
@@ -72,6 +98,7 @@ def create_app(
     profile_store: ProfileStore | None = None,
     local_auth_token: str | None = None,
     document_store: DocumentStore | None = None,
+    ai_provider: ModelProvider | None = None,
 ) -> FastAPI:
     public_branding: dict[str, str] = load_public_branding(config_dir)
     app = FastAPI()
@@ -85,6 +112,9 @@ def create_app(
     app.state.onboarding_store = OnboardingStore(
         app.state.profile_store, app.state.document_store, app.state.knowledge_base
     )
+    provider = ai_provider if ai_provider is not None else GeminiProvider()
+    credentials = CredentialStore(app.state.profile_store.data_dir)
+    app.state.model_gateway = ModelGateway(provider, credentials)
     configured_token = (
         local_auth_token
         if local_auth_token is not None
@@ -125,9 +155,9 @@ def create_app(
             )
 
     @app.middleware("http")
-    async def prevent_onboarding_caching(request: Request, call_next):
+    async def prevent_private_response_caching(request: Request, call_next):
         response = await call_next(request)
-        if request.url.path.startswith("/api/onboarding/"):
+        if request.url.path.startswith(("/api/onboarding/", "/api/ai/")):
             response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -223,6 +253,13 @@ def create_app(
         return JSONResponse(
             status_code=error.status_code,
             content={"detail": str(error)},
+        )
+
+    @app.exception_handler(ProviderError)
+    async def provider_error_handler(request: Request, error: ProviderError) -> JSONResponse:
+        return JSONResponse(
+            status_code=error.status,
+            content={"code": error.code, "detail": str(error)},
         )
 
     @app.get("/api/health")
@@ -458,6 +495,32 @@ def create_app(
         return app.state.onboarding_store.get_review()
 
     app.include_router(onboarding)
+
+    ai = APIRouter(prefix="/api/ai", dependencies=[Depends(authorize_sensitive_operation)])
+
+    @ai.get("/settings", response_model=ProviderSettings)
+    def ai_settings() -> ProviderSettings:
+        return credentials.settings(provider)
+
+    @ai.put("/settings", status_code=204)
+    def save_ai_settings(payload: AISettingsUpdate) -> Response:
+        credentials.save(provider, payload.model, payload.timeout_seconds, payload.api_key)
+        return Response(status_code=204)
+
+    @ai.delete("/key", status_code=204)
+    def remove_ai_key() -> Response:
+        credentials.remove_key(provider.id)
+        return Response(status_code=204)
+
+    @ai.post("/test", status_code=204)
+    async def test_ai_connection(payload: ConnectionTest) -> Response:
+        if not payload.confirmed:
+            raise HTTPException(status_code=422, detail="Confirm the connection test first.")
+        model, timeout, key = await run_in_threadpool(credentials.configured, provider.id)
+        await provider.check_connection(model, key, timeout)
+        return Response(status_code=204)
+
+    app.include_router(ai)
     return app
 
 
