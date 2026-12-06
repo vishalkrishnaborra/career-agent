@@ -17,7 +17,7 @@ from backend.specialist_tools import (
 
 SpecialistObjective = Agent | Literal["career_review"]
 DeferredAction = Literal[
-    "job_search", "job_fit", "resume_generation", "application_submission",
+    "job_search", "job_fit", "resume_generation", "application_submission", "scheduled_discovery",
     "external_communication", "career_recommendations",
 ]
 
@@ -69,31 +69,42 @@ def select_specialists(objective: str) -> list[Agent]:
     return [agent for agent in _ASSIGNMENTS if agent == objective]
 
 
-def planned_tools(agents: list[Agent]) -> list[ToolName]:
-    return list(dict.fromkeys(name for agent in agents for name, _ in _ASSIGNMENTS[agent]))
+def _assignments(agent: Agent, include_catalogue: bool) -> tuple[tuple[ToolName, ToolModel], ...]:
+    if agent == "job_discovery" and include_catalogue:
+        return (*_ASSIGNMENTS[agent], ("job_catalogue", PreferenceRequest()))
+    return _ASSIGNMENTS[agent]
+
+
+def planned_tools(agents: list[Agent], include_catalogue: bool = False) -> list[ToolName]:
+    return list(dict.fromkeys(name for agent in agents for name, _ in _assignments(agent, include_catalogue)))
+
+
+def _deferred(agent: Agent, include_catalogue: bool) -> DeferredAction:
+    return "scheduled_discovery" if agent == "job_discovery" and include_catalogue else _DEFERRED[agent]
 
 
 async def delegate(
     agent: Agent, tools: ToolRegistry, *,
+    include_catalogue: bool,
     before: Callable[[ToolName], None], after: Callable[[ToolExecution], None],
 ) -> SpecialistReport:
     results = []
-    for name, args in _ASSIGNMENTS[agent]:
+    for name, args in _assignments(agent, include_catalogue):
         before(name)
         result = await tools.execute(agent, name, args)
         after(result)
         results.append(result)
-    return SpecialistReport(agent=agent, tools=results, deferred=_DEFERRED[agent])
+    return SpecialistReport(agent=agent, tools=results, deferred=_deferred(agent, include_catalogue))
 
 
-def summarize(assigned: list[Agent], reports: list[SpecialistReport]) -> SpecialistSummary | None:
+def summarize(assigned: list[Agent], reports: list[SpecialistReport], include_catalogue: bool = False) -> SpecialistSummary | None:
     if [report.agent for report in reports] != assigned:
         return None
     successes = 0
     failures = 0
     for report in reports:
-        names = [name for name, _ in _ASSIGNMENTS[report.agent]]
-        if [call.tool for call in report.tools] != names or report.deferred != _DEFERRED[report.agent]:
+        names = [name for name, _ in _assignments(report.agent, include_catalogue)]
+        if [call.tool for call in report.tools] != names or report.deferred != _deferred(report.agent, include_catalogue):
             return None
         for call in report.tools:
             if call.status == "succeeded":

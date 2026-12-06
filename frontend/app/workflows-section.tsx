@@ -50,6 +50,7 @@ type Agent = keyof typeof agentLabels;
 const objectiveLabels = { career_review: "Career review", ...agentLabels, sum: "Sum", maximum: "Maximum" };
 const deferredLabels = {
   job_search: "Finding live job listings",
+  scheduled_discovery: "Refreshing boards on a schedule",
   job_fit: "Scoring fit for a specific listing",
   resume_generation: "Tailoring or generating a résumé",
   application_submission: "Preparing or submitting an application",
@@ -60,6 +61,7 @@ const toolLabels = {
   preferences: "Career preferences",
   professional_evidence: "Professional evidence",
   document_inventory: "Document inventory",
+  job_catalogue: "Local job listings",
 };
 const toolStatuses = {
   succeeded: "Completed",
@@ -72,7 +74,8 @@ const toolStatuses = {
 type ToolResult =
   | { kind: "preferences"; profile_exists: boolean; target_roles: number; preferred_countries: number; preferred_locations: number; work_modes: string[] }
   | { kind: "professional_evidence"; categories: { category: string; entries: number; confirmed: number; confirmed_with_evidence: number }[] }
-  | { kind: "document_inventory"; category: string; by_status: Record<string, number> };
+  | { kind: "document_inventory"; category: string; by_status: Record<string, number> }
+  | { kind: "job_catalogue"; open: number; expired: number; unknown: number; enabled_sources: number };
 type Report = {
   agent: Agent;
   deferred: keyof typeof deferredLabels;
@@ -99,6 +102,8 @@ const button = "retry-button rounded-lg border px-4 py-2";
 
 function ToolDetails({ result }: { result: ToolResult }) {
   switch (result.kind) {
+    case "job_catalogue":
+      return <p className="supporting-text">Open {result.open} · Expired {result.expired} · Unknown {result.unknown} · Enabled boards {result.enabled_sources} · <a className="underline" href="#job-discovery">Browse jobs</a></p>;
     case "preferences":
       if (!result.profile_exists) return <p className="supporting-text">No profile has been saved.</p>;
       return (

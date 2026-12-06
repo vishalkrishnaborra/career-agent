@@ -51,6 +51,7 @@ class WorkflowPlan(BaseModel):
     operation: WorkflowObjective
     item_count: int = Field(ge=0, le=32)
     delegates: list[Agent] = Field(default_factory=list, max_length=6)
+    job_catalogue: bool = False
 
 
 class WorkflowState(BaseModel):
@@ -397,7 +398,7 @@ class WorkflowStore:
                     preview.objective != state.objective or preview.values != state.context
                     or preview.provider != state.model_provider
                     or preview.agents != (state.plan.delegates if state.plan else [])
-                    or preview.tools != planned_tools(preview.agents)
+                    or preview.tools != planned_tools(preview.agents, bool(state.plan and state.plan.job_catalogue))
                 ):
                     raise WorkflowError(409, "The workflow differs from its approved preview.")
                 if provider is not None and (provider != entry[0].preview.provider or configuration != entry[1]):

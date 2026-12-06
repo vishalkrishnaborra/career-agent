@@ -17,6 +17,7 @@
 | M2.3 — Specialist agents and tool calling | Completed |
 | M2.4 — Model routing and quota management | Completed |
 | M2.5 — Human approval and execution recovery | Completed |
+| M3.1 — Job discovery infrastructure | Completed |
 
 ## M0.5 verified results
 
@@ -114,5 +115,13 @@
 - Added a redacted execution journal and dashboard for approvals, history, policy, and emergency stop. Approval and dispatch transitions persist with workflow checkpoints. Stale leases recover local work and mark uncertain model dispatches as terminal. Start request IDs prevent duplicate runs.
 - All 120 backend tests passed. Frontend type checking, the production build, and `pip check` passed. Production browser and HTTP checks verified policy, preview revision, approval, mocked model usage, emergency stop, authorization, and CORS.
 - The npm audit found zero vulnerabilities, and OSV returned no advisories for 56 installed Python distributions. The bundle scan found no credential markers. No dependencies were added and testing used mocked providers without live generation.
+
+## M3.1 verified results
+
+- Added a standard job model, public read adapters for Greenhouse, Lever (global and EU), and Ashby, and local URL and description imports. Configured boards carry an employer group and require confirmation that the intended use is permitted.
+- Added SQLite source and listing history, conditional snapshot refreshes, Lever pagination, host pacing, persisted cooldowns, and conservative duplicate matching. Listings retain field-level provenance. Incomplete refreshes leave unseen listings in their last known state.
+- Added protected source and browsing controls and a local catalogue tool for the Job Discovery Agent. The agent reads catalogue counts and uses the existing approval policy for workspace reads. Board refreshes are user-triggered. Pasted URLs are stored without being requested by the backend.
+- All 129 backend tests passed. Frontend type checking, production build, `pip check`, and production browser and HTTP checks passed. A single read per provider normalized live Greenhouse and Ashby listings. Lever's documented example returned an empty board, and populated Lever pagination was covered by mocks.
+- No dependencies were added. npm audit found zero vulnerabilities, and OSV returned no advisories for 56 installed Python distributions.
 
 This file records milestone status only; it does not define requirements for pending work.

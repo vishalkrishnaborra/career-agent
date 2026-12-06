@@ -77,15 +77,7 @@ async def request_json(
                 timeout=timeout, follow_redirects=False, trust_env=False, transport=transport,
             ) as client, client.stream(method, url, headers=headers, json=body) as response:
                 quota = header_quota(response.headers)
-                data = bytearray()
-                async for chunk in response.aiter_bytes(chunk_size=16_384):
-                    data.extend(chunk)
-                    if len(data) > 2_097_152:
-                        break
-                try:
-                    payload = json.loads(data) if len(data) <= 2_097_152 else None
-                except (ValueError, RecursionError):
-                    payload = None
+                payload = await read_json(response, 2_097_152)
                 if not response.is_success:
                     raise ProviderError(error_code(response.status_code, payload), quota=quota)
                 if not isinstance(payload, dict):
@@ -95,3 +87,15 @@ async def request_json(
         raise ProviderError("timeout") from None
     except httpx.RequestError:
         raise ProviderError("unavailable") from None
+
+
+async def read_json(response: httpx.Response, max_bytes: int) -> Any:
+    data = bytearray()
+    async for chunk in response.aiter_bytes(chunk_size=16_384):
+        if len(data) + len(chunk) > max_bytes:
+            return None
+        data.extend(chunk)
+    try:
+        return json.loads(data)
+    except (ValueError, RecursionError):
+        return None

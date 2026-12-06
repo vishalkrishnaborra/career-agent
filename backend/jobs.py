@@ -1,0 +1,442 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import sqlite3
+import time
+import unicodedata
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from hashlib import sha256
+from pathlib import Path
+from typing import Callable, Iterator
+from uuid import uuid4
+
+import httpx
+
+from backend.job_models import (
+    JobData, JobError, JobStatus, JobSummary, JobView, ManualJob, Observation,
+    RefreshResult, RefreshStatus, SourceInput, SourceUpdate, SourceView, canonical_job_url,
+)
+from backend.job_sources import REQUEST_TIMEOUT, SOURCES, SourceFailure
+
+_REFRESH_TIMEOUT = 25
+_REFRESH_INTERVAL = 60
+_HOST_INTERVAL = 1
+_MANUAL_SOURCE = "manual"
+_STATUS_SQL = "CASE WHEN expires_at <= ? THEN 'expired' ELSE status END"
+
+
+def _time(value: float | None) -> datetime | None:
+    return datetime.fromtimestamp(value, UTC) if value is not None else None
+
+
+def _normalized(value: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+
+
+def _fingerprint(job: JobData) -> str | None:
+    if not job.company or not job.title or not job.locations or not job.description:
+        return None
+    description = _normalized(job.description)
+    if len(description) < 80:
+        return None
+    match = [_normalized(job.company), _normalized(job.title), sorted({_normalized(name) for name in job.locations}), description]
+    return sha256(json.dumps(match, ensure_ascii=False).encode()).hexdigest()
+
+
+def _same_role(first: JobData, second: JobData) -> bool:
+    return bool(
+        first.title and first.company and second.title and second.company
+        and _normalized(first.title) == _normalized(second.title)
+        and _normalized(first.company) == _normalized(second.company)
+        and (
+            not first.locations or not second.locations
+            or {_normalized(value) for value in first.locations} == {_normalized(value) for value in second.locations}
+        )
+    )
+
+
+class JobStore:
+    def __init__(self, data_dir: Path) -> None:
+        self.path = data_dir / "jobs.sqlite3"
+
+    @contextmanager
+    def _connection(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            db = sqlite3.connect(self.path, timeout=2)
+            try:
+                db.row_factory = sqlite3.Row
+                db.execute("PRAGMA foreign_keys = ON")
+                db.executescript("""
+                    CREATE TABLE IF NOT EXISTS discovery_sources (
+                        id TEXT PRIMARY KEY, provider TEXT NOT NULL, board TEXT NOT NULL COLLATE NOCASE,
+                        region TEXT NOT NULL, company TEXT NOT NULL, employer_group TEXT NOT NULL,
+                        enabled INTEGER NOT NULL, status TEXT NOT NULL, owner TEXT, lease_until REAL,
+                        last_checked REAL, last_complete REAL, next_allowed REAL,
+                        etag TEXT, modified TEXT, UNIQUE(provider, region, board)
+                    );
+                    CREATE TABLE IF NOT EXISTS discovery_hosts (
+                        host TEXT PRIMARY KEY, next_allowed REAL NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS jobs (
+                        id TEXT PRIMARY KEY, status TEXT NOT NULL, expires_at REAL,
+                        last_seen REAL NOT NULL, data TEXT NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS job_observations (
+                        reference TEXT PRIMARY KEY, job_id TEXT NOT NULL REFERENCES jobs(id),
+                        source_id TEXT NOT NULL, provider TEXT NOT NULL, external_id TEXT NOT NULL,
+                        post_key TEXT, apply_key TEXT, fingerprint TEXT, data TEXT NOT NULL,
+                        active INTEGER NOT NULL, first_seen REAL NOT NULL, last_seen REAL NOT NULL,
+                        last_changed REAL NOT NULL, scan TEXT, UNIQUE(source_id, external_id)
+                    );
+                    CREATE INDEX IF NOT EXISTS job_observations_group ON job_observations(job_id);
+                    CREATE INDEX IF NOT EXISTS job_observations_post ON job_observations(post_key);
+                    CREATE INDEX IF NOT EXISTS job_observations_apply ON job_observations(apply_key);
+                    CREATE INDEX IF NOT EXISTS job_observations_match ON job_observations(fingerprint);
+                    CREATE INDEX IF NOT EXISTS jobs_recent ON jobs(last_seen DESC, id);
+                """)
+                if write:
+                    db.execute("BEGIN IMMEDIATE")
+                yield db
+            except BaseException:
+                db.rollback()
+                raise
+            else:
+                db.commit()
+            finally:
+                # sqlite3's transaction context does not close the connection.
+                db.close()
+        except (OSError, sqlite3.Error):
+            raise JobError(503, "Job storage is unavailable.") from None
+
+    @staticmethod
+    def _source(db, source_id: str):
+        row = db.execute("SELECT * FROM discovery_sources WHERE id = ?", (source_id,)).fetchone()
+        if row is None:
+            raise JobError(404, "Job source not found.")
+        return row
+
+    @staticmethod
+    def _source_view(row) -> SourceView:
+        status = row["status"]
+        if status == "running" and row["lease_until"] <= time.time():
+            status = "unavailable"
+        return SourceView(
+            **{key: row[key] for key in ("id", "provider", "board", "company", "employer_group", "region")},
+            enabled=bool(row["enabled"]), status=status, last_checked=_time(row["last_checked"]),
+            last_complete=_time(row["last_complete"]), next_allowed=_time(row["next_allowed"]),
+        )
+
+    def add_source(self, source: SourceInput) -> SourceView:
+        source_id = str(uuid4())
+        with self._connection(write=True) as db:
+            existing = db.execute(
+                "SELECT id FROM discovery_sources WHERE provider = ? AND region = ? AND board = ?",
+                (source.provider, source.region, source.board),
+            ).fetchone()
+            if existing:
+                raise JobError(409, "That job board is already configured.")
+            db.execute("""
+                INSERT INTO discovery_sources
+                    (id, provider, board, company, employer_group, region, enabled, status)
+                VALUES (?, ?, ?, ?, ?, ?, 1, 'never')
+            """, (source_id, source.provider, source.board, source.company, source.employer_group, source.region))
+            return self._source_view(self._source(db, source_id))
+
+    def sources(self) -> list[SourceView]:
+        with self._connection() as db:
+            return [self._source_view(row) for row in db.execute(
+                "SELECT * FROM discovery_sources ORDER BY company COLLATE NOCASE, provider, board"
+            )]
+
+    def update_source(self, source_id: str, changes: SourceUpdate) -> SourceView:
+        with self._connection(write=True) as db:
+            row = self._source(db, source_id)
+            company = changes.company or row["company"]
+            if company != row["company"]:
+                db.execute("UPDATE discovery_sources SET etag = NULL, modified = NULL WHERE id = ?", (source_id,))
+            db.execute("""
+                UPDATE discovery_sources SET enabled = ?, company = ?, employer_group = ?
+                WHERE id = ?
+            """, (changes.enabled, company, changes.employer_group or row["employer_group"], source_id))
+            return self._source_view(self._source(db, source_id))
+
+    def claim(self, source_id: str) -> tuple[SourceView, str, dict[str, str]]:
+        with self._connection(write=True) as db:
+            row = self._source(db, source_id)
+            now = time.time()
+            if not row["enabled"]:
+                raise JobError(409, "Enable this source before refreshing it.")
+            if row["lease_until"] is not None and row["lease_until"] > now:
+                raise JobError(409, "This source is already refreshing.")
+            if row["next_allowed"] is not None and row["next_allowed"] > now:
+                raise JobError(429, "This source is cooling down. Try again after its next refresh time.")
+            source = self._source_view(row)
+            host = SOURCES[source.provider].host(source)
+            host_row = db.execute("SELECT next_allowed FROM discovery_hosts WHERE host = ?", (host,)).fetchone()
+            if host_row and host_row["next_allowed"] > now + _HOST_INTERVAL:
+                raise JobError(429, "The provider is cooling down. Try again later.")
+            owner = uuid4().hex
+            db.execute("""
+                UPDATE discovery_sources SET status = 'running', owner = ?, lease_until = ? WHERE id = ?
+            """, (owner, now + _REFRESH_TIMEOUT + 5, source_id))
+            validators = {name: row[key] for name, key in (
+                ("If-None-Match", "etag"), ("If-Modified-Since", "modified"),
+            ) if row[key] is not None}
+            return source, owner, validators
+
+    def pace(self, source_id: str, owner: str, host: str) -> float:
+        with self._connection(write=True) as db:
+            row = self._source(db, source_id)
+            now = time.time()
+            if not row["enabled"] or row["owner"] != owner or row["lease_until"] <= now:
+                raise SourceFailure("paused")
+            host_row = db.execute("SELECT next_allowed FROM discovery_hosts WHERE host = ?", (host,)).fetchone()
+            if host_row and host_row["next_allowed"] > now:
+                wait = host_row["next_allowed"] - now
+                if wait > _HOST_INTERVAL:
+                    raise SourceFailure("rate_limited", wait)
+                return wait
+            db.execute("INSERT OR REPLACE INTO discovery_hosts VALUES (?, ?)", (host, now + _HOST_INTERVAL))
+            return 0
+
+    @staticmethod
+    def _upsert(db, source_id: str, provider: str, external_id: str, job: JobData, now: float, scan: str):
+        existing = db.execute(
+            "SELECT * FROM job_observations WHERE source_id = ? AND external_id = ?",
+            (source_id, external_id),
+        ).fetchone()
+        post_key = canonical_job_url(job.posting_url)
+        apply_key = canonical_job_url(job.application_url)
+        fingerprint = _fingerprint(job)
+        candidates = db.execute("""
+            SELECT job_id, post_key, apply_key, fingerprint, source_id, data FROM job_observations
+            WHERE post_key IN (?, ?) OR apply_key IN (?, ?)
+                OR (fingerprint = ? AND source_id <> ?)
+            ORDER BY job_id
+        """, (post_key, apply_key, post_key, apply_key, fingerprint, source_id)).fetchall()
+        matches = list(dict.fromkeys(
+            row["job_id"] for row in candidates
+            if (post_key is not None and post_key == row["post_key"])
+            or (fingerprint is not None and fingerprint == row["fingerprint"] and source_id != row["source_id"])
+            or ((post_key is None or row["post_key"] is None) and _same_role(job, JobData.model_validate_json(row["data"])))
+        ))
+        added = not existing and not matches
+        if existing:
+            job_id = existing["job_id"]
+        elif matches:
+            job_id = matches[0]
+        else:
+            job_id = str(uuid4())
+            db.execute("INSERT INTO jobs VALUES (?, 'unknown', NULL, ?, '{}')", (job_id, now))
+        for duplicate in matches:
+            if duplicate != job_id:
+                db.execute("UPDATE job_observations SET job_id = ? WHERE job_id = ?", (job_id, duplicate))
+                db.execute("DELETE FROM jobs WHERE id = ?", (duplicate,))
+        data = job.model_dump_json()
+        changed = existing is None or existing["data"] != data or not existing["active"]
+        db.execute("""
+            INSERT INTO job_observations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+            ON CONFLICT(source_id, external_id) DO UPDATE SET
+                post_key = excluded.post_key, apply_key = excluded.apply_key, fingerprint = excluded.fingerprint,
+                data = excluded.data, active = 1, last_seen = excluded.last_seen,
+                last_changed = excluded.last_changed, scan = excluded.scan
+        """, (
+            existing["reference"] if existing else str(uuid4()), job_id, source_id, provider, external_id,
+            post_key, apply_key, fingerprint, data, existing["first_seen"] if existing else now, now,
+            now if changed else existing["last_changed"], scan,
+        ))
+        return job_id, added, changed and not added
+
+    @staticmethod
+    def _rebuild(db, job_id: str, now: float) -> None:
+        rows = db.execute("""
+            SELECT * FROM job_observations WHERE job_id = ?
+            ORDER BY CASE WHEN provider = 'manual' THEN 1 WHEN active = 1 THEN 0 ELSE 2 END,
+                last_changed DESC, reference
+        """, (job_id,)).fetchall()
+        if not rows:
+            return
+        fields, field_sources, provenance = {}, {}, []
+        ats = False
+        deadlines, manual_deadlines = [], []
+        for row in rows:
+            details = JobData.model_validate_json(row["data"])
+            deadline = details.deadline.timestamp() if details.deadline else None
+            if row["provider"] == "manual":
+                manual_deadlines.append(deadline)
+            else:
+                ats = True
+                if row["active"]:
+                    deadlines.append(deadline)
+            for key, value in details.model_dump(mode="json").items():
+                if value not in (None, "", []) and key not in fields:
+                    fields[key], field_sources[key] = value, row["reference"]
+            provenance.append(Observation(
+                **{key: row[key] for key in ("reference", "provider", "source_id", "external_id")},
+                active=bool(row["active"]),
+                first_seen=_time(row["first_seen"]), last_seen=_time(row["last_seen"]),
+                last_changed=_time(row["last_changed"]), posting_url=details.posting_url,
+                application_url=details.application_url,
+            ))
+        base = ("open" if deadlines else "expired") if ats else "unknown"
+        dates = deadlines if ats else manual_deadlines
+        expires = max(dates) if dates and None not in dates else None
+        view = JobView(
+            id=job_id, details=JobData.model_validate(fields),
+            status="expired" if expires is not None and expires <= now else base,
+            observations=provenance, field_sources=field_sources,
+        )
+        db.execute("UPDATE jobs SET status = ?, expires_at = ?, last_seen = ?, data = ? WHERE id = ?", (
+            base, expires, max(row["last_seen"] for row in rows), view.model_dump_json(), job_id,
+        ))
+
+    def manual(self, job: ManualJob) -> JobView:
+        normalized = JobData.model_validate(job.model_dump())
+        url = canonical_job_url(job.posting_url) or canonical_job_url(job.application_url)
+        key = sha256((url or normalized.model_dump_json()).encode()).hexdigest()
+        now = time.time()
+        with self._connection(write=True) as db:
+            job_id, _, _ = self._upsert(db, _MANUAL_SOURCE, "manual", key, normalized, now, uuid4().hex)
+            self._rebuild(db, job_id, now)
+            return self._job(db, job_id, now)
+
+    def finish(self, source: SourceView, owner: str, posts: list[tuple[str, JobData]], *,
+               status: RefreshStatus, skipped: int, etag=None, modified=None, retry_after: float = 0) -> RefreshResult:
+        with self._connection(write=True) as db:
+            row = self._source(db, source.id)
+            now = time.time()
+            if row["owner"] != owner or row["lease_until"] <= now:
+                return RefreshResult(source=self._source_view(row))
+            if not row["enabled"] or row["company"] != source.company:
+                status, posts = "paused", []
+            if retry_after:
+                host = SOURCES[source.provider].host(source)
+                db.execute("""
+                    INSERT INTO discovery_hosts VALUES (?, ?) ON CONFLICT(host) DO UPDATE SET
+                        next_allowed = MAX(next_allowed, excluded.next_allowed)
+                """, (host, now + retry_after))
+            affected = set()
+            added = updated = closed = 0
+            for external_id, job in posts:
+                group, new, change = self._upsert(db, source.id, source.provider, external_id, job, now, owner)
+                affected.add(group)
+                added += int(new)
+                updated += int(change)
+            if status == "complete":
+                missing = db.execute("""
+                    UPDATE job_observations SET active = 0, last_changed = ?
+                    WHERE source_id = ? AND active = 1 AND scan <> ? RETURNING job_id
+                """, (now, source.id, owner)).fetchall()
+                closed = len(missing)
+                affected.update(item["job_id"] for item in missing)
+            for job_id in affected:
+                self._rebuild(db, job_id, now)
+            db.execute("""
+                UPDATE discovery_sources SET
+                    status = ?, owner = NULL, lease_until = NULL, last_checked = ?, next_allowed = ?,
+                    last_complete = CASE WHEN ? THEN ? ELSE last_complete END,
+                    etag = ?, modified = ? WHERE id = ?
+            """, (
+                status, now, now + max(_REFRESH_INTERVAL, retry_after), status in ("complete", "unchanged"), now,
+                row["etag"] if status == "unchanged" else etag if status == "complete" else None,
+                row["modified"] if status == "unchanged" else modified if status == "complete" else None,
+                source.id,
+            ))
+            return RefreshResult(
+                source=self._source_view(self._source(db, source.id)), received=len(posts),
+                added=added, updated=updated, closed=closed, skipped=skipped,
+            )
+
+    @staticmethod
+    def _job(db, job_id: str, now: float) -> JobView:
+        row = db.execute(f"SELECT data, {_STATUS_SQL} AS effective FROM jobs WHERE id = ?", (now, job_id)).fetchone()
+        if row is None:
+            raise JobError(404, "Job not found.")
+        result = JobView.model_validate_json(row["data"])
+        result.status = row["effective"]
+        return result
+
+    def get(self, job_id: str) -> JobView:
+        with self._connection() as db:
+            return self._job(db, job_id, time.time())
+
+    def browse(self, limit: int, offset: int, status: JobStatus | None) -> list[JobSummary]:
+        with self._connection() as db:
+            rows = db.execute(f"""
+                SELECT * FROM (
+                    SELECT id, data, last_seen, {_STATUS_SQL} AS effective FROM jobs
+                ) WHERE (? IS NULL OR effective = ?) ORDER BY last_seen DESC, id LIMIT ? OFFSET ?
+            """, (time.time(), status, status, limit, offset)).fetchall()
+        summaries = []
+        for row in rows:
+            details = JobView.model_validate_json(row["data"])
+            summaries.append(JobSummary(
+                id=row["id"], title=details.details.title, company=details.details.company,
+                locations=details.details.locations, status=row["effective"], last_seen=_time(row["last_seen"]),
+                observation_count=len(details.observations),
+            ))
+        return summaries
+
+    def catalogue(self) -> dict[str, int]:
+        with self._connection() as db:
+            result = dict.fromkeys(("open", "unknown", "expired"), 0)
+            result.update(dict(db.execute(f"SELECT {_STATUS_SQL} AS effective, COUNT(*) FROM jobs GROUP BY effective", (time.time(),))))
+            result["enabled_sources"] = db.execute("SELECT COUNT(*) FROM discovery_sources WHERE enabled = 1").fetchone()[0]
+            return result
+
+
+class JobDiscovery:
+    def __init__(self, store: JobStore, *, stopped: Callable[[], bool], transport: httpx.AsyncBaseTransport | None = None) -> None:
+        self.store = store
+        self.stopped = stopped
+        self.transport = transport
+
+    async def refresh(self, source_id: str) -> RefreshResult:
+        if self.stopped():
+            raise JobError(409, "Emergency stop is engaged.")
+        source, owner, validators = self.store.claim(source_id)
+        source_adapter = SOURCES[source.provider]
+        posts = []
+        skipped = 0
+        etag = modified = None
+        status: RefreshStatus = "partial"
+        retry_after = 0
+
+        async def before_request(host: str) -> None:
+            while True:
+                if self.stopped():
+                    raise SourceFailure("paused")
+                wait = self.store.pace(source.id, owner, host)
+                if not wait:
+                    return
+                await asyncio.sleep(wait)
+
+        try:
+            async with asyncio.timeout(_REFRESH_TIMEOUT), httpx.AsyncClient(
+                transport=self.transport, follow_redirects=False, trust_env=False,
+                timeout=REQUEST_TIMEOUT, headers={"Accept": "application/json", "User-Agent": "FRIDAY Job Discovery"},
+            ) as client:
+                async for page in source_adapter.pages(source, client, before_request, validators):
+                    posts.extend(page.jobs)
+                    skipped += page.skipped
+                    if page.unchanged:
+                        status = "unchanged"
+                    elif page.complete and not skipped:
+                        status, etag, modified = "complete", page.etag, page.modified
+        except SourceFailure as error:
+            status = error.status if not posts or error.status in ("rate_limited", "restricted", "paused") else "partial"
+            retry_after = error.retry_after
+        except TimeoutError:
+            status = "partial" if posts else "timeout"
+        except asyncio.CancelledError:
+            self.store.finish(source, owner, [], status="paused", skipped=0)
+            raise
+        if self.stopped():
+            status, posts = "paused", []
+        return self.store.finish(
+            source, owner, posts, status=status, skipped=skipped,
+            etag=etag, modified=modified, retry_after=retry_after,
+        )

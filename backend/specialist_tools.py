@@ -8,13 +8,14 @@ from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, ValidationErr
 
 from backend.documents import DocumentCategory, DocumentStore, ExtractionStatus
 from backend.knowledge import KnowledgeBase, KnowledgeCategory
+from backend.jobs import JobStore
 from backend.profile import ProfileStore
 
 Agent = Literal[
     "job_discovery", "job_evaluation", "resume_tailoring",
     "application", "communication", "career_intelligence",
 ]
-ToolName = Literal["preferences", "professional_evidence", "document_inventory"]
+ToolName = Literal["preferences", "professional_evidence", "document_inventory", "job_catalogue"]
 ToolStatus = Literal["succeeded", "denied", "invalid_input", "invalid_output", "failed", "timed_out"]
 
 
@@ -67,10 +68,18 @@ class DocumentInventory(ToolModel):
     by_status: dict[ExtractionStatus, NonNegativeInt]
 
 
+class JobCatalogue(ToolModel):
+    kind: Literal["job_catalogue"] = "job_catalogue"
+    open: NonNegativeInt
+    expired: NonNegativeInt
+    unknown: NonNegativeInt
+    enabled_sources: NonNegativeInt
+
+
 class ToolExecution(ToolModel):
     tool: ToolName
     status: ToolStatus
-    result: PreferenceSummary | EvidenceSummary | DocumentInventory | None = Field(
+    result: PreferenceSummary | EvidenceSummary | DocumentInventory | JobCatalogue | None = Field(
         default=None, discriminator="kind",
     )
 
@@ -86,7 +95,11 @@ class _Tool:
 class ToolRegistry:
     """Dispatch only explicitly registered local reads and retain only typed results."""
 
-    def __init__(self, profiles: ProfileStore, knowledge: KnowledgeBase, documents: DocumentStore) -> None:
+    def __init__(
+        self, profiles: ProfileStore, knowledge: KnowledgeBase, documents: DocumentStore,
+        jobs: JobStore | None = None,
+    ) -> None:
+        catalogue = jobs if jobs is not None else JobStore(profiles.data_dir)
         def preferences(_: ToolModel) -> dict:
             profile = profiles.get_profile()
             if profile is None:
@@ -136,6 +149,9 @@ class ToolRegistry:
             "document_inventory": _Tool(
                 frozenset({"resume_tailoring", "application"}),
                 InventoryRequest, DocumentInventory, inventory,
+            ),
+            "job_catalogue": _Tool(
+                frozenset({"job_discovery"}), PreferenceRequest, JobCatalogue, lambda _: catalogue.catalogue(),
             ),
         }
         self._slots = asyncio.Semaphore(2)

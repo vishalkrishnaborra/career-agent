@@ -7,6 +7,7 @@ import KnowledgeSection from "./knowledge-section";
 import OnboardingSection from "./onboarding-section";
 import AISettingsSection from "./ai-settings-section";
 import WorkflowsSection from "./workflows-section";
+import JobDiscoverySection from "./job-discovery-section";
 
 type Branding = {
   display_name: string;
@@ -99,6 +100,9 @@ export default function Home() {
             <span>Backend {statusLabel}</span>
           </div>
           <nav className="flex flex-wrap gap-2">
+            <a className="profile-link rounded-lg border px-4 py-2" href="#job-discovery">
+              Jobs
+            </a>
             <a className="profile-link rounded-lg border px-4 py-2" href="#workflows">
               Workflows
             </a>
@@ -148,9 +152,9 @@ export default function Home() {
         >
           <article className="info-panel rounded-2xl border p-6 md:p-8">
             <p className="eyebrow">Development phase</p>
-            <h2 className="mt-5 text-xl font-medium">M2.5 · Approvals and recovery</h2>
+            <h2 className="mt-5 text-xl font-medium">M3.1 · Job discovery</h2>
             <p className="supporting-text mt-3">
-              Review action previews and manage workflow permissions.
+              Manage public job boards and review discovered listings.
             </p>
           </article>
           <article className="info-panel rounded-2xl border p-6 md:p-8">
@@ -159,11 +163,12 @@ export default function Home() {
               Career automation is not implemented
             </h2>
             <p className="supporting-text mt-3">
-              Job discovery and application preparation are planned milestones.
+              Job discovery uses public board feeds and manual imports.
             </p>
           </article>
         </section>
 
+        <JobDiscoverySection backendUrl={backendUrl} />
         <WorkflowsSection backendUrl={backendUrl} />
         <AISettingsSection backendUrl={backendUrl} />
         <OnboardingSection backendUrl={backendUrl} />

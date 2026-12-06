@@ -6,7 +6,7 @@ from typing import Annotated
 from urllib.parse import unquote
 from uuid import UUID
 
-from fastapi import APIRouter, Body, Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Body, Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -34,6 +34,10 @@ from backend.knowledge import (
     KnowledgeError,
 )
 from backend.gemini import GeminiProvider
+from backend.job_models import (
+    JobError, JobStatus, JobSummary, JobView, ManualJob, RefreshResult, SourceInput, SourceUpdate, SourceView,
+)
+from backend.jobs import JobDiscovery, JobStore
 from backend.execution import Approval, ApprovalDecision, AuditEvent, EmergencySwitch, ExecutionPolicy
 from backend.onboarding import (
     FinalConfirmation,
@@ -111,6 +115,7 @@ def create_app(
     profiles = profile_store or ProfileStore()
     documents = document_store or DocumentStore(profiles.data_dir)
     knowledge = KnowledgeBase(profiles, documents)
+    jobs = JobStore(profiles.data_dir)
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         try:
@@ -135,8 +140,10 @@ def create_app(
     credentials = CredentialStore(app.state.profile_store.data_dir)
     router = ModelRouter(providers, credentials, generation_enabled=True, require_approval=True)
     workflows = WorkflowEngine(
-        profiles.data_dir, tools=ToolRegistry(profiles, knowledge, documents), approved_router=router,
+        profiles.data_dir, tools=ToolRegistry(profiles, knowledge, documents, jobs), approved_router=router,
     )
+    discovery = JobDiscovery(jobs, stopped=lambda: workflows.store.policy()[1])
+    app.state.job_discovery = discovery
     app.state.model_gateway = router
     app.state.workflows = workflows
     configured_token = (
@@ -181,7 +188,7 @@ def create_app(
     @app.middleware("http")
     async def prevent_private_response_caching(request: Request, call_next):
         response = await call_next(request)
-        if request.url.path.startswith(("/api/onboarding/", "/api/ai/", "/api/workflows")):
+        if request.url.path.startswith(("/api/onboarding/", "/api/ai/", "/api/workflows", "/api/jobs")):
             response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -191,6 +198,8 @@ def create_app(
     ) -> JSONResponse:
         if request.url.path.startswith("/api/workflows"):
             return JSONResponse(status_code=422, content={"detail": "Invalid workflow request."})
+        if request.url.path.startswith("/api/jobs"):
+            return JSONResponse(status_code=422, content={"detail": "Check the job or source fields."})
         details = [
             {
                 "loc": item.get("loc", ()),
@@ -289,6 +298,10 @@ def create_app(
 
     @app.exception_handler(WorkflowError)
     async def workflow_error_handler(request: Request, error: WorkflowError) -> JSONResponse:
+        return JSONResponse(status_code=error.status, content={"detail": str(error)})
+
+    @app.exception_handler(JobError)
+    async def job_error_handler(request: Request, error: JobError) -> JSONResponse:
         return JSONResponse(status_code=error.status, content={"detail": str(error)})
 
     @app.get("/api/health")
@@ -631,6 +644,41 @@ def create_app(
         return workflows.start(str(workflow_id))
 
     app.include_router(workflow)
+
+    job_api = APIRouter(prefix="/api/jobs", dependencies=[Depends(authorize_sensitive_operation)])
+
+    @job_api.get("/sources")
+    def job_sources() -> list[SourceView]:
+        return jobs.sources()
+
+    @job_api.post("/sources", status_code=201)
+    def add_job_source(source: SourceInput) -> SourceView:
+        return jobs.add_source(source)
+
+    @job_api.patch("/sources/{source_id}")
+    def update_job_source(source_id: UUID, changes: SourceUpdate) -> SourceView:
+        return jobs.update_source(str(source_id), changes)
+
+    @job_api.post("/sources/{source_id}/refresh")
+    async def refresh_job_source(source_id: UUID) -> RefreshResult:
+        return await discovery.refresh(str(source_id))
+
+    @job_api.post("/manual", status_code=201)
+    def import_job(payload: ManualJob) -> JobView:
+        return jobs.manual(payload)
+
+    @job_api.get("")
+    def browse_jobs(
+        status: JobStatus | None = None, limit: int = Query(default=20, ge=1, le=100),
+        offset: int = Query(default=0, ge=0, le=1_000_000),
+    ) -> list[JobSummary]:
+        return jobs.browse(limit, offset, status)
+
+    @job_api.get("/{job_id}")
+    def get_job(job_id: UUID) -> JobView:
+        return jobs.get(str(job_id))
+
+    app.include_router(job_api)
     return app
 
 

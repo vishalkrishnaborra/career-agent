@@ -96,7 +96,7 @@ def test_supervisor_aggregates_protected_local_results(tmp_path: Path, monkeypat
             })).status_code == 200
             assert (await http.post(uri + "/resume")).status_code == 202
             complete = await wait_for(read, lambda state: state["status"] == "completed")
-            assert complete["specialist_summary"] == {"agents": 6, "successful_tools": 9, "unsuccessful_tools": 0}
+            assert complete["specialist_summary"] == {"agents": 6, "successful_tools": 10, "unsuccessful_tools": 0}
             reports = {report["agent"]: report for report in complete["specialist_reports"]}
             assert reports["communication"]["deferred"] == "external_communication"
             assert reports["application"]["deferred"] == "application_submission"
@@ -236,7 +236,7 @@ def test_resume_skips_checkpointed_specialists(tmp_path: Path, monkeypatch):
                 return engine.store.get(run.id)
 
             done = await wait_for(read, lambda state: state.status == "completed")
-            assert done.attempts == 2 and discovery_calls == 1
+            assert done.attempts == 2 and discovery_calls == 2
             assert done.specialist_reports[0] == paused.specialist_reports[0]
             assert done.specialist_summary.agents == 6
         finally:

@@ -6,9 +6,9 @@ FRIDAY (`career-agent`) is a personal-first project for career research and appl
 
 ## Status
 
-**M2.5 — Human approval and execution recovery.**
+**M3.1 — Job discovery and public board integrations.**
 
-The local app supports encrypted profile details, document review, a professional knowledge base, and guided onboarding. The dashboard includes specialist workflows, provider settings, approval previews, and execution history. Model generation is off by default.
+The local app supports encrypted profile details, document review, a professional knowledge base, and guided onboarding. The dashboard includes public job-board discovery, manual listings, specialist workflows, provider settings, approvals, and execution history. Model generation is off by default.
 
 ## Local development (Windows PowerShell)
 
@@ -25,7 +25,7 @@ Install the frontend dependencies from the lockfile:
 npm.cmd --prefix frontend ci
 ```
 
-Before starting the backend, create a local authorization token in its PowerShell window. Copy it to the clipboard for Workflows, AI settings, Onboarding, private updates in Profile, Documents, and Knowledge Base:
+Before starting the backend, create a local authorization token in its PowerShell window. Copy it to the clipboard for Jobs, Workflows, AI settings, Onboarding, private updates in Profile, Documents, and Knowledge Base:
 
 ```powershell
 $bytes = New-Object byte[] 32
@@ -65,6 +65,16 @@ npm.cmd --prefix frontend run typecheck
 npm.cmd --prefix frontend run build
 ```
 
+## Job discovery
+
+Open **Jobs** with your local profile token. Add a provider, its public board name, the employer name and group, and the Lever region where relevant. Add boards only where the platform and employer permit your use. Select **Refresh board** to read the documented feed. Disabling a source stops further refreshes and preserves its listing history. [Greenhouse Job Board API](https://docs.greenhouse.io/job-board.html) [Lever Postings API](https://github.com/lever/postings-api) [Ashby Job Postings API](https://developers.ashbyhq.com/docs/public-job-posting-api)
+
+Greenhouse and Ashby use board snapshots and send conditional requests when the provider supplies validators. Lever uses offset pagination. Refreshes have time, page, and response limits. FRIDAY paces requests by host and honors provider cooldowns. Only a complete board read can mark a missing posting expired. An explicit deadline can expire a listing independently. An unavailable board leaves previous listings in their last known state.
+
+Paste a public HTTPS job link, description, or both to import a listing manually. FRIDAY stores that entry locally and leaves unreported fields unknown. It does not fetch pasted URLs. Duplicate source postings update in place. Across sources, matching links or the same employer, title, location, and substantive description can link records while preserving source observations. Similar titles alone never determine a match. Salary, sponsorship, work authorization, and dates reflect explicit fields where available.
+
+The Job Discovery Agent can read counts from the local catalogue, including open, expired, and unknown entries. Board refreshes require a direct action in Jobs. FRIDAY renders description text without executing site markup and opens posting links only on request. Discovery makes read-only requests to configured public ATS endpoints. Application submission and scheduled discovery remain outside this milestone.
+
 ## Workflows
 
 Open **Workflows** with your local profile token. Select **Career review** to run all six specialists, or select a single specialist. Review the action preview when prompted, then approve and resume. Expand each specialist's report to see tool results and deferred actions. **Sum** and **Maximum** are available as local sample workflows.
@@ -79,7 +89,7 @@ Set the mode, permissions, maximum attempts and tool calls, and approval lifetim
 
 | Specialist | Available now | Deferred |
 |---|---|---|
-| Job Discovery | Review coverage of target roles, geographic preferences, and work modes | Finding live listings |
+| Job Discovery | Review preference coverage and counts from the local job catalogue | Scheduled discovery |
 | Job Evaluation | Review preference coverage and relevant skill, experience, and education evidence | Scoring a specific listing |
 | Resume Tailoring | Review résumé inventory and evidence categories | Tailoring and generation |
 | Application | Review profile preferences and résumé availability | Application preparation and submission |

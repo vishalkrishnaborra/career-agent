@@ -51,7 +51,7 @@ class ActionPreview(BaseModel):
     kind: Literal["local_compute", "workspace_read", "model_generation"]
     objective: WorkflowObjective
     agents: list[Agent] = Field(default_factory=list, max_length=6)
-    tools: list[ToolName] = Field(default_factory=list, max_length=3)
+    tools: list[ToolName] = Field(default_factory=list, max_length=4)
     values: list[Sample] = Field(default_factory=list, max_length=32)
     provider: Destination | None = None
     model: str | None = None

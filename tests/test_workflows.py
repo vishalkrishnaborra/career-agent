@@ -82,7 +82,7 @@ def test_protected_api_and_restart_resume(tmp_path: Path, caplog: pytest.LogCapt
 
             paused = await wait_for(read, "interrupted")
             assert paused["stage"] == "execution" and paused["completed_stages"] == ["planning"]
-            assert paused["plan"] == {"operation": "sum", "item_count": 3, "delegates": []}
+            assert paused["plan"] == {"operation": "sum", "item_count": 3, "delegates": [], "job_catalogue": False}
             assert paused["attempts"] == 0
             assert paused["updated_at"] >= paused["created_at"]
 

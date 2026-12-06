@@ -113,15 +113,17 @@ class WorkflowEngine:
         kind = "model_generation" if state.model_provider else "local_compute" if state.context else "workspace_read"
         agents = state.plan.delegates if state.plan else []
         return self._checkpoint(state, owner, preview=ActionPreview(
-            kind=kind, objective=state.objective, agents=agents, tools=planned_tools(agents),
+            kind=kind, objective=state.objective, agents=agents,
+            tools=planned_tools(agents, bool(state.plan and state.plan.job_catalogue)),
             values=state.context, provider=state.model_provider, model=model,
         ), configuration=configuration)
 
     async def _plan(self, data: _GraphState, runtime: Runtime[_Run]) -> _GraphState:
         state = WorkflowState.model_validate(data["workflow"])
+        delegates = select_specialists(state.objective)
         state.plan = WorkflowPlan(
             operation=state.objective, item_count=len(state.context),
-            delegates=select_specialists(state.objective),
+            delegates=delegates, job_catalogue="job_discovery" in delegates,
         )
         self._advance(state, "execution")
         if review := self._review(state, runtime.context.owner):
@@ -253,7 +255,10 @@ class WorkflowEngine:
                     tool_status=result.status,
                 ))
 
-            state.specialist_reports.append(await delegate(agent, self._tools, before=before, after=after))
+            state.specialist_reports.append(await delegate(
+                agent, self._tools, include_catalogue=bool(state.plan and state.plan.job_catalogue),
+                before=before, after=after,
+            ))
             self._checkpoint(state, owner)
         self._advance(state, "validation")
         return self._checkpoint(state, owner)
@@ -268,7 +273,9 @@ class WorkflowEngine:
         state = WorkflowState.model_validate(data["workflow"])
         assigned = select_specialists(state.objective)
         if assigned:
-            state.specialist_summary = summarize(assigned, state.specialist_reports)
+            state.specialist_summary = summarize(
+                assigned, state.specialist_reports, bool(state.plan and state.plan.job_catalogue),
+            )
             valid = state.specialist_summary is not None
         else:
             valid = state.result == self._calculate(state.objective, state.context)
