@@ -9,6 +9,7 @@
 | M0.5 — Backend and frontend foundations | Completed |
 | M0.6 — Foundation review | Completed |
 | M1.1 — Personal profile and secure vault | Completed |
+| M1.2 — Document upload and information extraction | Completed |
 
 ## M0.5 verified results
 
@@ -36,5 +37,14 @@
 - Local integration testing verified health, branding, profile creation and updates, encrypted private-data storage, exclusion of private values from ordinary responses, and the frontend's connected, disconnected, and retry states. Browser tests used synthetic data; temporary integration data was removed and both test servers were stopped.
 - Current storage: `.venv` 55.90 MiB; `frontend/node_modules` 386.59 MiB; `frontend/.next` 66.41 MiB; source and configuration 0.27 MiB; total project contents excluding `.git` 509.30 MiB.
 - This remains a local single-user development system. Losing the vault key or access to the original Windows DPAPI context makes encrypted information unrecoverable; it is not production-grade security or multi-user isolation.
+
+## M1.2 verified results
+
+- Added protected document upload, listing, extracted-text preview, candidate review, approval/rejection, and deletion endpoints. Files are limited to 10 MiB and stored encrypted under ignored `data/`; filenames, extracted text, and candidate evidence are encrypted in SQLite. A separate AES-GCM key is protected by the existing Windows DPAPI approach.
+- PDF, DOCX, TXT, Markdown, and LaTeX source files are supported. Extraction is deterministic and does not execute uploaded content. Candidate extraction covers email addresses, phone numbers, professional links, common resume headings, skills, summaries, and explicitly labelled education and experience details. Candidate information requires review and approval; confirmed profile values are not overwritten.
+- Scanned or otherwise text-poor documents report that OCR is not available. Password-protected PDFs are stored but are not parsed. The upload size limit and text extraction limits are enforced.
+- Added a Documents section to the dashboard. Document and candidate operations use the existing local authorization token, which is held in component memory and is not included in frontend build configuration.
+- Backend tests, including synthetic document extraction, authorization, encrypted-at-rest checks, candidate review, persistence, duplicate detection, size limits, and deletion: 41 passed. Frontend type checking passed. `pip check` found no broken requirements; installed extraction dependencies matched their approved pins.
+- The system remains local and single-user. If the separate document key or original Windows DPAPI context is lost, encrypted documents and extracted content cannot be recovered. No OCR, AI extraction, cloud processing, or multi-user isolation is included.
 
 This file records milestone status only; it does not define requirements for pending work.

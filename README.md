@@ -6,9 +6,9 @@ FRIDAY (`career-agent`) is a personal-first project for career research and appl
 
 ## Status
 
-**M1.1 — Personal profile and secure local storage: implemented.**
+**M1.2 — Personal profiles and local document extraction: implemented.**
 
-The local app stores professional details and career preferences in SQLite, and encrypts private profile details in a separate vault. Job discovery, application preparation, and AI assistance are future work.
+The local app stores professional details and career preferences in SQLite, encrypts private profile details, and supports protected document uploads with deterministic text extraction. Extracted information remains a candidate until it is reviewed and approved. Job discovery, application preparation, and AI assistance are future work.
 
 ## Local development (Windows PowerShell)
 
@@ -65,11 +65,13 @@ npm.cmd --prefix frontend run typecheck
 npm.cmd --prefix frontend run build
 ```
 
-## Profile data
+## Profile and document data
 
-The database is stored at `data\profile.sqlite3`. Private fields are encrypted with AES-GCM; the encryption key is stored separately at `data\private\vault.key`. On Windows, the key file is protected with DPAPI for the current Windows user. Keep both files in backups. If the key is lost or the original Windows DPAPI context is unavailable, encrypted data cannot be recovered.
+The profile database is stored at `data\profile.sqlite3`. Documents and their metadata are stored under `data\documents\` and `data\documents.sqlite3`. PDF, DOCX, TXT, Markdown and LaTeX source files up to 10 MiB are supported. Text extraction is deterministic; extracted values are candidates and require review before they change the profile. Scanned PDFs have little or no selectable text, and OCR is not included.
 
-This is a local, single-user development system, not production-grade security or multi-user isolation. The profile token protects local sensitive API operations; it does not replace operating-system access controls.
+Document files, extracted text, filenames and candidate evidence are encrypted with AES-GCM. The profile and document encryption keys are stored separately at `data\private\vault.key` and `data\private\documents.key`. On Windows, each key file is protected with DPAPI for the current Windows user. Back up the complete `data\` directory and retain access to the original Windows account and DPAPI context; losing a key or that context makes the corresponding encrypted data unrecoverable.
+
+This is a local, single-user development system, not production-grade security or multi-user isolation. The profile token protects sensitive profile and document API operations; it does not replace operating-system access controls.
 
 ## Principles
 

@@ -2,6 +2,7 @@ import hmac
 import os
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import unquote
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -9,6 +10,17 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from backend.config import CONFIG_DIR, load_public_branding
+from backend.documents import (
+    DocumentCandidate,
+    DocumentError,
+    DocumentPreview,
+    DocumentReviewRequest,
+    DocumentStore,
+    DocumentSummary,
+    DocumentTooLargeError,
+    InvalidDocumentError,
+    MAX_UPLOAD_BYTES,
+)
 from backend.profile import (
     ProfileAlreadyExistsError,
     ProfileCreate,
@@ -27,10 +39,14 @@ def create_app(
     config_dir: Path = CONFIG_DIR,
     profile_store: ProfileStore | None = None,
     local_auth_token: str | None = None,
+    document_store: DocumentStore | None = None,
 ) -> FastAPI:
     public_branding: dict[str, str] = load_public_branding(config_dir)
     app = FastAPI()
     app.state.profile_store = profile_store or ProfileStore()
+    app.state.document_store = document_store or DocumentStore(
+        app.state.profile_store.data_dir
+    )
     configured_token = (
         local_auth_token
         if local_auth_token is not None
@@ -41,7 +57,12 @@ def create_app(
         CORSMiddleware,
         allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
         allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
-        allow_headers=["Authorization", "Content-Type"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "X-Document-Filename",
+            "X-Document-Category",
+        ],
     )
 
     def authorize_sensitive_operation(
@@ -129,6 +150,16 @@ def create_app(
             status_code=500, content={"detail": "Profile storage is unavailable."}
         )
 
+    @app.exception_handler(DocumentError)
+    async def document_error_handler(
+        request: Request, error: DocumentError
+    ) -> JSONResponse:
+        del request
+        return JSONResponse(
+            status_code=error.status_code,
+            content={"detail": error.public_message},
+        )
+
     @app.get("/api/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
@@ -176,6 +207,91 @@ def create_app(
                 detail="Set confirm=true to permanently delete the profile.",
             )
         app.state.profile_store.delete_profile(authorized=True, confirmed=True)
+        return Response(status_code=204)
+
+    @app.post(
+        "/api/documents",
+        response_model=DocumentSummary,
+        status_code=201,
+        dependencies=[Depends(authorize_sensitive_operation)],
+    )
+    async def upload_document(
+        request: Request,
+        filename: Annotated[str, Header(alias="X-Document-Filename")],
+        category: Annotated[str, Header(alias="X-Document-Category")] = "other",
+    ) -> DocumentSummary:
+        try:
+            decoded_filename = unquote(filename, encoding="utf-8", errors="strict")
+        except UnicodeDecodeError as error:
+            raise InvalidDocumentError() from error
+        content_length = request.headers.get("content-length")
+        if content_length is not None:
+            try:
+                declared_length = int(content_length)
+            except ValueError as error:
+                raise InvalidDocumentError() from error
+            if declared_length < 0:
+                raise InvalidDocumentError()
+            if declared_length > MAX_UPLOAD_BYTES:
+                raise DocumentTooLargeError()
+        content = bytearray()
+        async for chunk in request.stream():
+            if len(content) + len(chunk) > MAX_UPLOAD_BYTES:
+                raise DocumentTooLargeError()
+            content.extend(chunk)
+        return app.state.document_store.upload(
+            decoded_filename, category, bytes(content)
+        )
+
+    @app.get(
+        "/api/documents",
+        response_model=list[DocumentSummary],
+        dependencies=[Depends(authorize_sensitive_operation)],
+    )
+    def list_documents() -> list[DocumentSummary]:
+        return app.state.document_store.list_documents()
+
+    @app.get(
+        "/api/documents/{document_id}/preview",
+        response_model=DocumentPreview,
+        dependencies=[Depends(authorize_sensitive_operation)],
+    )
+    def preview_document(document_id: str) -> DocumentPreview:
+        return app.state.document_store.preview(document_id)
+
+    @app.get(
+        "/api/documents/{document_id}/candidates",
+        response_model=list[DocumentCandidate],
+        dependencies=[Depends(authorize_sensitive_operation)],
+    )
+    def list_document_candidates(document_id: str) -> list[DocumentCandidate]:
+        return app.state.document_store.list_candidates(document_id)
+
+    @app.patch(
+        "/api/documents/{document_id}/candidates/{candidate_id}",
+        response_model=DocumentCandidate,
+        dependencies=[Depends(authorize_sensitive_operation)],
+    )
+    def review_document_candidate(
+        document_id: str,
+        candidate_id: str,
+        payload: DocumentReviewRequest,
+    ) -> DocumentCandidate:
+        return app.state.document_store.review_candidate(
+            document_id,
+            candidate_id,
+            payload.decision,
+            profile_store=app.state.profile_store,
+            authorized=True,
+        )
+
+    @app.delete(
+        "/api/documents/{document_id}",
+        status_code=204,
+        dependencies=[Depends(authorize_sensitive_operation)],
+    )
+    def delete_document(document_id: str) -> Response:
+        app.state.document_store.delete(document_id)
         return Response(status_code=204)
 
     return app

@@ -7,13 +7,18 @@
 - Never fabricate test results or claim unverified functionality.
 - Prefer deterministic code where AI is unnecessary.
 - Maintain zero additional monetary cost; do not activate paid services or trials requiring payment details.
-- Require explicit owner approval for consequential external actions.
+- Project-owner instructions directly authorize creating, modifying, and removing project files needed for the assigned milestone.
+- Project-owner instructions directly authorize installing compatible, necessary, free dependencies in the project environment, running development commands and tests, building applications, troubleshooting, and starting or stopping local development servers.
+- Commit and push reviewed, successfully validated milestone changes to the existing GitHub repository on `main` when authorized by the project owner. Do not repeatedly request approval for routine work covered by these rules.
+- Resolve ordinary implementation issues independently and keep work within the assigned milestone.
+- Request owner approval only for paid services, destructive operations involving personal data, system-wide security changes, external account permissions, exposure of sensitive information, or actions outside the assigned milestone.
 - Never bypass platform access controls or weaken security settings.
-- Do not commit or push without explicit project-owner approval.
+- Never bypass security mechanisms or certificate verification.
 - Inspect existing files before editing and preserve unrelated user changes.
 - Do not implement future milestones prematurely.
 - Report significant changes, assumptions, validation results, blockers, and unnecessary complexity discovered during implementation.
 - Stop when the assigned milestone is complete.
+- Do not include storage measurements or project completion percentages unless requested.
 - Keep file count and dependency count minimal.
 - Do not create speculative architecture; use a modular monolith and do not introduce microservices without explicit architectural approval.
 - Prefer simple functions over unnecessary classes. Split files when responsibility or maintainability requires it, not arbitrarily.

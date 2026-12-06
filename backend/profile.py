@@ -527,6 +527,15 @@ class ProfileStore:
                 updated_at=row["updated_at"],
             )
 
+    def get_confirmed_fields(self, *, authorized: bool = False) -> list[str]:
+        if not authorized:
+            raise PermissionError("Sensitive profile access is not authorized.")
+        with self._connection() as connection:
+            row = self._read_row(connection)
+            if row is None:
+                raise ProfileNotFoundError("Profile has not been created.")
+            return sorted(self._confirmed_fields(row))
+
     def update_profile(self, payload: ProfilePatch) -> ProfileView:
         patch = payload.model_dump(
             mode="json", exclude_unset=True, exclude={"confirmed_fields"}

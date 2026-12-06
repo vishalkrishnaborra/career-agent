@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import ProfileSection from "./profile-section";
+import DocumentsSection from "./documents-section";
 
 type Branding = {
   display_name: string;
@@ -93,9 +94,14 @@ export default function Home() {
             />
             <span>Backend {statusLabel}</span>
           </div>
-          <a className="profile-link rounded-lg border px-4 py-2" href="#profile">
-            Profile
-          </a>
+          <nav className="flex gap-2">
+            <a className="profile-link rounded-lg border px-4 py-2" href="#profile">
+              Profile
+            </a>
+            <a className="profile-link rounded-lg border px-4 py-2" href="#documents">
+              Documents
+            </a>
+          </nav>
         </header>
 
         <section className="hero-panel mt-16 rounded-2xl border p-8 md:mt-24 md:p-14">
@@ -129,9 +135,9 @@ export default function Home() {
         >
           <article className="info-panel rounded-2xl border p-6 md:p-8">
             <p className="eyebrow">Development phase</p>
-            <h2 className="mt-5 text-xl font-medium">M1.1 · Personal profile</h2>
+            <h2 className="mt-5 text-xl font-medium">M1.2 · Documents</h2>
             <p className="supporting-text mt-3">
-              Store and review profile details locally.
+              Review documents and approve extracted profile details.
             </p>
           </article>
           <article className="info-panel rounded-2xl border p-6 md:p-8">
@@ -146,6 +152,7 @@ export default function Home() {
         </section>
 
         <ProfileSection backendUrl={backendUrl} />
+        <DocumentsSection backendUrl={backendUrl} />
 
         <footer className="supporting-text mt-10 border-t pt-5">
           Local development · Profile data stays on this device
