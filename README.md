@@ -6,9 +6,9 @@ FRIDAY (`career-agent`) is a personal-first project for career research and appl
 
 ## Status
 
-**M2.3 — Specialist agents and local tool execution.**
+**M2.4 — Model routing and quota management.**
 
-The local app supports encrypted profile details, document review, a professional knowledge base, and guided onboarding. The dashboard can store a Gemini API key, check access to a selected model, and run sample workflows locally. Job discovery and application preparation are planned milestones.
+The local app supports encrypted profile details, document review, a professional knowledge base, and guided onboarding. The dashboard supports local specialist workflows and AI provider settings. Live model generation remains disabled.
 
 ## Local development (Windows PowerShell)
 
@@ -86,13 +86,15 @@ Specialist results store counts, category labels, and work-mode selections. Raw 
 
 ## AI provider settings
 
-Open **AI provider settings** with your local profile token. Enter a Gemini model ID, a timeout from 1 to 30 seconds, and your API key. Save to add or replace the key. Leave the key field blank to keep the current key, or use **Remove saved key** to remove it from FRIDAY. Removing a key locally leaves the key active in Google until you revoke it there.
+Open **AI provider settings** with your local profile token. Select Gemini, Groq, OpenRouter, or Ollama and enter a model ID and timeout. Each cloud provider has its own encrypted key. Leave a key field blank to keep the saved key, or use **Remove saved key** to remove the local copy. Revoke the original key through the provider when needed.
 
-**Test connection** sends the saved key in an HTTPS header to Gemini's model metadata endpoint. The test checks whether the selected model is visible and advertises content generation. It sends no prompt or personal data and does not verify generation quota, billing eligibility, or structured output support. Saving settings never contacts Google. [Gemini model metadata reference](https://ai.google.dev/api/models)
+Saving settings makes no network request. **Test connection** checks provider or model metadata and shows quota information where available. It sends no prompt or profile data. Ollama uses the fixed loopback address `127.0.0.1:11434` without a key and checks for an installed model. FRIDAY does not install Ollama or pull models. Run a trusted local Ollama daemon with cloud features disabled before using it for private workloads. [Ollama local-only configuration](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features)
 
-Model generation is disabled in the running app. Use a key from an eligible free-tier project without paid billing. Google controls eligibility, free model availability, quotas, and billing at the project or billing account level. Check your project in Google AI Studio and leave paid billing disabled for zero-cost use. [Google billing guide](https://ai.google.dev/gemini-api/docs/billing) [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing)
+Configure fallback order separately for planning, extraction, and evaluation. Routes must support structured output and a sufficient context window. FRIDAY requires verified zero-cost pricing and eligible billing for cloud routes. Gemini and Groq connection checks cannot verify a saved key's billing tier, so strict routing skips them. An OpenRouter route requires an exact `:free` model, explicit zero prices, and free-tier account metadata. Requests set a zero-price ceiling and disable OpenRouter provider fallbacks. Provider-reported charges pause that configuration. [Gemini billing guide](https://ai.google.dev/gemini-api/docs/billing) [Groq rate limits](https://console.groq.com/docs/rate-limits) [OpenRouter provider routing](https://openrouter.ai/docs/guides/routing/provider-selection)
 
-Provider settings live in the ignored data directory. FRIDAY encrypts the key with the existing AES-GCM vault code and a separate key file protected by Windows DPAPI. The dashboard can see whether a credential is saved. A running backend must decrypt it for a provider request, so the local OS account, browser, and backend process still need to be trusted. After a backup restore, an older key may still exist in the backup. On platforms without DPAPI, the local vault key relies on filesystem permissions.
+Usage shows metadata checks and generation attempts separately for the current UTC day. Token totals and reported costs are shown when the provider supplies them. Daily request budgets, retry limits, context limits, and the public response cache are configurable. Transient failures trigger cooldowns and eligible fallback; when no route is available, a routed workflow pauses and can be resumed. Prompts and cached responses stay out of SQLite. The in-memory cache accepts only validated responses to context marked public.
+
+Context defaults to local-only. An internal caller must classify context as public and explicitly allow each cloud provider before it can receive a prompt. The running app exposes no generation or authorization switch. Configuration, quotas, and costs are stored locally; keys use AES-GCM with a DPAPI-protected key file on Windows. The local OS account, backend process, and any loopback Ollama daemon must be trusted.
 
 ## Guided onboarding
 

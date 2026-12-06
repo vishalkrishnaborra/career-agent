@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, TypedDict
 
@@ -11,6 +12,7 @@ from langsmith import tracing_context
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.ai import ModelGateway, ProviderError
+from backend.routing import ModelRouter, RoutingPaused
 from backend.specialist_tools import ToolRegistry
 from backend.specialists import delegate, select_specialists, summarize
 from backend.workflow_store import (
@@ -54,7 +56,7 @@ class WorkflowEngine:
     """Run the supervisor on local inputs or an explicitly injected model gateway."""
 
     def __init__(
-        self, data_dir: Path, *, model_gateway: ModelGateway | None = None,
+        self, data_dir: Path, *, model_gateway: ModelGateway | ModelRouter | None = None,
         tools: ToolRegistry | None = None,
     ) -> None:
         self.store = WorkflowStore(data_dir)
@@ -128,7 +130,7 @@ class WorkflowEngine:
         if plan.delegates:
             return await self._execute_specialists(state, owner)
         try:
-            async with asyncio.timeout(_ATTEMPT_SECONDS):
+            async with asyncio.timeout(None if isinstance(self._model_gateway, ModelRouter) else _ATTEMPT_SECONDS):
                 if self._model_gateway is None:
                     state.result = self._calculate(plan.operation, state.context)
                 else:
@@ -137,6 +139,11 @@ class WorkflowEngine:
                         _Result,
                     )
                     state.result = result.value
+        except RoutingPaused as error:
+            state.status = "interrupted"
+            state.add_issue("routing_paused")
+            if error.retry_at is not None:
+                state.retry_after = datetime.fromtimestamp(error.retry_at, UTC)
         except TimeoutError:
             self._retry_or_finish(state, "attempt_timeout")
         except ProviderError as error:

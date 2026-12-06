@@ -3,18 +3,58 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 
-type Settings = {
+const tasks = ["planning", "extraction", "evaluation"] as const;
+const limits = [
+  ["daily_requests", "Daily requests", 0, 1000],
+  ["daily_per_provider", "Daily requests per provider", 0, 1000],
+  ["retries", "Extra retry rounds", 0, 2],
+  ["context_bytes", "Context bytes", 1024, 64000],
+  ["cache_seconds", "Public response cache seconds", 0, 300],
+] as const;
+
+type Preferences = Record<(typeof tasks)[number], string[]> & Record<(typeof limits)[number][0], number>;
+type Provider = {
+  provider: string;
   label: string;
   model: string;
   timeout_seconds: number;
   has_api_key: boolean;
+  requires_key: boolean;
+  connection: "not_configured" | "untested" | "connected" | "failed" | "stale";
+  zero_cost_verified: boolean;
+  structured: boolean;
+  quota: { remaining_requests: number | null; remaining_tokens: number | null; retry_after_seconds: number | null } | null;
+  blocked_until: number | null;
+  cost_alert: boolean;
+};
+type Usage = {
+  provider: string;
+  checks: number;
+  requests: number;
+  responses: number;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  estimated_cost_usd: number | null;
+  reported_cost_usd: number | null;
 };
 
+const connectionLabels = {
+  not_configured: "Setup required",
+  untested: "Awaiting connection test",
+  connected: "Connection verified",
+  failed: "Connection failed",
+  stale: "Connection check expired",
+};
 const actionClass = "retry-button rounded-lg border px-4 py-2";
 const inputClass = "profile-input mt-2 w-full rounded-lg border p-3";
+const primary = "profile-save rounded-lg border px-4 py-2";
 
 export default function AISettingsSection({ backendUrl }: { backendUrl: string }) {
-  const [settings, setSettings] = useState<Settings | null>(null);
+  const [providers, setProviders] = useState<Provider[]>([]);
+  const [selected, setSelected] = useState("gemini");
+  const [usage, setUsage] = useState<Usage[]>([]);
+  const [preferences, setPreferences] = useState<Preferences | null>(null);
+  const [orders, setOrders] = useState<Record<(typeof tasks)[number], string>>({ planning: "", extraction: "", evaluation: "" });
   const [token, setToken] = useState("");
   const [model, setModel] = useState("");
   const [timeout, setTimeoutSeconds] = useState("10");
@@ -22,8 +62,8 @@ export default function AISettingsSection({ backendUrl }: { backendUrl: string }
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
 
-  async function request(path: string, method: string, body?: object) {
-    const result = await fetch(`${backendUrl}/api/ai/${path}`, {
+  async function request(path: string, method = "GET", body?: object) {
+    const response = await fetch(`${backendUrl}/api/ai/${path}`, {
       method,
       headers: {
         Authorization: `Bearer ${token.trim()}`,
@@ -32,19 +72,35 @@ export default function AISettingsSection({ backendUrl }: { backendUrl: string }
       cache: "no-store",
       body: body ? JSON.stringify(body) : undefined,
     });
-    if (!result.ok) {
-      const error = await result.json().catch(() => ({}));
-      throw new Error(typeof error.detail === "string" ? error.detail : "The AI settings request failed.");
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(typeof error.detail === "string" ? error.detail : "Check the AI settings values and try again.");
     }
-    return result;
+    return response;
+  }
+
+  function select(entries: Provider[], id: string) {
+    const provider = entries.find((item) => item.provider === id);
+    setSelected(id);
+    setModel(provider?.model ?? "");
+    setTimeoutSeconds(String(provider?.timeout_seconds ?? 10));
+    setKey("");
+  }
+
+  async function refreshProviders() {
+    const [providerResponse, usageResponse] = await Promise.all([request("providers"), request("usage")]);
+    const entries: Provider[] = await providerResponse.json();
+    setProviders(entries);
+    setUsage(await usageResponse.json());
+    return entries;
   }
 
   async function load() {
-    const response = await request("settings", "GET");
-    const current: Settings = await response.json();
-    setSettings(current);
-    setModel(current.model);
-    setTimeoutSeconds(String(current.timeout_seconds));
+    const [entries, response] = await Promise.all([refreshProviders(), request("routing")]);
+    const policy: Preferences = await response.json();
+    setOrders({ planning: policy.planning.join(", "), extraction: policy.extraction.join(", "), evaluation: policy.evaluation.join(", ") });
+    setPreferences(policy);
+    select(entries, selected);
   }
 
   async function run(action: () => Promise<void>) {
@@ -60,83 +116,134 @@ export default function AISettingsSection({ backendUrl }: { backendUrl: string }
     }
   }
 
-  function save(event: FormEvent<HTMLFormElement>) {
+  const provider = providers.find((item) => item.provider === selected);
+  const providerQuery = `?provider=${encodeURIComponent(selected)}`;
+  const unsaved = provider && (
+    provider.model !== model.trim() || String(provider.timeout_seconds) !== timeout || Boolean(key)
+  );
+
+  function saveProvider(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void run(async () => {
-      await request("settings", "PUT", {
-        model: model.trim(),
-        timeout_seconds: Number(timeout),
+      await request(`settings${providerQuery}`, "PUT", {
+        model: model.trim(), timeout_seconds: Number(timeout),
         ...(key.trim() ? { api_key: key.trim() } : {}),
       });
-      await load();
-      setMessage("AI settings saved.");
+      select(await refreshProviders(), selected);
+      setMessage("Provider settings saved.");
+    });
+  }
+
+  function saveRouting(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!preferences) return;
+    void run(async () => {
+      const parse = (name: keyof typeof orders) => orders[name].split(",").map((item) => item.trim()).filter(Boolean);
+      await request("routing", "PUT", {
+        ...preferences, planning: parse("planning"), extraction: parse("extraction"), evaluation: parse("evaluation"),
+      });
+      setMessage("Routing preferences saved.");
     });
   }
 
   function lock() {
-    setSettings(null);
+    setProviders([]);
+    setUsage([]);
+    setPreferences(null);
     setToken("");
     setKey("");
     setModel("");
-    setTimeoutSeconds("10");
     setMessage("");
   }
-
-  const unsaved = settings && (
-    settings.model !== model.trim() || String(settings.timeout_seconds) !== timeout || Boolean(key)
-  );
 
   return (
     <section id="ai-settings" aria-labelledby="ai-settings-title" className="info-panel mt-5 rounded-2xl border p-6 md:p-8">
       <h2 id="ai-settings-title" className="text-2xl font-medium">AI provider settings</h2>
-      <p className="supporting-text mt-2">Store your own Google Gemini key. Model generation is disabled.</p>
-      {settings ? (
-        <form className="mt-4 space-y-4" onSubmit={save}>
-          <fieldset className="space-y-4" disabled={busy}>
-            <legend className="sr-only">{settings.label} settings</legend>
-            <div className="grid gap-4 md:grid-cols-2">
-              <label className="profile-field">
-                Model ID
-                <input autoComplete="off" className={inputClass} maxLength={80} onChange={(event) => setModel(event.target.value)} required value={model} />
-              </label>
-              <label className="profile-field">
-                Timeout in seconds
-                <input className={inputClass} max={30} min={1} onChange={(event) => setTimeoutSeconds(event.target.value)} required type="number" value={timeout} />
-              </label>
-            </div>
-            <label className="profile-field block max-w-lg">
-              {settings.has_api_key ? "Replace API key" : "API key"}
-              <input autoComplete="off" className={inputClass} maxLength={512} onChange={(event) => setKey(event.target.value)} spellCheck={false} type="password" value={key} />
-            </label>
-            <p className="supporting-text">
-              {settings.has_api_key ? "A key is saved. Leave the field blank to keep it." : "No API key is saved."}
-            </p>
-            <button className="profile-save rounded-lg border px-4 py-2" type="submit">Save settings</button>
-            <p className="supporting-text">Testing asks Google for the saved model’s metadata. Use a key from an eligible free-tier project to avoid charges.</p>
-            <div className="flex flex-wrap gap-2">
-              <button className={actionClass} disabled={!settings.has_api_key || Boolean(unsaved)} onClick={() => void run(async () => {
-                await request("test", "POST", { confirmed: true });
-                setMessage("Connection verified. Google returned the selected model’s metadata.");
-              })} type="button">Test connection</button>
-              {settings.has_api_key && (
-                <button className={actionClass} onClick={() => {
-                  if (!window.confirm("Remove the saved Google Gemini key from FRIDAY?")) return;
+      <p className="supporting-text mt-2">Routing requires verified zero-cost eligibility. Live generation is disabled.</p>
+      {preferences && provider ? (
+        <div className="mt-4 space-y-6">
+          <form className="space-y-3" onSubmit={saveProvider}>
+            <fieldset className="space-y-3" disabled={busy}>
+              <legend className="font-medium">Provider and model</legend>
+              <div className="grid gap-4 md:grid-cols-3">
+                <label className="profile-field">
+                  Provider
+                  <select className={inputClass} value={selected} onChange={(event) => { select(providers, event.target.value); setMessage(""); }}>
+                    {providers.map((item) => <option key={item.provider} value={item.provider}>{item.label}</option>)}
+                  </select>
+                </label>
+                <label className="profile-field">Model ID<input autoComplete="off" className={inputClass} maxLength={160} onChange={(event) => setModel(event.target.value)} required value={model} /></label>
+                <label className="profile-field">Timeout in seconds<input className={inputClass} max={30} min={1} onChange={(event) => setTimeoutSeconds(event.target.value)} required type="number" value={timeout} /></label>
+              </div>
+              {provider.requires_key && (
+                <label className="profile-field block max-w-lg">
+                  {provider.has_api_key ? "Replace API key" : "API key"}
+                  <input autoComplete="off" className={inputClass} maxLength={512} onChange={(event) => setKey(event.target.value)} spellCheck={false} type="password" value={key} />
+                </label>
+              )}
+              <p className="supporting-text">
+                {provider.requires_key ? (provider.has_api_key ? "A key is saved. Leave the field blank to keep it." : "No API key is saved.") : "Ollama uses the local service at 127.0.0.1:11434."}
+              </p>
+              <p className="supporting-text">{connectionLabels[provider.connection]} · {provider.zero_cost_verified ? "Zero-cost eligibility verified" : "Zero-cost eligibility unverified"}{provider.structured ? " · Structured output" : ""}</p>
+              {provider.quota && <p className="supporting-text">Reported requests remaining {provider.quota.remaining_requests ?? "Unavailable"} · Reported tokens remaining {provider.quota.remaining_tokens ?? "Unavailable"}</p>}
+              {provider.blocked_until && <p className="supporting-text">Cooldown until {new Date(provider.blocked_until * 1000).toLocaleString()}</p>}
+              {provider.cost_alert && <p className="supporting-text">Routing paused after an unexpected provider charge report.</p>}
+              <p className="supporting-text">A connection test checks metadata without generating a response.</p>
+              <div className="flex flex-wrap gap-2">
+                <button className={primary} type="submit">Save settings</button>
+                <button className={actionClass} disabled={!provider.model || (provider.requires_key && !provider.has_api_key) || Boolean(unsaved)} onClick={() => void run(async () => {
+                  let failure: unknown;
+                  try {
+                    await request(`test${providerQuery}`, "POST", { confirmed: true });
+                  } catch (error) {
+                    failure = error;
+                  }
+                  await refreshProviders();
+                  if (failure) throw failure;
+                  setMessage("Connection verified.");
+                })} type="button">Test connection</button>
+                {provider.has_api_key && <button className={actionClass} onClick={() => {
+                  if (!window.confirm(`Remove the saved ${provider.label} key from FRIDAY?`)) return;
                   void run(async () => {
-                    await request("key", "DELETE");
-                    await load();
+                    await request(`key${providerQuery}`, "DELETE");
+                    select(await refreshProviders(), selected);
                     setMessage("Saved key removed.");
                   });
-                }} type="button">Remove saved key</button>
-              )}
-              <button className={actionClass} onClick={lock} type="button">Lock settings</button>
+                }} type="button">Remove saved key</button>}
+              </div>
+            </fieldset>
+          </form>
+          <form className="space-y-3 border-t pt-4" onSubmit={saveRouting}>
+            <fieldset className="space-y-3" disabled={busy}>
+              <legend className="font-medium">Routing preferences</legend>
+              <p className="supporting-text">Enter provider IDs in priority order, separated by commas. Use ollama, openrouter, gemini, or groq. A blank list pauses that task type.</p>
+              <div className="grid gap-4 md:grid-cols-3">
+                {tasks.map((task) => <label className="profile-field capitalize" key={task}>{task}<input className={inputClass} value={orders[task]} onChange={(event) => setOrders({ ...orders, [task]: event.target.value })} /></label>)}
+              </div>
+              <div className="grid gap-4 md:grid-cols-3">
+                {limits.map(([field, label, min, max]) => <label className="profile-field" key={field}>{label}<input className={inputClass} required type="number" min={min} max={max} value={Number.isNaN(preferences[field]) ? "" : preferences[field]} onChange={(event) => setPreferences({ ...preferences, [field]: event.target.valueAsNumber })} /></label>)}
+              </div>
+              <button className={primary} type="submit">Save routing preferences</button>
+            </fieldset>
+          </form>
+          <div className="space-y-2 border-t pt-4">
+            <h3 className="font-medium">Usage today (UTC)</h3>
+            <div className="overflow-x-auto">
+              <table className="supporting-text min-w-full text-left">
+                <thead><tr>{["Provider", "Checks", "Requests", "Responses", "Input tokens", "Output tokens", "Estimated USD", "Reported USD"].map((label) => <th className="pr-3" key={label} scope="col">{label}</th>)}</tr></thead>
+                <tbody>
+                  {usage.map((item) => <tr key={item.provider}><th className="pr-3" scope="row">{providers.find((entry) => entry.provider === item.provider)?.label}</th>
+                    {[item.checks, item.requests, item.responses, item.input_tokens, item.output_tokens, item.estimated_cost_usd, item.reported_cost_usd].map((value, index) => <td className="pr-3" key={index}>{value ?? "—"}</td>)}
+                  </tr>)}
+                </tbody>
+              </table>
             </div>
-          </fieldset>
-        </form>
+            <button className={actionClass} disabled={busy} onClick={() => void run(async () => { await refreshProviders(); })} type="button">Refresh status and usage</button>{" "}
+            <button className={actionClass} disabled={busy} onClick={lock} type="button">Lock settings</button>
+          </div>
+        </div>
       ) : (
-        <form className="mt-4 space-y-3" onSubmit={(event) => {
-          event.preventDefault();
-          void run(load);
-        }}>
+        <form className="mt-4 space-y-3" onSubmit={(event) => { event.preventDefault(); void run(load); }}>
           <label className="profile-field block max-w-lg">
             Local profile token
             <input autoComplete="off" className={inputClass} disabled={busy} onChange={(event) => setToken(event.target.value)} required type="password" value={token} />

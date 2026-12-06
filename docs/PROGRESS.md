@@ -15,6 +15,7 @@
 | M2.1 — AI provider integration and secure BYOK | Completed |
 | M2.2 — LangGraph orchestration and agent state | Completed |
 | M2.3 — Specialist agents and tool calling | Completed |
+| M2.4 — Model routing and quota management | Completed |
 
 ## M0.5 verified results
 
@@ -96,5 +97,13 @@
 - The blueprint now requires broad discovery and application coverage across employer groups, preserves geographic preferences, and rules out size and prestige bias in ranking.
 - All 95 backend tests passed. Frontend type checking, the production build, and `pip check` passed. Production browser and HTTP checks verified a backend restart, single- and multi-specialist delegation, tool results, authorization, and CORS.
 - The npm audit found zero vulnerabilities, and OSV returned no advisories for 56 installed Python distributions. No dependencies were added.
+
+## M2.4 verified results
+
+- Added Groq, OpenRouter, and loopback-only Ollama adapters alongside Gemini. The dashboard supports independent encrypted cloud keys, model configuration, manual connection checks, routing preferences, and current UTC-day usage.
+- Added task-specific fallback, verified zero-cost eligibility, local-only privacy by default, request budgets, bounded retries, provider cooldowns, context limits, and a public-response memory cache. A routed workflow pauses when eligible routes are unavailable.
+- Recorded generation attempts, metadata checks, available token totals and quota data, and estimated and reported costs. Unknown cloud pricing or billing eligibility prevents routing. Live generation remains disabled.
+- All 109 backend tests passed. Frontend type checking, the production build, and `pip check` passed. Production browser and HTTP checks used mocked providers and verified independent settings, quota display, routing preferences, authorization, and CORS.
+- The npm audit found zero vulnerabilities, OSV returned no advisories for 56 installed Python distributions, and the frontend bundle scan found no credential markers. No dependencies were added. Testing used mocked Ollama responses without installing software or downloading models.
 
 This file records milestone status only; it does not define requirements for pending work.

@@ -20,6 +20,7 @@ WorkflowObjective = Objective | SpecialistObjective
 ErrorCode = Literal[
     "interrupted", "provider_unavailable", "rate_limited", "provider_error",
     "attempt_timeout", "deadline", "attempt_limit", "invalid_result", "execution_error",
+    "routing_paused",
 ]
 Sample = Annotated[int, Field(strict=True, ge=-1000, le=1000)]
 
@@ -77,6 +78,7 @@ class WorkflowState(BaseModel):
     created_at: datetime = Field(default_factory=now)
     updated_at: datetime = Field(default_factory=now)
     finished_at: datetime | None = None
+    retry_after: datetime | None = None
 
     def add_issue(self, code: ErrorCode) -> None:
         self.errors = [*self.errors[-7:], WorkflowIssue(stage=self.stage, code=code)]
@@ -162,6 +164,8 @@ class WorkflowStore:
                 state = self._load(self._find(connection, workflow))
                 if state.status != "interrupted":
                     raise WorkflowError(409, "Only interrupted workflows can resume.")
+                if state.retry_after and state.retry_after > now():
+                    raise WorkflowError(409, "The provider is still in its cooldown period.")
             else:
                 state = WorkflowState(
                     id=str(uuid4()), objective=workflow.objective, context=workflow.values,
@@ -173,6 +177,7 @@ class WorkflowStore:
             ).fetchone():
                 raise WorkflowError(409, "A workflow is already running.")
             state.status = "running"
+            state.retry_after = None
             owner = uuid4().hex
             self._save(connection, state, owner, timestamp + lease_seconds)
             return state, owner

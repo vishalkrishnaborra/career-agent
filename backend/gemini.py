@@ -1,17 +1,15 @@
 from __future__ import annotations
 
-import asyncio
-import json
 import re
 from typing import Any
 
 import httpx
 from pydantic import SecretStr
 
-from backend.ai import ErrorCode, ProviderError
+from backend.ai import ErrorCode, ModelInfo, ProviderError, ProviderReply, QuotaSnapshot
+from backend.provider_http import count, request_json
 
 _BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
-_MAX_RESPONSE_BYTES = 1_048_576
 _MODEL_NAME = re.compile(r"gemini-[0-9][a-z0-9.-]{0,63}")
 
 
@@ -70,51 +68,28 @@ class GeminiProvider:
     async def _request(
         self, method: str, model: str, key: SecretStr, timeout: float,
         body: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
+    ) -> tuple[dict, QuotaSnapshot | None]:
         self.validate_model(model)
         endpoint = f"{_BASE_URL}/{model}" + (":generateContent" if method == "POST" else "")
-        try:
-            async with asyncio.timeout(timeout):
-                async with httpx.AsyncClient(
-                    timeout=timeout, follow_redirects=False, trust_env=False, transport=self._transport,
-                ) as client, client.stream(
-                    method, endpoint, headers={"x-goog-api-key": key.get_secret_value()},
-                    json=body,
-                ) as response:
-                    data = bytearray()
-                    async for chunk in response.aiter_bytes(chunk_size=16_384):
-                        data.extend(chunk)
-                        if len(data) > _MAX_RESPONSE_BYTES:
-                            if not response.is_success:
-                                raise ProviderError(_error_code(response.status_code, None))
-                            raise ProviderError("invalid_response")
-                    try:
-                        payload = json.loads(data)
-                    except (ValueError, RecursionError):
-                        payload = None
-                    if not response.is_success:
-                        raise ProviderError(_error_code(response.status_code, payload))
-                    if not isinstance(payload, dict):
-                        raise ProviderError("invalid_response")
-                    return payload
-        except (TimeoutError, httpx.TimeoutException):
-            raise ProviderError("timeout") from None
-        except httpx.RequestError:
-            raise ProviderError("unavailable") from None
+        return await request_json(
+            method, endpoint, timeout, transport=self._transport,
+            headers={"x-goog-api-key": key.get_secret_value()}, body=body, error_code=_error_code,
+        )
 
-    async def check_connection(self, model: str, credential: SecretStr, timeout: float) -> None:
-        payload = await self._request("GET", model, credential, timeout)
+    async def check_connection(self, model: str, credential: SecretStr, timeout: float) -> ModelInfo:
+        payload, quota = await self._request("GET", model, credential, timeout)
         methods = payload.get("supportedGenerationMethods")
         if payload.get("name") != f"models/{model}" or not isinstance(methods, list):
             raise ProviderError("invalid_response")
         if "generateContent" not in methods:
             raise ProviderError("invalid_model")
+        return ModelInfo(structured=True, context_tokens=count(payload.get("inputTokenLimit")) or None, quota=quota)
 
     async def generate_json(
         self, model: str, credential: SecretStr, timeout: float,
         prompt: str, schema: dict[str, Any],
-    ) -> str:
-        payload = await self._request("POST", model, credential, timeout, {
+    ) -> ProviderReply:
+        payload, quota = await self._request("POST", model, credential, timeout, {
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
             "generationConfig": {
                 "responseMimeType": "application/json",
@@ -132,6 +107,14 @@ class GeminiProvider:
             text = "".join(part.get("text", "") for part in parts if not part.get("thought"))
             if not text.strip():
                 raise ValueError
-            return text
+            usage = payload.get("usageMetadata")
+            usage = usage if isinstance(usage, dict) else {}
+            completion = count(usage.get("candidatesTokenCount"))
+            if completion is not None:
+                completion += count(usage.get("thoughtsTokenCount")) or 0
+            return ProviderReply(
+                text=text, input_tokens=count(usage.get("promptTokenCount")),
+                output_tokens=completion, quota=quota,
+            )
         except (AttributeError, IndexError, KeyError, TypeError, ValueError):
             raise ProviderError("invalid_response") from None

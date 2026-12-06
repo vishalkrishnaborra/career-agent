@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import contextmanager
+from hashlib import sha256
 from pathlib import Path
 from typing import Any, Iterator, Literal, Protocol, TypeVar
 
-from pydantic import BaseModel, SecretStr, ValidationError
+from pydantic import BaseModel, Field, NonNegativeInt, SecretStr, ValidationError
 
 from backend.vault import Vault
 
@@ -13,6 +14,7 @@ ErrorCode = Literal[
     "authentication", "quota_exhausted", "rate_limited", "limit_unknown",
     "unavailable", "timeout", "invalid_model", "invalid_request", "invalid_response",
     "not_configured", "generation_disabled", "storage_unavailable",
+    "routing_paused", "context_limit",
 ]
 
 _ERRORS: dict[ErrorCode, tuple[int, str]] = {
@@ -28,14 +30,38 @@ _ERRORS: dict[ErrorCode, tuple[int, str]] = {
     "not_configured": (409, "Save a model and an API key first."),
     "generation_disabled": (403, "Model generation is disabled."),
     "storage_unavailable": (503, "AI settings storage is unavailable."),
+    "routing_paused": (503, "Model execution is paused until an eligible route is available."),
+    "context_limit": (422, "The request exceeds the configured context limit."),
 }
 
 
+class QuotaSnapshot(BaseModel):
+    remaining_requests: NonNegativeInt | None = None
+    remaining_tokens: NonNegativeInt | None = None
+    retry_after_seconds: float | None = Field(default=None, ge=0, le=86400)
+
+
 class ProviderError(RuntimeError):
-    def __init__(self, code: ErrorCode) -> None:
+    def __init__(self, code: ErrorCode, *, quota: QuotaSnapshot | None = None) -> None:
         self.code = code
+        self.quota = quota
         self.status, message = _ERRORS[code]
         super().__init__(message)
+
+
+class ModelInfo(BaseModel):
+    structured: bool = False
+    context_tokens: int | None = Field(default=None, gt=0)
+    zero_cost_verified: bool = False
+    quota: QuotaSnapshot | None = None
+
+
+class ProviderReply(BaseModel):
+    text: str
+    input_tokens: NonNegativeInt | None = None
+    output_tokens: NonNegativeInt | None = None
+    reported_cost_usd: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    quota: QuotaSnapshot | None = None
 
 
 class ModelProvider(Protocol):
@@ -44,12 +70,12 @@ class ModelProvider(Protocol):
 
     def validate_model(self, model: str) -> None: ...
 
-    async def check_connection(self, model: str, credential: SecretStr, timeout: float) -> None: ...
+    async def check_connection(self, model: str, credential: SecretStr, timeout: float) -> ModelInfo | None: ...
 
     async def generate_json(
         self, model: str, credential: SecretStr, timeout: float,
         prompt: str, schema: dict[str, Any],
-    ) -> str: ...
+    ) -> ProviderReply | str: ...
 
 
 class ProviderSettings(BaseModel):
@@ -107,6 +133,8 @@ class CredentialStore:
 
     def save(self, provider: ModelProvider, model: str, timeout: int, key: SecretStr | None) -> None:
         provider.validate_model(model)
+        if provider.id == "ollama" and key is not None:
+            raise ProviderError("invalid_request")
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             current = self._read(connection, provider.id)
@@ -136,19 +164,40 @@ class CredentialStore:
     def _scope(provider: str) -> bytes:
         return f"friday:ai-credential:v1:{provider}".encode("ascii")
 
-    def configured(self, provider: str) -> tuple[str, int, SecretStr]:
+    @staticmethod
+    def _version(row: sqlite3.Row) -> str:
+        metadata = f'{row["model"]}\0{row["timeout_seconds"]}\0'.encode()
+        return sha256(metadata + (row["credential"] or b"")).hexdigest()
+
+    def version(self, provider: str) -> str | None:
         with self._connection() as connection:
             row = self._read(connection, provider)
-            if row is None or row["credential"] is None:
+            return self._version(row) if row else None
+
+    def snapshot(self, provider: str) -> tuple[str, int, SecretStr, str]:
+        with self._connection() as connection:
+            row = self._read(connection, provider)
+            if row is None or (row["credential"] is None and provider != "ollama"):
                 raise ProviderError("not_configured")
-            key = self.vault.decrypt(
+            key = b"" if provider == "ollama" else self.vault.decrypt(
                 row["credential"], encrypted_data_exists=lambda: True,
                 associated_data=self._scope(provider),
             )
-        return row["model"], row["timeout_seconds"], SecretStr(key.decode("ascii"))
+        return row["model"], row["timeout_seconds"], SecretStr(key.decode("ascii")), self._version(row)
+
+    def configured(self, provider: str) -> tuple[str, int, SecretStr]:
+        model, timeout, key, _ = self.snapshot(provider)
+        return model, timeout, key
 
 
 _Output = TypeVar("_Output", bound=BaseModel)
+
+
+def validate_reply(raw: ProviderReply | str, output: type[_Output]) -> _Output:
+    try:
+        return output.model_validate_json(raw.text if isinstance(raw, ProviderReply) else raw, strict=True)
+    except ValidationError:
+        raise ProviderError("invalid_response") from None
 
 
 class ModelGateway:
@@ -163,7 +212,4 @@ class ModelGateway:
             raise ProviderError("generation_disabled")
         model, timeout, key = self.store.configured(self.provider.id)
         raw = await self.provider.generate_json(model, key, timeout, prompt, output.model_json_schema())
-        try:
-            return output.model_validate_json(raw, strict=True)
-        except ValidationError:
-            raise ProviderError("invalid_response") from None
+        return validate_reply(raw, output)

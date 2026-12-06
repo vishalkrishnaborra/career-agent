@@ -11,9 +11,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, field_validator
-from starlette.concurrency import run_in_threadpool
 
-from backend.ai import CredentialStore, ModelGateway, ModelProvider, ProviderError, ProviderSettings
+from backend.ai import CredentialStore, ModelProvider, ProviderError, ProviderSettings
 from backend.config import CONFIG_DIR, load_public_branding
 from backend.documents import (
     DocumentCandidate,
@@ -59,12 +58,14 @@ from backend.profile import (
 from backend.workflow_store import WorkflowError, WorkflowStart, WorkflowState
 from backend.workflows import WorkflowEngine
 from backend.specialist_tools import ToolRegistry
+from backend.providers import GroqProvider, OllamaProvider, OpenRouterProvider
+from backend.routing import ModelRouter, ProviderID, ProviderView, RoutingPreferences, Usage
 
 
 class AISettingsUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    model: str = Field(min_length=1, max_length=80)
+    model: str = Field(min_length=1, max_length=160)
     timeout_seconds: int = Field(default=10, strict=True, ge=1, le=30)
     api_key: SecretStr | None = None
 
@@ -125,9 +126,15 @@ def create_app(
     app.state.onboarding_store = OnboardingStore(
         app.state.profile_store, app.state.document_store, app.state.knowledge_base
     )
-    provider = ai_provider if ai_provider is not None else GeminiProvider()
+    providers: dict[str, ModelProvider] = {
+        "gemini": ai_provider if ai_provider is not None else GeminiProvider(),
+        "groq": GroqProvider(),
+        "openrouter": OpenRouterProvider(),
+        "ollama": OllamaProvider(),
+    }
     credentials = CredentialStore(app.state.profile_store.data_dir)
-    app.state.model_gateway = ModelGateway(provider, credentials)
+    router = ModelRouter(providers, credentials)
+    app.state.model_gateway = router
     configured_token = (
         local_auth_token
         if local_auth_token is not None
@@ -516,26 +523,42 @@ def create_app(
 
     ai = APIRouter(prefix="/api/ai", dependencies=[Depends(authorize_sensitive_operation)])
 
+    @ai.get("/providers")
+    def provider_status() -> list[ProviderView]:
+        return [router.view(provider) for provider in providers.values()]
+
+    @ai.get("/routing")
+    def routing_preferences() -> RoutingPreferences:
+        return router.store.preferences()
+
+    @ai.put("/routing", status_code=204)
+    def save_routing_preferences(preferences: RoutingPreferences) -> Response:
+        router.store.save_preferences(preferences)
+        return Response(status_code=204)
+
+    @ai.get("/usage")
+    def routing_usage() -> list[Usage]:
+        return router.store.usage(providers)
+
     @ai.get("/settings", response_model=ProviderSettings)
-    def ai_settings() -> ProviderSettings:
-        return credentials.settings(provider)
+    def ai_settings(provider: ProviderID = "gemini") -> ProviderSettings:
+        return credentials.settings(providers[provider])
 
     @ai.put("/settings", status_code=204)
-    def save_ai_settings(payload: AISettingsUpdate) -> Response:
-        credentials.save(provider, payload.model, payload.timeout_seconds, payload.api_key)
+    def save_ai_settings(payload: AISettingsUpdate, provider: ProviderID = "gemini") -> Response:
+        credentials.save(providers[provider], payload.model, payload.timeout_seconds, payload.api_key)
         return Response(status_code=204)
 
     @ai.delete("/key", status_code=204)
-    def remove_ai_key() -> Response:
-        credentials.remove_key(provider.id)
+    def remove_ai_key(provider: ProviderID = "gemini") -> Response:
+        credentials.remove_key(provider)
         return Response(status_code=204)
 
     @ai.post("/test", status_code=204)
-    async def test_ai_connection(payload: ConnectionTest) -> Response:
+    async def test_ai_connection(payload: ConnectionTest, provider: ProviderID = "gemini") -> Response:
         if not payload.confirmed:
             raise HTTPException(status_code=422, detail="Confirm the connection test first.")
-        model, timeout, key = await run_in_threadpool(credentials.configured, provider.id)
-        await provider.check_connection(model, key, timeout)
+        await router.check(providers[provider])
         return Response(status_code=204)
 
     app.include_router(ai)

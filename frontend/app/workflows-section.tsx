@@ -27,6 +27,7 @@ const errorLabels: Record<string, string> = {
   attempt_limit: "The workflow reached its attempt limit.",
   invalid_result: "The result failed validation.",
   execution_error: "Execution failed.",
+  routing_paused: "Waiting for an eligible model route.",
 };
 
 const agentLabels = {
@@ -79,6 +80,7 @@ type Workflow = {
   plan: { operation: Workflow["objective"]; item_count: number; delegates: Agent[] } | null;
   attempts: number;
   result: number | null;
+  retry_after: string | null;
   errors: { code: string; at: string }[];
   specialist_reports: Report[];
   specialist_summary: { agents: number; successful_tools: number; unsuccessful_tools: number } | null;
@@ -274,6 +276,7 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
                 </div>
               )}
               {selected.errors.map((error, index) => <p className="supporting-text" key={`${error.at}-${index}`}>{errorLabels[error.code] ?? "Execution issue."}</p>)}
+              {selected.retry_after && <p className="supporting-text">Retry after {new Date(selected.retry_after).toLocaleString()}</p>}
               <div className="flex flex-wrap gap-2">
                 {selected.status === "running" && <button className={button} disabled={busy} onClick={() => void run(() => change(`/${selected.id}/pause`))} type="button">Pause workflow</button>}
                 {selected.status === "interrupted" && <button className={button} disabled={busy || running} onClick={() => void run(() => change(`/${selected.id}/resume`))} type="button">Resume workflow</button>}

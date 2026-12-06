@@ -20,7 +20,7 @@ This is the approved direction for a personal-first, extensible career intellige
 10. **Memory:** Provide persistent, editable, exportable, and deletable memory that learns from approved corrections without model retraining.
 11. **Background work:** Support on-demand execution and, when available, scheduled discovery, email monitoring, priority alerts, application preparation, deadline monitoring, follow-ups, daily briefings, and weekly reports. Scheduling must support quiet hours, resource-aware limits, and pause/resume.
 12. **Dashboard:** Provide conversational commands, a job feed, application tracking, approvals, resume previews, analytics, execution logs, notifications, and configurable themes.
-13. **AI providers:** Support BYOK through independent provider adapters, encrypted credential storage, quota monitoring, caching, model routing, and optional local inference.
+13. **AI providers:** Support BYOK through independent provider adapters, encrypted credential storage, quota monitoring, caching, model routing, and optional local inference. Strict zero-cost routing requires verified pricing and billing eligibility. Preserve the task's privacy restrictions across fallback routes.
 14. **Protection and control:** Require human approval for consequential actions; apply least privilege, prompt-injection defenses, audit logs, sensitive-data redaction, secure browser sessions, and user data export/deletion.
 15. **Evaluation:** Measure factual consistency, job ranking, resume quality, workflow reliability, time saved, resource consumption, and security using practical evaluations. Do not invent performance claims.
 
