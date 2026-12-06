@@ -1,8 +1,10 @@
 import hmac
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import unquote
+from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -54,6 +56,8 @@ from backend.profile import (
     SensitiveProfileUpdate,
     VaultError,
 )
+from backend.workflow_store import WorkflowError, WorkflowStart, WorkflowState
+from backend.workflows import WorkflowEngine
 
 
 class AISettingsUpdate(BaseModel):
@@ -101,8 +105,18 @@ def create_app(
     ai_provider: ModelProvider | None = None,
 ) -> FastAPI:
     public_branding: dict[str, str] = load_public_branding(config_dir)
-    app = FastAPI()
-    app.state.profile_store = profile_store or ProfileStore()
+    profiles = profile_store or ProfileStore()
+    workflows = WorkflowEngine(profiles.data_dir)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        try:
+            yield
+        finally:
+            await workflows.close()
+
+    app = FastAPI(lifespan=lifespan)
+    app.state.profile_store = profiles
     app.state.document_store = document_store or DocumentStore(
         app.state.profile_store.data_dir
     )
@@ -157,7 +171,7 @@ def create_app(
     @app.middleware("http")
     async def prevent_private_response_caching(request: Request, call_next):
         response = await call_next(request)
-        if request.url.path.startswith(("/api/onboarding/", "/api/ai/")):
+        if request.url.path.startswith(("/api/onboarding/", "/api/ai/", "/api/workflows")):
             response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -165,7 +179,8 @@ def create_app(
     async def validation_error_handler(
         request: Request, error: RequestValidationError
     ) -> JSONResponse:
-        del request
+        if request.url.path.startswith("/api/workflows"):
+            return JSONResponse(status_code=422, content={"detail": "Invalid workflow request."})
         details = [
             {
                 "loc": item.get("loc", ()),
@@ -261,6 +276,10 @@ def create_app(
             status_code=error.status,
             content={"code": error.code, "detail": str(error)},
         )
+
+    @app.exception_handler(WorkflowError)
+    async def workflow_error_handler(request: Request, error: WorkflowError) -> JSONResponse:
+        return JSONResponse(status_code=error.status, content={"detail": str(error)})
 
     @app.get("/api/health")
     def health() -> dict[str, str]:
@@ -521,6 +540,36 @@ def create_app(
         return Response(status_code=204)
 
     app.include_router(ai)
+
+    workflow = APIRouter(
+        prefix="/api/workflows", dependencies=[Depends(authorize_sensitive_operation)]
+    )
+
+    @workflow.get("")
+    async def list_workflows() -> list[WorkflowState]:
+        return workflows.store.recent()
+
+    @workflow.post("", status_code=202)
+    async def start_workflow(payload: WorkflowStart) -> WorkflowState:
+        return workflows.start(payload)
+
+    @workflow.get("/{workflow_id}")
+    async def inspect_workflow(workflow_id: UUID) -> WorkflowState:
+        return workflows.store.get(str(workflow_id))
+
+    @workflow.post("/{workflow_id}/pause")
+    async def pause_workflow(workflow_id: UUID) -> WorkflowState:
+        return workflows.stop(str(workflow_id), cancel=False)
+
+    @workflow.post("/{workflow_id}/cancel")
+    async def cancel_workflow(workflow_id: UUID) -> WorkflowState:
+        return workflows.stop(str(workflow_id), cancel=True)
+
+    @workflow.post("/{workflow_id}/resume", status_code=202)
+    async def resume_workflow(workflow_id: UUID) -> WorkflowState:
+        return workflows.start(str(workflow_id))
+
+    app.include_router(workflow)
     return app
 
 

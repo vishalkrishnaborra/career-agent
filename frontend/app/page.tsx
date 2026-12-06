@@ -6,6 +6,7 @@ import DocumentsSection from "./documents-section";
 import KnowledgeSection from "./knowledge-section";
 import OnboardingSection from "./onboarding-section";
 import AISettingsSection from "./ai-settings-section";
+import WorkflowsSection from "./workflows-section";
 
 type Branding = {
   display_name: string;
@@ -98,6 +99,9 @@ export default function Home() {
             <span>Backend {statusLabel}</span>
           </div>
           <nav className="flex flex-wrap gap-2">
+            <a className="profile-link rounded-lg border px-4 py-2" href="#workflows">
+              Workflows
+            </a>
             <a className="profile-link rounded-lg border px-4 py-2" href="#ai-settings">
               AI settings
             </a>
@@ -144,9 +148,9 @@ export default function Home() {
         >
           <article className="info-panel rounded-2xl border p-6 md:p-8">
             <p className="eyebrow">Development phase</p>
-            <h2 className="mt-5 text-xl font-medium">M2.1 · AI provider settings</h2>
+            <h2 className="mt-5 text-xl font-medium">M2.2 · Workflow orchestration</h2>
             <p className="supporting-text mt-3">
-              Manage your Gemini key and test access to a model.
+              Run, pause, and resume local sample workflows.
             </p>
           </article>
           <article className="info-panel rounded-2xl border p-6 md:p-8">
@@ -160,6 +164,7 @@ export default function Home() {
           </article>
         </section>
 
+        <WorkflowsSection backendUrl={backendUrl} />
         <AISettingsSection backendUrl={backendUrl} />
         <OnboardingSection backendUrl={backendUrl} />
         <ProfileSection backendUrl={backendUrl} />

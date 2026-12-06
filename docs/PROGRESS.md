@@ -13,6 +13,7 @@
 | M1.3 — Professional knowledge base | Completed |
 | M1.4 — Guided onboarding and profile validation | Completed |
 | M2.1 — AI provider integration and secure BYOK | Completed |
+| M2.2 — LangGraph orchestration and agent state | Completed |
 
 ## M0.5 verified results
 
@@ -77,5 +78,13 @@
 - The explicit connection test requests model metadata over HTTPS without sending prompt or profile data. It cannot establish generation access or billing eligibility. Generation remains disabled in the running app.
 - All 78 backend tests passed. Frontend type checking, the production build, and `pip check` passed. Production browser and HTTP checks covered key management, mocked tests, authorization, CORS, and persistence. The build scan found no credential markers.
 - The npm audit found zero vulnerabilities, and OSV returned no advisories for 31 installed Python distributions. No dependencies were added. Validation used synthetic keys and mocked provider responses.
+
+## M2.2 verified results
+
+- Added a LangGraph supervisor with a structured plan, execution, validation, and completion. The local workflow supports sum and maximum over bounded numeric inputs. An injected model gateway was tested with a mock provider.
+- Added SQLite checkpoints for pause, resume, and restart recovery. One run can execute at a time. Execution attempts and deadlines are bounded, and stale workers cannot overwrite a newer checkpoint.
+- Added token-protected APIs and a dashboard for starting, inspecting, pausing, cancelling, and resuming workflows. The stored state excludes vault data, API credentials, and raw exceptions. Hosted tracing and live generation are disabled for workflows.
+- All 90 backend tests passed, along with frontend type checking, the production build, and `pip check`. Production browser and HTTP checks verified a real backend restart, checkpoint resumption, stage display, cancellation, authorization, and CORS.
+- LangGraph 1.2.25 was the only new direct dependency. npm audit found zero vulnerabilities, OSV returned no advisories for 56 installed Python distributions, and the frontend build scan found no credential markers.
 
 This file records milestone status only; it does not define requirements for pending work.

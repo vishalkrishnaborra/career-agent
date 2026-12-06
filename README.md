@@ -6,9 +6,9 @@ FRIDAY (`career-agent`) is a personal-first project for career research and appl
 
 ## Status
 
-**M2.1 — AI provider settings and secure BYOK.**
+**M2.2 — Workflow orchestration.**
 
-The local app stores profile and career information in SQLite, protects private profile details with encryption, and supports protected document uploads with deterministic text extraction. Its knowledge base organizes professional details with confirmation state and evidence references. Guided onboarding saves progress and brings together your profile, knowledge base, and document review. The dashboard also stores a Gemini API key and checks access to a selected model. Job discovery and application preparation are planned milestones.
+The local app supports encrypted profile details, document review, a professional knowledge base, and guided onboarding. The dashboard can store a Gemini API key, check access to a selected model, and run sample workflows locally. Job discovery and application preparation are planned milestones.
 
 ## Local development (Windows PowerShell)
 
@@ -25,7 +25,7 @@ Install the frontend dependencies from the lockfile:
 npm.cmd --prefix frontend ci
 ```
 
-Before starting the backend, create a local authorization token in its PowerShell window. Copy it to the clipboard for AI settings, Onboarding, private updates in Profile, Documents, and Knowledge Base:
+Before starting the backend, create a local authorization token in its PowerShell window. Copy it to the clipboard for Workflows, AI settings, Onboarding, private updates in Profile, Documents, and Knowledge Base:
 
 ```powershell
 $bytes = New-Object byte[] 32
@@ -64,6 +64,14 @@ Run backend tests, frontend type checking, and the production build:
 npm.cmd --prefix frontend run typecheck
 npm.cmd --prefix frontend run build
 ```
+
+## Workflows
+
+Open **Workflows** with your local profile token. Select **Sum** or **Maximum** and start a run with the sample numbers. Leave **Pause after planning** selected to inspect the saved plan, then resume. You can also pause a running workflow, cancel it, or open a recent run after a reload. Cancelled runs are terminal.
+
+LangGraph runs planning, execution, validation, and completion. FRIDAY saves the latest checkpoint for each run as JSON in the ignored local SQLite database. One workflow can run at a time. Each active session has a 10-second budget and execution has at most three attempts, including attempts reserved before an interruption. A cooperative shutdown pauses active runs. After an abrupt stop, the last checkpoint becomes resumable when the execution lease expires, typically within 12 seconds of the start or last resume. A resume may repeat an unfinished stage.
+
+The dashboard runs the workflow deterministically. The graph can use the existing model gateway with a mock provider in tests. Live generation and hosted tracing are disabled for workflows. The stored state contains bounded numeric inputs, stage progress, timestamps, and normalized error codes. It has no access to profile data or saved provider keys. The local checkpoint database is readable by the OS account running FRIDAY and relies on filesystem access controls.
 
 ## AI provider settings
 
