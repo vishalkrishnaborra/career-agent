@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import ProfileSection from "./profile-section";
 import DocumentsSection from "./documents-section";
+import KnowledgeSection from "./knowledge-section";
 
 type Branding = {
   display_name: string;
@@ -101,6 +102,9 @@ export default function Home() {
             <a className="profile-link rounded-lg border px-4 py-2" href="#documents">
               Documents
             </a>
+            <a className="profile-link rounded-lg border px-4 py-2" href="#knowledge">
+              Knowledge
+            </a>
           </nav>
         </header>
 
@@ -135,9 +139,9 @@ export default function Home() {
         >
           <article className="info-panel rounded-2xl border p-6 md:p-8">
             <p className="eyebrow">Development phase</p>
-            <h2 className="mt-5 text-xl font-medium">M1.2 · Documents</h2>
+            <h2 className="mt-5 text-xl font-medium">M1.3 · Knowledge Base</h2>
             <p className="supporting-text mt-3">
-              Review documents and approve extracted profile details.
+              Manage professional information, proficiency, confirmation and evidence.
             </p>
           </article>
           <article className="info-panel rounded-2xl border p-6 md:p-8">
@@ -153,6 +157,7 @@ export default function Home() {
 
         <ProfileSection backendUrl={backendUrl} />
         <DocumentsSection backendUrl={backendUrl} />
+        <KnowledgeSection backendUrl={backendUrl} />
 
         <footer className="supporting-text mt-10 border-t pt-5">
           Local development · Profile data stays on this device

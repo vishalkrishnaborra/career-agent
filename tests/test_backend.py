@@ -1,4 +1,5 @@
 import asyncio
+import json
 import shutil
 import sqlite3
 from pathlib import Path
@@ -178,7 +179,69 @@ def test_profile_creation_partial_update_and_persistence(tmp_path: Path) -> None
     assert updated.preferences.target_roles == ["Research analyst"]
     assert retrieved == updated
     with sqlite3.connect(tmp_path / "data" / "profile.sqlite3") as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
+
+
+def test_version_one_profile_migrates_with_stable_provenance(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    database_path = data_dir / "profile.sqlite3"
+    public = {
+        "professional": {
+            "summary": "Legacy synthetic summary",
+            "education": [],
+            "skills": [{"name": "Python"}],
+            "experience": [],
+            "projects": [],
+            "certifications": [],
+            "awards": [],
+            "languages": [],
+            "links": {},
+        },
+        "preferences": {},
+    }
+    with sqlite3.connect(database_path) as connection:
+        connection.execute(
+            """
+            CREATE TABLE profile (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                public_json TEXT NOT NULL,
+                sensitive_ciphertext BLOB,
+                confirmed_fields TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            "INSERT INTO profile VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                1,
+                json.dumps(public),
+                None,
+                json.dumps(["professional.skills.0.name"]),
+                "2025-01-01T00:00:00+00:00",
+                "2025-01-02T00:00:00+00:00",
+            ),
+        )
+        connection.execute("PRAGMA user_version = 1")
+
+    store = ProfileStore(data_dir)
+    migrated = store.get_profile()
+    repeated = store.get_profile()
+
+    assert migrated is not None
+    assert repeated is not None
+    assert migrated.professional.summary == "Legacy synthetic summary"
+    assert migrated.professional.skills[0].name == "Python"
+    assert (
+        migrated.professional.skills[0].provenance.record_id
+        == repeated.professional.skills[0].provenance.record_id
+    )
+    assert migrated.professional.skills[0].provenance.evidence == []
+    assert "professional.skills.0.name" in migrated.confirmed_fields
+    with sqlite3.connect(database_path) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
 
 
 def test_profile_patch_can_confirm_an_existing_unmodified_field(

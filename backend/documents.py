@@ -17,11 +17,13 @@ from backend.document_extraction import (
 )
 from backend.profile import (
     Education,
+    EvidenceReference,
     Experience,
     ProfileDataError,
     ProfileNotFoundError,
     ProfilePatch,
     ProfileStore,
+    ProfessionalEntryMetadata,
     Skill,
     SensitiveProfileUpdate,
 )
@@ -172,17 +174,39 @@ def _json_bytes(value: Any) -> bytes:
 
 
 def _matching_index(values: list[dict[str, Any]], candidate: dict[str, Any]) -> int | None:
-    serialized = _json_bytes(candidate)
+    candidate_data = {key: value for key, value in candidate.items() if key != "provenance"}
+    serialized = _json_bytes(candidate_data)
     for index, value in enumerate(values):
-        if _json_bytes(value) == serialized:
+        value_data = {key: value for key, value in value.items() if key != "provenance"}
+        if _json_bytes(value_data) == serialized:
             return index
     return None
+
+
+def _with_document_evidence(
+    provenance: ProfessionalEntryMetadata, document_id: str
+) -> ProfessionalEntryMetadata:
+    if any(
+        reference.source_type == "uploaded_document"
+        and reference.source_id == document_id
+        for reference in provenance.evidence
+    ):
+        return provenance
+    reference = EvidenceReference(
+        source_type="uploaded_document", source_id=document_id
+    )
+    return provenance.model_copy(
+        update={
+            "evidence": [*provenance.evidence, reference],
+            "updated_at": datetime.now(UTC),
+        }
+    )
 
 
 def _approve_candidate(
     profile_store: ProfileStore, candidate: DocumentCandidate
 ) -> None:
-    profile = profile_store.get_profile()
+    profile = profile_store.get_profile(include_evidence=True)
     if profile is None:
         raise ProfileNotFoundError("Profile has not been created.")
     all_confirmed = profile_store.get_confirmed_fields(authorized=True)
@@ -237,15 +261,26 @@ def _approve_candidate(
             if not isinstance(value, str):
                 raise DocumentConflictError()
             link_name = path.rpartition(".")[2]
-            current_value = getattr(profile.professional.links, link_name)
+            links = profile.professional.links
+            current_value = getattr(links, link_name)
             if current_value is not None and str(current_value) != value:
                 if any(_paths_overlap(existing, path) for existing in public_confirmed):
                     raise DocumentConflictError()
+            updated_links = links.model_copy(
+                update={
+                    link_name: value,
+                    "provenance": _with_document_evidence(
+                        links.provenance, candidate.document_id
+                    ),
+                }
+            )
             confirmed = sorted(set(public_confirmed) | {path})
             profile_store.update_profile(
                 ProfilePatch.model_validate(
                     {
-                        "professional": {"links": {link_name: value}},
+                        "professional": {
+                            "links": updated_links.model_dump(mode="json")
+                        },
                         "confirmed_fields": confirmed,
                     }
                 )
@@ -260,11 +295,17 @@ def _approve_candidate(
                 _paths_overlap(existing, path) for existing in public_confirmed
             ):
                 raise DocumentConflictError()
+            provenance = _with_document_evidence(
+                profile.professional.summary_provenance, candidate.document_id
+            )
             confirmed = sorted(set(public_confirmed) | {path})
             profile_store.update_profile(
                 ProfilePatch.model_validate(
                     {
-                        "professional": {"summary": value},
+                        "professional": {
+                            "summary": value,
+                            "summary_provenance": provenance.model_dump(mode="json"),
+                        },
                         "confirmed_fields": confirmed,
                     }
                 )
@@ -273,27 +314,45 @@ def _approve_candidate(
 
         if path == "professional.skills":
             skill = Skill.model_validate({"name": value})
-            values = [
-                item.model_dump(mode="json") for item in profile.professional.skills
-            ]
+            skills = list(profile.professional.skills)
             index = next(
                 (
                     i
-                    for i, current in enumerate(values)
-                    if current["name"].casefold() == skill.name.casefold()
+                    for i, current in enumerate(skills)
+                    if current.name.casefold() == skill.name.casefold()
                 ),
                 None,
             )
             if index is None:
-                values.append(skill.model_dump(mode="json"))
-                index = len(values) - 1
+                skills.append(
+                    skill.model_copy(
+                        update={
+                            "provenance": _with_document_evidence(
+                                skill.provenance, candidate.document_id
+                            )
+                        }
+                    )
+                )
+                index = len(skills) - 1
+            else:
+                skills[index] = skills[index].model_copy(
+                    update={
+                        "provenance": _with_document_evidence(
+                            skills[index].provenance, candidate.document_id
+                        )
+                    }
+                )
             confirmed = sorted(
                 set(public_confirmed) | {f"professional.skills.{index}.name"}
             )
             profile_store.update_profile(
                 ProfilePatch.model_validate(
                     {
-                        "professional": {"skills": values},
+                        "professional": {
+                            "skills": [
+                                item.model_dump(mode="json") for item in skills
+                            ]
+                        },
                         "confirmed_fields": confirmed,
                     }
                 )
@@ -307,8 +366,24 @@ def _approve_candidate(
             ]
             index = _matching_index(values, education.model_dump(mode="json"))
             if index is None:
+                education = education.model_copy(
+                    update={
+                        "provenance": _with_document_evidence(
+                            education.provenance, candidate.document_id
+                        )
+                    }
+                )
                 values.append(education.model_dump(mode="json"))
                 index = len(values) - 1
+            else:
+                existing = profile.professional.education[index]
+                values[index] = existing.model_copy(
+                    update={
+                        "provenance": _with_document_evidence(
+                            existing.provenance, candidate.document_id
+                        )
+                    }
+                ).model_dump(mode="json")
             confirmed = sorted(
                 set(public_confirmed) | {f"professional.education.{index}"}
             )
@@ -329,8 +404,24 @@ def _approve_candidate(
             ]
             index = _matching_index(values, experience.model_dump(mode="json"))
             if index is None:
+                experience = experience.model_copy(
+                    update={
+                        "provenance": _with_document_evidence(
+                            experience.provenance, candidate.document_id
+                        )
+                    }
+                )
                 values.append(experience.model_dump(mode="json"))
                 index = len(values) - 1
+            else:
+                existing = profile.professional.experience[index]
+                values[index] = existing.model_copy(
+                    update={
+                        "provenance": _with_document_evidence(
+                            existing.provenance, candidate.document_id
+                        )
+                    }
+                ).model_dump(mode="json")
             confirmed = sorted(
                 set(public_confirmed) | {f"professional.experience.{index}"}
             )

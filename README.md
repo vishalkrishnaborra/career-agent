@@ -6,9 +6,9 @@ FRIDAY (`career-agent`) is a personal-first project for career research and appl
 
 ## Status
 
-**M1.2 — Personal profiles and local document extraction: implemented.**
+**M1.3 — Professional knowledge base: implemented.**
 
-The local app stores professional details and career preferences in SQLite, encrypts private profile details, and supports protected document uploads with deterministic text extraction. Extracted information remains a candidate until it is reviewed and approved. Job discovery, application preparation, and AI assistance are future work.
+The local app stores profile and career information in SQLite, protects private profile details with encryption, and supports protected document uploads with deterministic text extraction. Its knowledge base organizes professional details with confirmation state and evidence references. Document-derived facts remain candidates until reviewed. Job discovery, application preparation, and AI assistance are future work.
 
 ## Local development (Windows PowerShell)
 
@@ -25,7 +25,7 @@ Install the frontend dependencies from the lockfile:
 npm.cmd --prefix frontend ci
 ```
 
-Before starting the backend, create a local authorization token in its PowerShell window. Copy it to the clipboard to enter it in the Profile section when updating private details:
+Before starting the backend, create a local authorization token in its PowerShell window. Copy it to the clipboard to enter it in Profile when updating private details, or in Documents and Knowledge Base when using those protected sections:
 
 ```powershell
 $bytes = New-Object byte[] 32
@@ -69,9 +69,11 @@ npm.cmd --prefix frontend run build
 
 The profile database is stored at `data\profile.sqlite3`. Documents and their metadata are stored under `data\documents\` and `data\documents.sqlite3`. PDF, DOCX, TXT, Markdown and LaTeX source files up to 10 MiB are supported. Text extraction is deterministic; extracted values are candidates and require review before they change the profile. Scanned PDFs have little or no selectable text, and OCR is not included.
 
+Professional entries use the existing profile database and cover education, skills, experience, projects, certifications, awards, languages, leadership, achievements and professional links. Entries can be searched and retrieved deterministically through protected knowledge endpoints. Evidence references distinguish self-reported information from document- or link-backed information; user confirmation does not mean independent verification. Deleting a source document removes its evidence references without deleting the professional entry.
+
 Document files, extracted text, filenames and candidate evidence are encrypted with AES-GCM. The profile and document encryption keys are stored separately at `data\private\vault.key` and `data\private\documents.key`. On Windows, each key file is protected with DPAPI for the current Windows user. Back up the complete `data\` directory and retain access to the original Windows account and DPAPI context; losing a key or that context makes the corresponding encrypted data unrecoverable.
 
-This is a local, single-user development system, not production-grade security or multi-user isolation. The profile token protects sensitive profile and document API operations; it does not replace operating-system access controls.
+This is a local, single-user development system, not production-grade security or multi-user isolation. The profile token protects sensitive profile updates and document and knowledge operations; it does not replace operating-system access controls.
 
 ## Principles
 

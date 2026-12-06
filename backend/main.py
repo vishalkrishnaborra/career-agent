@@ -21,6 +21,14 @@ from backend.documents import (
     InvalidDocumentError,
     MAX_UPLOAD_BYTES,
 )
+from backend.knowledge import (
+    EvidenceStatus,
+    KnowledgeBase,
+    KnowledgeCategory,
+    KnowledgeEntry,
+    KnowledgeEntryInput,
+    KnowledgeError,
+)
 from backend.profile import (
     ProfileAlreadyExistsError,
     ProfileCreate,
@@ -30,9 +38,25 @@ from backend.profile import (
     ProfileStorageError,
     ProfileStore,
     ProfileView,
+    ProfessionalProfile,
     SensitiveProfileUpdate,
     VaultError,
 )
+
+
+def _reject_untrusted_knowledge_metadata(
+    professional: ProfessionalProfile | None, confirmed_fields: list[str]
+) -> None:
+    if professional is not None and professional.model_fields_set:
+        raise HTTPException(
+            status_code=422,
+            detail="Professional information must be managed through protected knowledge operations.",
+        )
+    if any(path.partition(".")[0] == "professional" for path in confirmed_fields):
+        raise HTTPException(
+            status_code=422,
+            detail="Professional information must be confirmed through protected operations.",
+        )
 
 
 def create_app(
@@ -46,6 +70,9 @@ def create_app(
     app.state.profile_store = profile_store or ProfileStore()
     app.state.document_store = document_store or DocumentStore(
         app.state.profile_store.data_dir
+    )
+    app.state.knowledge_base = KnowledgeBase(
+        app.state.profile_store, app.state.document_store
     )
     configured_token = (
         local_auth_token
@@ -160,6 +187,16 @@ def create_app(
             content={"detail": error.public_message},
         )
 
+    @app.exception_handler(KnowledgeError)
+    async def knowledge_error_handler(
+        request: Request, error: KnowledgeError
+    ) -> JSONResponse:
+        del request
+        return JSONResponse(
+            status_code=error.status_code,
+            content={"detail": error.public_message},
+        )
+
     @app.get("/api/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
@@ -170,6 +207,9 @@ def create_app(
 
     @app.post("/api/profile", response_model=ProfileView, status_code=201)
     def create_profile(payload: ProfileCreate) -> ProfileView:
+        _reject_untrusted_knowledge_metadata(
+            payload.professional, payload.confirmed_fields
+        )
         return app.state.profile_store.create_profile(payload)
 
     @app.get("/api/profile", response_model=ProfileView)
@@ -181,7 +221,69 @@ def create_app(
 
     @app.patch("/api/profile", response_model=ProfileView)
     def update_profile(payload: ProfilePatch) -> ProfileView:
+        _reject_untrusted_knowledge_metadata(
+            payload.professional, payload.confirmed_fields
+        )
         return app.state.profile_store.update_profile(payload)
+
+    @app.get(
+        "/api/knowledge",
+        response_model=list[KnowledgeEntry],
+        dependencies=[Depends(authorize_sensitive_operation)],
+    )
+    def list_knowledge(
+        category: KnowledgeCategory | None = None,
+        query: str | None = None,
+        evidence_status: EvidenceStatus | None = None,
+        confirmed: bool | None = None,
+    ) -> list[KnowledgeEntry]:
+        return app.state.knowledge_base.retrieve(
+            category=category,
+            query=query,
+            evidence_status=evidence_status,
+            confirmed=confirmed,
+        )
+
+    @app.get(
+        "/api/knowledge/retrieve",
+        response_model=list[KnowledgeEntry],
+        dependencies=[Depends(authorize_sensitive_operation)],
+    )
+    def retrieve_knowledge_for_agent(
+        query: str,
+        category: KnowledgeCategory | None = None,
+    ) -> list[KnowledgeEntry]:
+        return app.state.knowledge_base.retrieve_for_agent(
+            query, category=category
+        )
+
+    @app.post(
+        "/api/knowledge",
+        response_model=KnowledgeEntry,
+        status_code=201,
+        dependencies=[Depends(authorize_sensitive_operation)],
+    )
+    def add_knowledge(payload: KnowledgeEntryInput) -> KnowledgeEntry:
+        return app.state.knowledge_base.add(payload)
+
+    @app.patch(
+        "/api/knowledge/{entry_id}",
+        response_model=KnowledgeEntry,
+        dependencies=[Depends(authorize_sensitive_operation)],
+    )
+    def update_knowledge(
+        entry_id: str, payload: KnowledgeEntryInput
+    ) -> KnowledgeEntry:
+        return app.state.knowledge_base.update(entry_id, payload)
+
+    @app.delete(
+        "/api/knowledge/{entry_id}",
+        status_code=204,
+        dependencies=[Depends(authorize_sensitive_operation)],
+    )
+    def delete_knowledge(entry_id: str, confirm: bool = False) -> Response:
+        app.state.knowledge_base.delete(entry_id, confirmed=confirm)
+        return Response(status_code=204)
 
     @app.put(
         "/api/profile/sensitive",
@@ -292,6 +394,7 @@ def create_app(
     )
     def delete_document(document_id: str) -> Response:
         app.state.document_store.delete(document_id)
+        app.state.knowledge_base.remove_document_evidence(document_id)
         return Response(status_code=204)
 
     return app

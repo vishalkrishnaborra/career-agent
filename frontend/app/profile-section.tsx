@@ -4,10 +4,6 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
 type Profile = {
-  professional: {
-    summary: string | null;
-    skills: Array<{ name: string; proficiency?: string | null }>;
-  };
   preferences: {
     target_roles: string[];
     preferred_country_weights: Record<string, number>;
@@ -27,22 +23,6 @@ function isStringArray(value: unknown): value is string[] {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
-}
-
-function isSkill(value: unknown): value is Profile["professional"]["skills"][number] {
-  if (!isRecord(value)) {
-    return false;
-  }
-  const proficiency = value.proficiency;
-  return (
-    typeof value.name === "string" &&
-    (proficiency === undefined ||
-      proficiency === null ||
-      (typeof proficiency === "string" &&
-        ["beginner", "intermediate", "advanced", "expert"].includes(
-          proficiency,
-        )))
-  );
 }
 
 function isCountryWeights(value: unknown): value is Record<string, number> {
@@ -70,13 +50,8 @@ function isProfile(value: unknown): value is Profile {
   if (!isRecord(value)) {
     return false;
   }
-  const professional = value.professional;
   const preferences = value.preferences;
   return (
-    isRecord(professional) &&
-    (typeof professional.summary === "string" || professional.summary === null) &&
-    Array.isArray(professional.skills) &&
-    professional.skills.every(isSkill) &&
     isRecord(preferences) &&
     isStringArray(preferences.target_roles) &&
     isCountryWeights(preferences.preferred_country_weights) &&
@@ -165,12 +140,9 @@ export default function ProfileSection({ backendUrl }: ProfileSectionProps) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [status, setStatus] = useState<ProfileStatus>("loading");
   const [profileRefresh, setProfileRefresh] = useState(0);
-  const [summary, setSummary] = useState("");
-  const [skills, setSkills] = useState("");
   const [targetRoles, setTargetRoles] = useState("");
   const [countryWeights, setCountryWeights] = useState("");
   const [workModes, setWorkModes] = useState<WorkMode[]>([]);
-  const [confirmSummary, setConfirmSummary] = useState(false);
   const [confirmRoles, setConfirmRoles] = useState(false);
   const [confirmPersonalDetails, setConfirmPersonalDetails] = useState(false);
   const [fullName, setFullName] = useState("");
@@ -204,14 +176,11 @@ export default function ProfileSection({ backendUrl }: ProfileSectionProps) {
         }
         if (active) {
           setProfile(data);
-          setSummary(data.professional.summary ?? "");
-          setSkills(data.professional.skills.map((skill) => skill.name).join(", "));
           setTargetRoles(data.preferences.target_roles.join(", "));
           setCountryWeights(
             formatCountryWeights(data.preferences.preferred_country_weights),
           );
           setWorkModes(data.preferences.work_modes);
-          setConfirmSummary(data.confirmed_fields.includes("professional.summary"));
           setConfirmRoles(data.confirmed_fields.includes("preferences.target_roles"));
           setStatus("ready");
         }
@@ -245,7 +214,6 @@ export default function ProfileSection({ backendUrl }: ProfileSectionProps) {
     try {
       const countries = parseCountryWeights(countryWeights);
       const roles = listFromText(targetRoles);
-      const summaryValue = summary.trim();
       const personal: Record<string, unknown> = {};
       if (fullName.trim()) {
         personal.full_name = fullName.trim();
@@ -262,17 +230,10 @@ export default function ProfileSection({ backendUrl }: ProfileSectionProps) {
       }
 
       const confirmedFields: string[] = [];
-      if (confirmSummary && summaryValue) {
-        confirmedFields.push("professional.summary");
-      }
       if (confirmRoles && roles.length) {
         confirmedFields.push("preferences.target_roles");
       }
       const publicPayload = {
-        professional: {
-          summary: summaryValue || null,
-          skills: listFromText(skills).map((name) => ({ name })),
-        },
         preferences: {
           target_roles: roles,
           preferred_country_weights: countries,
@@ -361,7 +322,7 @@ export default function ProfileSection({ backendUrl }: ProfileSectionProps) {
     >
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <p className="eyebrow">Personal information</p>
+          <p className="eyebrow">Career preferences and private details</p>
           <h2 id="profile-title" className="mt-3 text-2xl font-medium">
             Profile
           </h2>
@@ -376,6 +337,9 @@ export default function ProfileSection({ backendUrl }: ProfileSectionProps) {
                 : "No profile saved yet"}
         </p>
       </div>
+      <p className="supporting-text mt-3">
+        Manage education, skills, experience and supporting evidence in the Knowledge Base.
+      </p>
 
       {status === "error" ? (
         <div className="mt-5">
@@ -398,25 +362,8 @@ export default function ProfileSection({ backendUrl }: ProfileSectionProps) {
       ) : (
         <form className="mt-6 space-y-8" onSubmit={saveProfile}>
           <fieldset disabled={saving} className="space-y-5">
-            <legend className="sr-only">Professional details and preferences</legend>
+            <legend className="sr-only">Career preferences and private details</legend>
             <div className="grid gap-5 md:grid-cols-2">
-              <label className="profile-field">
-                Professional summary
-                <textarea
-                  className="profile-input mt-2 min-h-28 w-full rounded-lg border p-3"
-                  value={summary}
-                  onChange={(event) => setSummary(event.target.value)}
-                  rows={4}
-                />
-              </label>
-              <label className="profile-field">
-                Skills, separated by commas
-                <input
-                  className="profile-input mt-2 w-full rounded-lg border p-3"
-                  value={skills}
-                  onChange={(event) => setSkills(event.target.value)}
-                />
-              </label>
               <label className="profile-field">
                 Target roles, separated by commas
                 <input
@@ -461,16 +408,7 @@ export default function ProfileSection({ backendUrl }: ProfileSectionProps) {
             </fieldset>
 
             <div className="space-y-2">
-              <p className="profile-field">Confirm details you have checked</p>
-              <label className="profile-check">
-                <input
-                  className="profile-checkbox"
-                  type="checkbox"
-                  checked={confirmSummary}
-                  onChange={(event) => setConfirmSummary(event.target.checked)}
-                />
-                Professional summary
-              </label>
+              <p className="profile-field">Confirm preferences you have checked</p>
               <label className="profile-check">
                 <input
                   className="profile-checkbox"

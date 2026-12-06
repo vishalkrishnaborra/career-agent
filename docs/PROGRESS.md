@@ -10,6 +10,7 @@
 | M0.6 — Foundation review | Completed |
 | M1.1 — Personal profile and secure vault | Completed |
 | M1.2 — Document upload and information extraction | Completed |
+| M1.3 — Professional knowledge base | Completed |
 
 ## M0.5 verified results
 
@@ -46,5 +47,16 @@
 - Added a Documents section to the dashboard. Document and candidate operations use the existing local authorization token, which is held in component memory and is not included in frontend build configuration.
 - Backend tests, including synthetic document extraction, authorization, encrypted-at-rest checks, candidate review, persistence, duplicate detection, size limits, and deletion: 41 passed. Frontend type checking passed. `pip check` found no broken requirements; installed extraction dependencies matched their approved pins.
 - The system remains local and single-user. If the separate document key or original Windows DPAPI context is lost, encrypted documents and extracted content cannot be recovered. No OCR, AI extraction, cloud processing, or multi-user isolation is included.
+
+## M1.3 verified results
+
+- Extended the existing profile database to store professional entry identifiers, timestamps, evidence references, confirmation state, skill categories and proficiency. Version-1 profile databases migrate to version 2 without replacing existing professional values.
+- Added protected knowledge entry management and deterministic search/retrieval across education, skills, experience, projects, certifications, awards, languages, leadership, achievements, summaries and professional links. Evidence-backed and self-reported information remain distinct; confirmation does not imply independent verification.
+- Approved document candidates now retain their source document reference. Deleting a document removes its evidence references while retaining the knowledge entry and its confirmation state.
+- Added a Knowledge Base dashboard section. Profile preferences remain in Profile; professional facts are managed in the Knowledge Base to avoid replacing provenance or proficiency during profile edits.
+- Knowledge endpoints require the local bearer token. Ordinary profile responses omit evidence references, and unauthenticated profile create/update requests cannot set professional provenance or confirmation metadata. A read-only security review found these two issues during implementation; both were fixed and covered by regression tests.
+- Backend tests: 50 passed. `pip check` found no broken requirements; frontend type checking and production build passed. Local HTTP and browser checks verified the dashboard, profile and knowledge API, authenticated retrieval and confirmed deletion using temporary synthetic data.
+- No dependencies were added. Retrieval is deterministic; embeddings, semantic search, AI calls, GitHub integrations and cloud processing are not included.
+- This remains a local single-user development system, not production-grade security or multi-user isolation.
 
 This file records milestone status only; it does not define requirements for pending work.

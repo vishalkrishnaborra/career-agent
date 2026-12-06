@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Generator, Literal
+from uuid import uuid4
 
 from pydantic import (
     AnyHttpUrl,
@@ -23,7 +24,7 @@ from backend.vault import Vault, VaultError
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = PROJECT_ROOT / "data"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 _ASSOCIATED_DATA = b"friday-profile-v1"
 _SENSITIVE_SECTIONS = {"personal", "application"}
 _PUBLIC_SECTIONS = {"professional", "preferences"}
@@ -48,6 +49,49 @@ class ProfileDataError(ValueError):
 
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+def _datetime_now() -> datetime:
+    return datetime.now(UTC)
+
+
+class EvidenceReference(StrictModel):
+    source_type: Literal[
+        "manual",
+        "uploaded_document",
+        "professional_link",
+        "github",
+        "ai_extraction",
+    ]
+    source_id: str | None = Field(default=None, max_length=200)
+    source_url: AnyHttpUrl | None = None
+    excerpt: str | None = Field(default=None, max_length=2000)
+    recorded_at: datetime = Field(default_factory=_datetime_now)
+
+    @model_validator(mode="after")
+    def validate_source_reference(self) -> EvidenceReference:
+        if self.source_type == "uploaded_document" and not self.source_id:
+            raise ValueError("Uploaded document evidence requires a document ID.")
+        if (
+            self.source_type in {"professional_link", "github"}
+            and self.source_id is None
+            and self.source_url is None
+        ):
+            raise ValueError("Professional link evidence requires a source reference.")
+        return self
+
+
+class ProfessionalEntryMetadata(StrictModel):
+    record_id: str = Field(default_factory=lambda: str(uuid4()))
+    created_at: datetime = Field(default_factory=_datetime_now)
+    updated_at: datetime = Field(default_factory=_datetime_now)
+    evidence: list[EvidenceReference] = Field(default_factory=list)
+
+
+class ProfessionalRecord(StrictModel):
+    provenance: ProfessionalEntryMetadata = Field(
+        default_factory=ProfessionalEntryMetadata
+    )
 
 
 class Address(StrictModel):
@@ -92,13 +136,26 @@ class PersonalInformation(StrictModel):
         return values
 
 
-class Skill(StrictModel):
+class Skill(ProfessionalRecord):
     name: str
+    category: Literal[
+        "technical",
+        "interpersonal",
+        "programming_language",
+        "framework",
+        "development_tool",
+        "hardware_tool",
+        "engineering_tool",
+        "other",
+    ] = "technical"
     proficiency: Literal["beginner", "intermediate", "advanced", "expert"] | None = None
+    experience_level: Literal[
+        "studied", "used_with_assistance", "independent"
+    ] | None = None
     years_experience: float | None = Field(default=None, ge=0, allow_inf_nan=False)
 
 
-class Education(StrictModel):
+class Education(ProfessionalRecord):
     university: str | None = None
     degree: str | None = None
     field_of_study: str | None = None
@@ -108,7 +165,7 @@ class Education(StrictModel):
     relevant_coursework: list[str] = Field(default_factory=list)
 
 
-class Experience(StrictModel):
+class Experience(ProfessionalRecord):
     kind: Literal["work", "internship", "research"]
     organization: str
     title: str | None = None
@@ -126,7 +183,7 @@ class Experience(StrictModel):
         return self
 
 
-class Project(StrictModel):
+class Project(ProfessionalRecord):
     name: str
     summary: str | None = None
     technologies: list[str] = Field(default_factory=list)
@@ -135,33 +192,53 @@ class Project(StrictModel):
     end_date: date | None = None
 
 
-class Certification(StrictModel):
+class Certification(ProfessionalRecord):
     name: str
     issuer: str | None = None
     issued_on: date | None = None
     expires_on: date | None = None
 
 
-class Award(StrictModel):
+class Award(ProfessionalRecord):
     name: str
     issuer: str | None = None
     awarded_on: date | None = None
     details: str | None = None
 
 
-class Language(StrictModel):
+class Language(ProfessionalRecord):
     name: str
     proficiency: str | None = None
 
 
-class ProfessionalLinks(StrictModel):
+class ProfessionalLinks(ProfessionalRecord):
     linkedin: AnyHttpUrl | None = None
     github: AnyHttpUrl | None = None
     portfolio: AnyHttpUrl | None = None
 
 
+class LeadershipActivity(ProfessionalRecord):
+    name: str
+    kind: Literal["leadership", "extracurricular"]
+    organization: str | None = None
+    title: str | None = None
+    summary: str | None = None
+    start_date: date | None = None
+    end_date: date | None = None
+
+
+class ProfessionalAchievement(ProfessionalRecord):
+    name: str
+    issuer: str | None = None
+    achieved_on: date | None = None
+    details: str | None = None
+
+
 class ProfessionalProfile(StrictModel):
     summary: str | None = None
+    summary_provenance: ProfessionalEntryMetadata = Field(
+        default_factory=ProfessionalEntryMetadata
+    )
     education: list[Education] = Field(default_factory=list)
     skills: list[Skill] = Field(default_factory=list)
     experience: list[Experience] = Field(default_factory=list)
@@ -169,6 +246,8 @@ class ProfessionalProfile(StrictModel):
     certifications: list[Certification] = Field(default_factory=list)
     awards: list[Award] = Field(default_factory=list)
     languages: list[Language] = Field(default_factory=list)
+    leadership: list[LeadershipActivity] = Field(default_factory=list)
+    achievements: list[ProfessionalAchievement] = Field(default_factory=list)
     links: ProfessionalLinks = Field(default_factory=ProfessionalLinks)
 
 
@@ -417,8 +496,69 @@ class ProfileStore:
                 """
             )
             connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        elif version == 1:
+            if not table_exists:
+                raise ProfileStorageError("Profile database schema is incomplete.")
+            ProfileStore._migrate_schema_v1(connection)
+            connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         elif not table_exists:
             raise ProfileStorageError("Profile database schema is incomplete.")
+
+    @staticmethod
+    def _migrate_schema_v1(connection: sqlite3.Connection) -> None:
+        rows = connection.execute(
+            "SELECT id, public_json, created_at, updated_at FROM profile"
+        ).fetchall()
+        try:
+            for row in rows:
+                public = json.loads(row["public_json"])
+                professional = public.get("professional")
+                if not isinstance(professional, dict):
+                    raise ValueError
+                legacy_provenance = {
+                    "record_id": str(uuid4()),
+                    "created_at": row["created_at"],
+                    "updated_at": row["updated_at"],
+                    "evidence": [],
+                }
+                for collection in (
+                    "education",
+                    "skills",
+                    "experience",
+                    "projects",
+                    "certifications",
+                    "awards",
+                    "languages",
+                    "leadership",
+                    "achievements",
+                ):
+                    entries = professional.setdefault(collection, [])
+                    if not isinstance(entries, list):
+                        raise ValueError
+                    for entry in entries:
+                        if not isinstance(entry, dict):
+                            raise ValueError
+                        entry.setdefault(
+                            "provenance", dict(legacy_provenance, record_id=str(uuid4()))
+                        )
+                professional.setdefault(
+                    "summary_provenance", dict(legacy_provenance)
+                )
+                links = professional.setdefault("links", {})
+                if not isinstance(links, dict):
+                    raise ValueError
+                links.setdefault("provenance", dict(legacy_provenance))
+                connection.execute(
+                    "UPDATE profile SET public_json = ? WHERE id = ?",
+                    (
+                        json.dumps(public, separators=(",", ":"), sort_keys=True),
+                        row["id"],
+                    ),
+                )
+        except (json.JSONDecodeError, AttributeError, TypeError, ValueError) as error:
+            raise ProfileStorageError(
+                "Existing profile data could not be migrated safely."
+            ) from error
 
     def _read_row(self, connection: sqlite3.Connection) -> sqlite3.Row | None:
         return connection.execute(
@@ -507,12 +647,40 @@ class ProfileStore:
             raise ProfileStorageError("Profile could not be retrieved after creation.")
         return profile
 
-    def get_profile(self) -> ProfileView | None:
+    @staticmethod
+    def _hide_evidence(public: dict[str, Any]) -> None:
+        professional = public["professional"]
+        provenance_items = [
+            professional["summary_provenance"],
+            professional["links"]["provenance"],
+        ]
+        for collection in (
+            "education",
+            "skills",
+            "experience",
+            "projects",
+            "certifications",
+            "awards",
+            "languages",
+            "leadership",
+            "achievements",
+        ):
+            provenance_items.extend(
+                record["provenance"] for record in professional[collection]
+            )
+        for provenance in provenance_items:
+            provenance["evidence"] = []
+
+    def get_profile(
+        self, *, include_evidence: bool = False
+    ) -> ProfileView | None:
         with self._connection() as connection:
             row = self._read_row(connection)
             if row is None:
                 return None
             public = self._public_data(row)
+            if not include_evidence:
+                self._hide_evidence(public)
             confirmed = sorted(
                 field
                 for field in self._confirmed_fields(row)
