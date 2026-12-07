@@ -160,6 +160,7 @@ class Education(ProfessionalRecord):
     degree: str | None = None
     field_of_study: str | None = None
     graduation_date: date | None = None
+    currently_enrolled: bool | None = None
     gpa: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     grading_scale: str | None = None
     relevant_coursework: list[str] = Field(default_factory=list)
@@ -255,6 +256,7 @@ class CompensationExpectation(StrictModel):
     minimum: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     maximum: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     currency: str | None = None
+    interval: Literal["hour", "month", "year"] | None = None
 
     @model_validator(mode="after")
     def validate_range(self) -> CompensationExpectation:
@@ -785,6 +787,70 @@ class ProfileStore:
                 return SensitiveProfileData()
             return SensitiveProfileData.model_validate(
                 self._decrypt_sensitive(ciphertext)
+            )
+
+    def confirmed_work_authorizations(self, *, authorized: bool = False) -> list[WorkAuthorization]:
+        if not authorized:
+            raise PermissionError("Sensitive profile access is not authorized.")
+        path = "personal.work_authorization"
+        with self._connection() as connection:
+            row = self._read_row(connection)
+            if row is None or row["sensitive_ciphertext"] is None:
+                return []
+            fields = self._confirmed_fields(row)
+            if not any(field == path or field.startswith(f"{path}.") for field in fields):
+                return []
+            private = self._decrypt_sensitive(row["sensitive_ciphertext"])
+            entries = _lookup_path(private, path)
+            if not isinstance(entries, list):
+                return []
+            records = []
+            for index, entry in enumerate(entries):
+                prefix = f"{path}.{index}"
+                def confirmed(key: str) -> bool:
+                    return bool(fields & {path, prefix, f"{prefix}.{key}"})
+                if not isinstance(entry, dict) or not entry.get("country") or not confirmed("country"):
+                    continue
+                values = {key: entry[key] for key in ("country", "authorized", "sponsorship_required", "expires_on")
+                          if key in entry and confirmed(key)}
+                if entry.get("expires_on") and not confirmed("expires_on"):
+                    values.pop("authorized", None)
+                records.append(WorkAuthorization.model_validate(values))
+            return records
+
+    def save_work_authorization(self, record: WorkAuthorization, country_key, *, authorized: bool = False) -> None:
+        if not authorized:
+            raise PermissionError("Sensitive profile access is not authorized.")
+        path = "personal.work_authorization"
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = self._read_row(connection)
+            if row is None:
+                raise ProfileNotFoundError("Create a profile before saving work authorization.")
+            data = self._decrypt_sensitive(row["sensitive_ciphertext"]) if row["sensitive_ciphertext"] else {}
+            personal = data.setdefault("personal", {})
+            records = personal.setdefault("work_authorization", [])
+            index = next((i for i, item in enumerate(records) if country_key(item["country"]) == country_key(record.country)), len(records))
+            confirmed = self._confirmed_fields(row)
+            if path in confirmed:
+                confirmed.remove(path)
+                confirmed.update(f"{path}.{i}" for i in range(len(records)))
+            entry = record.model_dump(mode="json", exclude={"visa_type"})
+            prefix = f"{path}.{index}"
+            if index < len(records):
+                if prefix in confirmed and records[index].get("visa_type"):
+                    confirmed.add(f"{prefix}.visa_type")
+                records[index].update(entry)
+            else:
+                records.append(entry)
+            confirmed = self._apply_confirmations(
+                confirmed, {f"{prefix}.{key}" for key in entry},
+                {f"{prefix}.{key}" for key, value in entry.items() if value is not None},
+            )
+            ciphertext = self._encrypt_sensitive(SensitiveProfileData.model_validate(data).model_dump(mode="json"))
+            connection.execute(
+                "UPDATE profile SET sensitive_ciphertext = ?, confirmed_fields = ?, updated_at = ? WHERE id = 1",
+                (ciphertext, json.dumps(confirmed), _now()),
             )
 
     def update_sensitive(

@@ -19,6 +19,7 @@
 | M2.5 — Human approval and execution recovery | Completed |
 | M3.1 — Job discovery infrastructure | Completed |
 | M3.2 — Expanded employer and platform coverage | Completed |
+| M3.3 — Eligibility filtering and job matching | Completed |
 
 ## M0.5 verified results
 
@@ -132,5 +133,12 @@
 - Live refreshes read 247 Zoox jobs through Lever, 60 CERN and 111 Freshworks jobs through SmartRecruiters, 317 Canonical jobs through Greenhouse, 30 Linear and 185 Ramp jobs through Ashby, six Duke University Libraries entries, and 2,625 active, visible internship entries from the Vansh repository through the GitHub Contents API. Counts reflect the feeds at verification time.
 - Backend tests cover authorization, persisted employer settings, safe URLs, conditional GitHub updates, cooldown, deduplication, assisted import provenance, and rejection of redirects and XML declarations that introduce entities. No dependencies were added.
 - All 132 backend tests passed. Frontend type checking, the production build, and `pip check` passed. Production HTTP checks covered the dashboard, protected employer endpoints, custom employer creation and disabling, assisted import, and CORS. npm audit and OSV reported zero advisories. Security review confirmed read-only requests to fixed hosts, response limits, and local storage of pasted links without fetching them.
+
+## M3.3 verified results
+
+- Added deterministic evaluation of listing eligibility, confirmed professional qualifications, and career preferences. Ranked results expose fit points, matched and missing qualifications, skill gaps, and individual checks. Hard filters are configurable and remain distinct from employer eligibility. Geographic weights default to USA 50, India 35, and Other 15 as soft preferences. Scoring does not use employer size or prestige.
+- Added authenticated matching controls and encrypted country-specific authorization updates. Incremental batch evaluation reuses results across unchanged reads. The Job Evaluation Agent uses the same engine for a bounded summary of recent listings without reading the private vault.
+- Optional Ollama review uses the existing approval and routing gateway. Mocked tests verified exact input scope, approval, rejection of stale scope and out-of-range results, and isolation from raw job descriptions and vault data. Model suggestions never change deterministic results.
+- All 138 backend tests passed. Frontend type checking, production build, and `pip check` passed. Production Chrome and HTTP checks covered authentication, ranking, explanations, listing navigation, filter settings, and CORS. Security review confirmed private authorization storage, scoped model dispatch, and inert job text. npm audit and OSV reported zero advisories. No dependencies were added. Six existing generated log paths were ignored without removing the files.
 
 This file records milestone status only; it does not define requirements for pending work.

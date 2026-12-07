@@ -152,9 +152,9 @@ export default function Home() {
         >
           <article className="info-panel rounded-2xl border p-6 md:p-8">
             <p className="eyebrow">Development phase</p>
-            <h2 className="mt-5 text-xl font-medium">M3.2 · Employer and platform coverage</h2>
+            <h2 className="mt-5 text-xl font-medium">M3.3 · Job matching and eligibility</h2>
             <p className="supporting-text mt-3">
-              Browse employers, refresh permitted sources, and review discovered listings.
+              Review ranked opportunities, eligibility checks, and evidence for each match.
             </p>
           </article>
           <article className="info-panel rounded-2xl border p-6 md:p-8">

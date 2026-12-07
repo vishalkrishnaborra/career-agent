@@ -97,6 +97,9 @@ class JobStore:
                     CREATE TABLE IF NOT EXISTS discovery_employers (
                         id TEXT PRIMARY KEY, enabled INTEGER NOT NULL, data TEXT
                     );
+                    CREATE TABLE IF NOT EXISTS job_match_settings (
+                        id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL
+                    );
                     CREATE TABLE IF NOT EXISTS jobs (
                         id TEXT PRIMARY KEY, status TEXT NOT NULL, expires_at REAL,
                         last_seen REAL NOT NULL, data TEXT NOT NULL
@@ -362,7 +365,8 @@ class JobStore:
     def manual(self, job: ManualJob) -> JobView:
         normalized = JobData.model_validate(job.model_dump(exclude={"platform"}))
         url = canonical_job_url(job.posting_url) or canonical_job_url(job.application_url)
-        key = sha256((url or normalized.model_dump_json()).encode()).hexdigest()
+        exclude = {"requirements"} if normalized.requirements is None else None
+        key = sha256((url or normalized.model_dump_json(exclude=exclude)).encode()).hexdigest()
         now = time.time()
         with self._connection(write=True) as db:
             source = f"{_MANUAL_SOURCE}:{job.platform}" if job.platform else _MANUAL_SOURCE
@@ -454,6 +458,23 @@ class JobStore:
             result.update(dict(db.execute(f"SELECT {_STATUS_SQL} AS effective, COUNT(*) FROM jobs GROUP BY effective", (time.time(),))))
             result["enabled_sources"] = db.execute("SELECT COUNT(*) FROM discovery_sources WHERE enabled = 1").fetchone()[0]
             return result
+
+    def matching_settings(self) -> str | None:
+        with self._connection() as db:
+            row = db.execute("SELECT data FROM job_match_settings WHERE id = 1").fetchone()
+            return row["data"] if row else None
+
+    def save_matching_settings(self, data: str) -> None:
+        with self._connection(write=True) as db:
+            db.execute("INSERT OR REPLACE INTO job_match_settings VALUES (1, ?)", (data,))
+
+    def matching_candidates(self, timestamp: float, *, include_expired: bool, recent_limit: int = -1):
+        with self._connection() as db:
+            yield from db.execute(f"""
+                SELECT id, json_extract(data, '$.details') AS details, {_STATUS_SQL} AS effective
+                FROM jobs WHERE ? OR ({_STATUS_SQL}) <> 'expired'
+                ORDER BY last_seen DESC, id LIMIT ?
+            """, (timestamp, include_expired, timestamp, recent_limit))
 
 
 class JobDiscovery:

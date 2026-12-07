@@ -101,6 +101,27 @@ class Compensation(JobModel):
         return self
 
 
+class JobRequirements(JobModel):
+    required_skills: list[Name] | None = Field(default=None, max_length=24)
+    preferred_skills: list[Name] = Field(default_factory=list, max_length=24)
+    student_required: StrictBool | None = None
+    graduation_from: int | None = Field(default=None, ge=1900, le=2200, strict=True)
+    graduation_through: int | None = Field(default=None, ge=1900, le=2200, strict=True)
+    minimum_years: float | None = Field(default=None, ge=0, le=80, allow_inf_nan=False)
+    experience_field: Name | None = None
+    experience_kind: Literal["work", "internship", "research"] | None = None
+    degree: Literal["associate", "bachelor", "master", "doctorate"] | None = None
+    field_of_study: Name | None = None
+    authorization_required: StrictBool | None = None
+    countries: list[Name] = Field(default_factory=list, max_length=24)
+
+    @model_validator(mode="after")
+    def valid_window(self) -> JobRequirements:
+        if self.graduation_from is not None and self.graduation_through is not None and self.graduation_from > self.graduation_through:
+            raise ValueError("The graduation window is reversed.")
+        return self
+
+
 class JobData(JobModel):
     title: Name | None = None
     company: Name | None = None
@@ -116,6 +137,7 @@ class JobData(JobModel):
     deadline: AwareDatetime | None = None
     posting_url: str | None = None
     application_url: str | None = None
+    requirements: JobRequirements | None = None
 
     @field_validator("posting_url", "application_url")
     @classmethod

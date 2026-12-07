@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { FormEvent } from "react";
+import JobMatchingPanel from "./job-matching-panel";
 
 const groups = {
   early_stage: "Early-stage startup", growth_stage: "Growth-stage company", mid_sized: "Mid-sized business",
@@ -133,6 +134,17 @@ export default function JobDiscoverySection({ backendUrl }: { backendUrl: string
     return response.json();
   }
 
+  async function startReview(jobId: string, requestId: string) {
+    const response = await fetch(`${backendUrl}/api/workflows`, {
+      method: "POST", cache: "no-store",
+      headers: { Authorization: `Bearer ${token.trim()}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ objective: "job_semantics", job_id: jobId, model_provider: "ollama", request_id: requestId }),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "The review could not be started.");
+    return result.id as string;
+  }
+
   async function browse(nextFilter = filter, nextOffset = offset) {
     const query = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(nextOffset) });
     if (nextFilter) query.set("status", nextFilter);
@@ -221,9 +233,29 @@ export default function JobDiscoverySection({ backendUrl }: { backendUrl: string
     event.preventDefault();
     const form = event.currentTarget;
     const fields = new FormData(form);
-    const payload = Object.fromEntries(
-      [...fields].map(([key, value]) => [key, String(value).trim()]).filter(([, value]) => value),
-    );
+    const payload: Record<string, unknown> = {};
+    const requirements: Record<string, unknown> = {};
+    for (const [field, raw] of fields) {
+      const value = String(raw).trim();
+      if (!value) continue;
+      if (field === "locations") {
+        payload.locations = value.split(";").map((location) => location.trim()).filter(Boolean);
+      } else if (!field.startsWith("requirement_")) {
+        payload[field] = value;
+      } else {
+        const name = field.slice("requirement_".length);
+        if (["required_skills", "preferred_skills", "countries"].includes(name)) {
+          requirements[name] = value.split(",").map((item) => item.trim()).filter(Boolean);
+        } else if (["minimum_years", "graduation_from", "graduation_through"].includes(name)) {
+          requirements[name] = Number(value);
+        } else if (name === "student_required" || name === "authorization_required") {
+          requirements[name] = value === "yes";
+        } else {
+          requirements[name] = value;
+        }
+      }
+    }
+    if (Object.keys(requirements).length) payload.requirements = requirements;
     void run(async () => {
       const job = await request<Posting>("/manual", "POST", payload);
       await browse("", 0);
@@ -400,10 +432,31 @@ export default function JobDiscoverySection({ backendUrl }: { backendUrl: string
                   <label>Application deadline<input className={input} name="deadline" type="date" /></label>
                 </div>
                 <label className="block">Description<textarea className={input} name="description" maxLength={24000} rows={4} /></label>
+                <details>
+                  <summary>Record explicit eligibility details</summary>
+                  <div className="mt-2 grid gap-3 md:grid-cols-2">
+                    <label>Employment type<input className={input} name="employment_type" maxLength={240} /></label>
+                    <label>Locations (separate with semicolons)<input className={input} name="locations" /></label>
+                    <label>Required skills (comma separated)<input className={input} name="requirement_required_skills" /></label>
+                    <label>Hiring countries (comma separated)<input className={input} name="requirement_countries" /></label>
+                    <label>Minimum experience years<input className={input} name="requirement_minimum_years" type="number" min={0} max={80} step="any" /></label>
+                    <label>Experience field or skill<input className={input} name="requirement_experience_field" maxLength={240} /></label>
+                    <label>Earliest graduation year<input className={input} name="requirement_graduation_from" type="number" min={1900} max={2200} /></label>
+                    <label>Latest graduation year<input className={input} name="requirement_graduation_through" type="number" min={1900} max={2200} /></label>
+                    <label>Student enrollment required<select className={input} name="requirement_student_required"><option value="">Unspecified</option><option value="yes">Yes</option><option value="no">No</option></select></label>
+                    <label>Work authorization required<select className={input} name="requirement_authorization_required"><option value="">Unspecified</option><option value="yes">Yes</option><option value="no">No</option></select></label>
+                    <label>Visa sponsorship<select className={input} name="sponsorship"><option value="">Unspecified</option><option value="offered">Offered</option><option value="not_offered">Unavailable</option></select></label>
+                  </div>
+                </details>
                 <button className={button} type="submit">Save listing</button>
               </fieldset>
             </form>
           </details>
+
+          <JobMatchingPanel request={request} startReview={startReview} openListing={(id) => void run(async () => {
+            setSelected(await request<Posting>(`/${id}`));
+            requestAnimationFrame(() => document.getElementById("listing-details")?.scrollIntoView({ block: "nearest" }));
+          })} />
 
           <div className="space-y-3 border-t pt-4">
             <h3 className="font-medium">Discovered jobs</h3>
@@ -428,7 +481,7 @@ export default function JobDiscoverySection({ backendUrl }: { backendUrl: string
               <button className={button} disabled={busy || offset === 0} onClick={() => void run(() => browse(filter, Math.max(0, offset - PAGE_SIZE)))} type="button">Previous jobs</button>
               <button className={button} disabled={busy || listings.length < PAGE_SIZE} onClick={() => void run(() => browse(filter, offset + PAGE_SIZE))} type="button">Next jobs</button>
             </div>
-            {selected && <Listing job={selected} />}
+            {selected && <div id="listing-details"><Listing job={selected} /></div>}
             <button className={button} disabled={busy} type="button" onClick={() => {
               setToken(""); setSources(null); setEmployers([]); setSourceDraft(null); setManualPlatform("");
               setListings([]); setSelected(null); setMessage(""); setFilter(""); setOffset(0);

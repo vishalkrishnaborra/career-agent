@@ -39,6 +39,7 @@ from backend.job_models import (
     JobError, JobStatus, JobSummary, JobView, ManualJob, RefreshResult, SourceInput, SourceUpdate, SourceView,
 )
 from backend.jobs import JobDiscovery, JobStore
+from backend.job_matching import AuthorizationInput, Eligibility, JobMatch, JobMatching, MatchSettings, RankedMatches, SemanticInput
 from backend.execution import Approval, ApprovalDecision, AuditEvent, EmergencySwitch, ExecutionPolicy
 from backend.onboarding import (
     FinalConfirmation,
@@ -117,6 +118,7 @@ def create_app(
     documents = document_store or DocumentStore(profiles.data_dir)
     knowledge = KnowledgeBase(profiles, documents)
     jobs = JobStore(profiles.data_dir)
+    matching = JobMatching(jobs, profiles, knowledge)
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         try:
@@ -141,7 +143,8 @@ def create_app(
     credentials = CredentialStore(app.state.profile_store.data_dir)
     router = ModelRouter(providers, credentials, generation_enabled=True, require_approval=True)
     workflows = WorkflowEngine(
-        profiles.data_dir, tools=ToolRegistry(profiles, knowledge, documents, jobs), approved_router=router,
+        profiles.data_dir, tools=ToolRegistry(profiles, knowledge, documents, jobs, matching=matching), approved_router=router,
+        matching=matching,
     )
     discovery = JobDiscovery(jobs, stopped=lambda: workflows.store.policy()[1])
     app.state.job_discovery = discovery
@@ -647,6 +650,47 @@ def create_app(
     app.include_router(workflow)
 
     job_api = APIRouter(prefix="/api/jobs", dependencies=[Depends(authorize_sensitive_operation)])
+
+    @job_api.get("/matching/settings")
+    def matching_settings() -> MatchSettings:
+        return matching.settings()
+
+    @job_api.put("/matching/settings")
+    def update_matching_settings(settings: MatchSettings) -> MatchSettings:
+        return matching.save_settings(settings)
+
+    @job_api.get("/matching/ranked")
+    def ranked_jobs(
+        eligibility: Eligibility | None = None, show_filtered: bool = False,
+        limit: int = Query(default=20, ge=1, le=50), offset: int = Query(default=0, ge=0, le=10_000),
+    ) -> RankedMatches:
+        return matching.ranked(eligibility=eligibility, show_filtered=show_filtered, limit=limit, offset=offset)
+
+    @job_api.post("/matching/authorization")
+    def save_match_authorization(data: AuthorizationInput) -> dict[str, bool]:
+        matching.save_authorization(data)
+        return {"saved": True}
+
+    @job_api.get("/matching/{job_id}/semantic-input")
+    def match_semantic_input(job_id: UUID, digest: str | None = Query(default=None, pattern=r"^[a-f0-9]{64}$")) -> SemanticInput:
+        inputs = matching.semantic_input(str(job_id))
+        if digest and digest != inputs.digest():
+            raise JobError(409, "The review inputs changed. Start a new review for this job.")
+        return inputs
+
+    @job_api.get("/matching/{job_id}/semantic-review/{workflow_id}")
+    def match_semantic_result(job_id: UUID, workflow_id: UUID) -> list[tuple[str, str]]:
+        state = workflows.store.get(str(workflow_id))
+        if state.objective != "job_semantics" or state.job_id != str(job_id) or state.status != "completed" or state.semantic_result is None:
+            raise JobError(409, "Complete the selected job’s semantic review in Workflows.")
+        inputs = matching.semantic_input(str(job_id))
+        if inputs.digest() != state.input_digest or not inputs.accepts(state.semantic_result):
+            raise JobError(409, "The review inputs changed. Start a new review for this job.")
+        return [(inputs.requirements[pair.requirement], inputs.confirmed_skills[pair.skill]) for pair in state.semantic_result.pairs]
+
+    @job_api.get("/matching/{job_id}")
+    def evaluate_job(job_id: UUID) -> JobMatch:
+        return matching.detail(str(job_id))
 
     @job_api.get("/employers")
     def list_employers() -> list[EmployerView]:

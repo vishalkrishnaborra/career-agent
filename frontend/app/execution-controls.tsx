@@ -1,6 +1,7 @@
 "use client";
 
 import type { FormEvent } from "react";
+import { useState } from "react";
 
 export type Policy = {
   mode: "manual" | "assisted" | "autonomous";
@@ -27,6 +28,8 @@ export type Approval = {
     values: number[];
     provider: "ollama" | "openrouter" | null;
     model: string | null;
+    job_id?: string;
+    input_digest?: string;
   };
 };
 
@@ -52,12 +55,19 @@ const button = "retry-button rounded-lg border px-4 py-2";
 const input = "profile-input mt-1 w-full rounded-lg border p-2";
 const readable = (text: string) => text.replaceAll("_", " ");
 
-function ApprovalPreview({ approval, busy, decide }: {
+type Scope = { requirements: string[]; confirmed_skills: string[] };
+
+function ApprovalPreview({ approval, busy, decide, reviewScope }: {
   approval: Approval;
   busy: boolean;
   decide: (id: string, body: object) => void;
+  reviewScope: (job: string, digest: string) => Promise<Scope>;
 }) {
   const preview = approval.preview;
+  const [scope, setScope] = useState<Scope | null>(null);
+  const [scopeMessage, setScopeMessage] = useState("");
+  const [loading, setLoading] = useState(false);
+  const { job_id: jobId, input_digest: digest } = preview;
   function modify(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -76,7 +86,9 @@ function ApprovalPreview({ approval, busy, decide }: {
       <p className="supporting-text">Workflow {approval.workflow_id.slice(0, 8)} · Revision {approval.revision} · Expires {new Date(approval.expires_at).toLocaleString()}</p>
       {preview.agents.length > 0 && <p>{preview.agents.map(readable).join(", ")} can read {preview.tools.map(readable).join(", ")}.</p>}
       {preview.values.length > 0 && <p>Compute the {preview.objective} of [{preview.values.join(", ")}].{preview.provider && " Return the numeric value."}</p>}
-      {preview.provider && <p>Destination {preview.provider} · Model {preview.model} · One zero-cost request. {preview.provider === "openrouter" ? "The sample numbers will be sent to OpenRouter." : "The sample stays on the loopback Ollama connection."}</p>}
+      {preview.provider && <p>Destination {preview.provider} · Model {preview.model} · One zero-cost request. {preview.job_id
+        ? `Review the explicit requirements and confirmed skill labels for job ${preview.job_id.slice(0, 8)} on loopback Ollama.`
+        : preview.provider === "openrouter" ? "The sample numbers will be sent to OpenRouter." : "The sample stays on the loopback Ollama connection."}</p>}
       {approval.status === "pending" && (
         <>
           {preview.values.length > 0 && (
@@ -86,8 +98,23 @@ function ApprovalPreview({ approval, busy, decide }: {
               <button className={button} type="submit" disabled={busy}>Save revised preview</button>
             </form>
           )}
+          {jobId && digest && <>
+            <button className={button} type="button" disabled={busy || loading} onClick={async () => {
+              setScope(null);
+              setScopeMessage("");
+              setLoading(true);
+              try { setScope(await reviewScope(jobId, digest)); }
+              catch (error) { setScopeMessage(error instanceof Error ? error.message : "The review preview could not be loaded."); }
+              finally { setLoading(false); }
+            }}>Review exact skill labels</button>
+            {scope && <div className="supporting-text">
+              <p>Listing requirements · {scope.requirements.join(", ")}</p>
+              <p>Confirmed skill labels · {scope.confirmed_skills.join(", ")}</p>
+            </div>}
+            {scopeMessage && <p role="status">{scopeMessage}</p>}
+          </>}
           <div className="flex flex-wrap gap-2">
-            <button className="profile-save rounded-lg border px-4 py-2" type="button" disabled={busy} onClick={() => decide(approval.workflow_id, { revision: approval.revision, decision: "approve" })}>Approve preview</button>
+            <button className="profile-save rounded-lg border px-4 py-2" type="button" disabled={busy || Boolean(jobId && !scope)} onClick={() => decide(approval.workflow_id, { revision: approval.revision, decision: "approve" })}>Approve preview</button>
             <button className={button} type="button" disabled={busy} onClick={() => decide(approval.workflow_id, { revision: approval.revision, decision: "reject" })}>Reject preview</button>
           </div>
         </>
@@ -96,7 +123,7 @@ function ApprovalPreview({ approval, busy, decide }: {
   );
 }
 
-export default function ExecutionControls({ control, approvals, events, busy, save, setStop, decide }: {
+export default function ExecutionControls({ control, approvals, events, busy, save, setStop, decide, reviewScope }: {
   control: Controls;
   approvals: Approval[];
   events: Audit[];
@@ -104,6 +131,7 @@ export default function ExecutionControls({ control, approvals, events, busy, sa
   save: (policy: Policy) => void;
   setStop: (engaged: boolean) => void;
   decide: (id: string, body: object) => void;
+  reviewScope: (job: string, digest: string) => Promise<Scope>;
 }) {
   const policy = control.policy;
   function savePolicy(event: FormEvent<HTMLFormElement>) {
@@ -150,7 +178,7 @@ export default function ExecutionControls({ control, approvals, events, busy, sa
       <div className="space-y-2">
         <h3 className="font-medium">Approvals</h3>
         {approvals.length === 0 && <p className="supporting-text">No approval requests yet.</p>}
-        {approvals.slice(0, 12).map((approval) => <ApprovalPreview key={`${approval.workflow_id}:${approval.revision}`} approval={approval} busy={busy || control.emergency_stop} decide={decide} />)}
+        {approvals.slice(0, 12).map((approval) => <ApprovalPreview key={`${approval.workflow_id}:${approval.revision}`} approval={approval} busy={busy || control.emergency_stop} decide={decide} reviewScope={reviewScope} />)}
       </div>
       <details>
         <summary className="font-medium">Execution history</summary>

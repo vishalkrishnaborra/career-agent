@@ -13,6 +13,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.ai import ModelGateway, ProviderError
 from backend.execution import ActionPreview, ApprovalDecision, AuditEvent, Destination
+from backend.job_matching import JobMatching, SemanticPairs
+from backend.job_models import JobError
 from backend.routing import ModelRouter, RoutePermit, RoutingPaused
 from backend.specialist_tools import ToolRegistry
 from backend.specialists import delegate, planned_tools, select_specialists, summarize
@@ -57,12 +59,13 @@ class WorkflowEngine:
 
     def __init__(
         self, data_dir: Path, *, model_gateway: ModelGateway | ModelRouter | None = None,
-        tools: ToolRegistry | None = None, approved_router: ModelRouter | None = None,
+        tools: ToolRegistry | None = None, approved_router: ModelRouter | None = None, matching: JobMatching | None = None,
     ) -> None:
         self.store = WorkflowStore(data_dir)
         self._model_gateway = model_gateway
         self._approved_router = approved_router
         self._tools = tools
+        self._matching = matching
         self._tasks: dict[str, asyncio.Task[None]] = {}
 
         graph = StateGraph(_GraphState, context_schema=_Run)
@@ -114,16 +117,22 @@ class WorkflowEngine:
         agents = state.plan.delegates if state.plan else []
         return self._checkpoint(state, owner, preview=ActionPreview(
             kind=kind, objective=state.objective, agents=agents,
-            tools=planned_tools(agents, bool(state.plan and state.plan.job_catalogue)),
+            tools=planned_tools(agents, bool(state.plan and state.plan.job_catalogue), bool(state.plan and state.plan.job_matching)),
             values=state.context, provider=state.model_provider, model=model,
+            job_id=state.job_id, input_digest=state.input_digest,
         ), configuration=configuration)
 
     async def _plan(self, data: _GraphState, runtime: Runtime[_Run]) -> _GraphState:
         state = WorkflowState.model_validate(data["workflow"])
         delegates = select_specialists(state.objective)
+        if state.objective == "job_semantics":
+            if not self._matching or not state.job_id:
+                raise WorkflowError(409, "Select a job for semantic review.")
+            state.input_digest = self._matching.semantic_input(state.job_id).digest()
         state.plan = WorkflowPlan(
             operation=state.objective, item_count=len(state.context),
             delegates=delegates, job_catalogue="job_discovery" in delegates,
+            job_matching=True if self._tools and self._tools.has_matching and "job_evaluation" in delegates else None,
         )
         self._advance(state, "execution")
         if review := self._review(state, runtime.context.owner):
@@ -198,7 +207,19 @@ class WorkflowEngine:
         if not provider or not self._approved_router:
             raise WorkflowError(409, "A configured model destination is required.")
 
+        semantic = state.objective == "job_semantics"
+
+        def reviewed_input():
+            if not self._matching or not state.job_id or provider != "ollama":
+                raise WorkflowError(409, "Semantic review requires a local model and a selected job.")
+            inputs = self._matching.semantic_input(state.job_id)
+            if inputs.digest() != state.input_digest:
+                raise WorkflowError(409, "The semantic review inputs have changed.")
+            return inputs
+
         def guard(version: str, dispatch: bool) -> None:
+            if semantic and dispatch:
+                reviewed_input()
             if self._provider_configuration(provider)[1] != version:
                 raise WorkflowError(409, "The approved provider configuration changed.")
             self.store.authorize(
@@ -216,9 +237,16 @@ class WorkflowEngine:
             ))
 
         try:
+            if semantic:
+                inputs = reviewed_input()
+                prompt = inputs.prompt()
+                output = SemanticPairs
+            else:
+                prompt = f"Compute the {state.objective} of {state.context}. Return the numeric value."
+                output = _Result
             result = await self._approved_router.generate(
-                f"Compute the {state.objective} of {state.context}. Return the numeric value.",
-                _Result, privacy="public" if provider == "openrouter" else "local",
+                prompt, output, task="evaluation" if semantic else "planning",
+                privacy="public" if provider == "openrouter" else "local",
                 allowed_cloud=frozenset({provider}) if provider == "openrouter" else frozenset(),
                 permit=RoutePermit(provider, guard, observe),
             )
@@ -232,7 +260,14 @@ class WorkflowEngine:
             state.add_issue("provider_error")
             self._finish(state, "failed")
             return self._checkpoint(state, owner, abandon_dispatch=True)
-        state.result = result.value
+        if semantic:
+            if not isinstance(result, SemanticPairs) or not inputs.accepts(result):
+                state.add_issue("invalid_result")
+                self._finish(state, "failed")
+                return self._checkpoint(state, owner, model_finished=True)
+            state.semantic_result = result
+        else:
+            state.result = result.value
         self._advance(state, "validation")
         return self._checkpoint(state, owner, model_finished=True)
 
@@ -257,6 +292,7 @@ class WorkflowEngine:
 
             state.specialist_reports.append(await delegate(
                 agent, self._tools, include_catalogue=bool(state.plan and state.plan.job_catalogue),
+                include_matching=bool(state.plan and state.plan.job_matching),
                 before=before, after=after,
             ))
             self._checkpoint(state, owner)
@@ -272,9 +308,11 @@ class WorkflowEngine:
     async def _validate(self, data: _GraphState, runtime: Runtime[_Run]) -> _GraphState:
         state = WorkflowState.model_validate(data["workflow"])
         assigned = select_specialists(state.objective)
-        if assigned:
+        if state.objective == "job_semantics":
+            valid = state.semantic_result is not None
+        elif assigned:
             state.specialist_summary = summarize(
-                assigned, state.specialist_reports, bool(state.plan and state.plan.job_catalogue),
+                assigned, state.specialist_reports, bool(state.plan and state.plan.job_catalogue), bool(state.plan and state.plan.job_matching),
             )
             valid = state.specialist_summary is not None
         else:
@@ -308,6 +346,8 @@ class WorkflowEngine:
         return state
 
     def decide(self, workflow_id: str, decision: ApprovalDecision):
+        if decision.provider and self.store.get(workflow_id).objective == "job_semantics":
+            raise WorkflowError(422, "Semantic review uses the approved local model only.")
         model, configuration = self._provider_configuration(decision.provider) if decision.provider else (None, None)
         return self.store.decide(workflow_id, decision, model=model, configuration=configuration)
 
@@ -345,7 +385,7 @@ class WorkflowEngine:
             raise
         except TimeoutError:
             self._settle(state.id, owner, "timed_out", "deadline")
-        except WorkflowError:
+        except (WorkflowError, JobError):
             self._settle(state.id, owner, "failed", "permission_denied")
         except Exception:
             self._settle(state.id, owner, "failed", "execution_error")

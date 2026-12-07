@@ -9,13 +9,14 @@ from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, ValidationErr
 from backend.documents import DocumentCategory, DocumentStore, ExtractionStatus
 from backend.knowledge import KnowledgeBase, KnowledgeCategory
 from backend.jobs import JobStore
+from backend.job_matching import JobMatching
 from backend.profile import ProfileStore
 
 Agent = Literal[
     "job_discovery", "job_evaluation", "resume_tailoring",
     "application", "communication", "career_intelligence",
 ]
-ToolName = Literal["preferences", "professional_evidence", "document_inventory", "job_catalogue"]
+ToolName = Literal["preferences", "professional_evidence", "document_inventory", "job_catalogue", "job_matching"]
 ToolStatus = Literal["succeeded", "denied", "invalid_input", "invalid_output", "failed", "timed_out"]
 
 
@@ -76,10 +77,18 @@ class JobCatalogue(ToolModel):
     enabled_sources: NonNegativeInt
 
 
+class JobMatchingSummary(ToolModel):
+    kind: Literal["job_matching"] = "job_matching"
+    eligible: NonNegativeInt
+    uncertain: NonNegativeInt
+    ineligible: NonNegativeInt
+    best_score: float | None = Field(ge=0, le=100)
+
+
 class ToolExecution(ToolModel):
     tool: ToolName
     status: ToolStatus
-    result: PreferenceSummary | EvidenceSummary | DocumentInventory | JobCatalogue | None = Field(
+    result: PreferenceSummary | EvidenceSummary | DocumentInventory | JobCatalogue | JobMatchingSummary | None = Field(
         default=None, discriminator="kind",
     )
 
@@ -97,7 +106,7 @@ class ToolRegistry:
 
     def __init__(
         self, profiles: ProfileStore, knowledge: KnowledgeBase, documents: DocumentStore,
-        jobs: JobStore | None = None,
+        jobs: JobStore | None = None, *, matching: JobMatching | None = None,
     ) -> None:
         catalogue = jobs if jobs is not None else JobStore(profiles.data_dir)
         def preferences(_: ToolModel) -> dict:
@@ -154,6 +163,11 @@ class ToolRegistry:
                 frozenset({"job_discovery"}), PreferenceRequest, JobCatalogue, lambda _: catalogue.catalogue(),
             ),
         }
+        if matching:
+            self._tools["job_matching"] = _Tool(
+                frozenset({"job_evaluation"}), PreferenceRequest, JobMatchingSummary, lambda _: matching.summary(),
+            )
+        self.has_matching = matching is not None
         self._slots = asyncio.Semaphore(2)
 
     @staticmethod

@@ -293,6 +293,29 @@ class KnowledgeBase:
     ) -> list[KnowledgeEntry]:
         return self.retrieve(query=query, category=category)
 
+    def confirmed_match_evidence(self, profile) -> dict[str, list[dict]]:
+        fields = {
+            "skill": ("name", "years_experience"),
+            "project": ("technologies",),
+            "experience": ("kind", "title", "start_date", "end_date", "currently_working"),
+            "education": ("degree", "field_of_study", "graduation_date", "currently_enrolled"),
+            "certification": ("name", "expires_on"),
+        }
+        confirmed = set(profile.confirmed_fields)
+        result = {}
+        for category, keys in fields.items():
+            collection, _ = _COLLECTIONS[category]
+            result[category] = rows = []
+            for index, record in enumerate(getattr(profile.professional, collection)):
+                path = self._entry_path(category, index)
+                values = self._record_data(category, record)
+                row = {key: values[key] for key in keys if values.get(key) is not None and (
+                    confirmed & {"professional", f"professional.{collection}", path, f"{path}.{key}"}
+                )}
+                if row:
+                    rows.append(row)
+        return result
+
     def _validated_record(
         self,
         category: KnowledgeCategory,

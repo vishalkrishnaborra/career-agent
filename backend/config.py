@@ -93,3 +93,7 @@ def load_public_branding(config_dir: Path = CONFIG_DIR) -> dict[str, str]:
     _validate_settings(settings)
 
     return {"display_name": display_name, "description": description}
+
+
+def load_job_matching_defaults() -> dict[str, Any]:
+    return _read_mapping(CONFIG_DIR / "job-matching.yaml")

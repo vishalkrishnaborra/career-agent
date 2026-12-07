@@ -6,7 +6,7 @@ FRIDAY (`career-agent`) is a personal-first project for career research and appl
 
 ## Status
 
-**M3.2 — Expanded employer and job platform coverage.**
+**M3.3 — Eligibility filtering and job matching.**
 
 The local app supports encrypted profile details, document review, a professional knowledge base, and guided onboarding. The dashboard includes public job-board discovery, manual listings, specialist workflows, provider settings, approvals, and execution history. Model generation is off by default.
 
@@ -84,6 +84,20 @@ Search configured sources by name, provider, or board ID and filter by provider 
 
 Matching links or the same employer, title, location, and substantive description can merge listings while preserving source observations. Descriptions are rendered as text. The Job Discovery Agent reads local catalogue counts. Refreshes require a direct action in Jobs, and application submission and scheduled discovery remain outside this milestone.
 
+### Job matching
+
+In **Jobs**, select **Evaluate job matches**. Confirm skills, project technologies, dated experience, education, and current enrollment in the Knowledge Base. Save country-specific work authorization and sponsorship answers in the Jobs matching panel. These answers use the encrypted profile vault. Use **Record explicit eligibility details** in manual import where the posting supplies them.
+
+FRIDAY checks reported employment type and location, enrollment and graduation windows, experience, education and required skills, work authorization and sponsorship, compensation, and application deadlines. An expired deadline or an explicit conflict with confirmed information can mark an opportunity ineligible. Missing evidence, unrecognized requirements, and ambiguous eligibility remain uncertain. Eligibility describes the checks FRIDAY can support. Confirm the posting’s full requirements with the employer before relying on a result.
+
+The default scoring weights are 55 for qualifications, 20 for role fit, 15 for geography, and 10 for work preferences. FRIDAY normalizes active weights to 100 points. Preferred skills count half as much as required skills, dated experience avoids counting overlaps twice, and job titles are compared against preferred or confirmed roles. Geographic preferences start at USA 50, India 35, and other countries 15. The strongest configured country preference gets the full geographic component, and the others scale relative to it. A small set of city hints helps rank jobs that omit the country. Hard country filters and work authorization require an identifiable country in the listing. Employer size and prestige play no part in the score. [Matching defaults](config/job-matching.yaml)
+
+Configure excluded companies, allowed countries, cities, employment types and work modes, minimum compensation, a minimum fit score, role preferences, and scoring weights in **Matching settings**. Eligibility and your personal filters are shown separately. Configured hard filters require a supported match by default. Use **Include filtered and expired listings** to inspect exceptions. Compensation comparisons require currency and pay period to agree. The ranked results are ordered by eligibility and then fit score. Fit points are FRIDAY’s local estimate of alignment with your evidence and preferences. Employer ATS scores and hiring probabilities are outside that scale.
+
+Batch evaluations reuse in-memory results until relevant listing data, confirmed evidence, preferences, eligibility dates, or settings change. Use **Reevaluate listings** after editing profile information or refreshing sources. The supervisor’s Job Evaluation Agent summarizes up to 100 recent listings with the same engine and confirmed professional records. Private authorization checks run only in the authenticated matching dashboard.
+
+Optional **skill review with local Ollama** uses the existing zero-cost gateway when Ollama is configured for evaluation and model execution is enabled. Preview the exact skill labels, request a review, then approve and resume the workflow. A changed input requires a fresh review. The model receives bounded lists of unmatched requirement labels and confirmed skill labels. Suggestions are advisory and require review. They cannot change scores, eligibility, or profile evidence. Ranking works without a model.
+
 ## Workflows
 
 Open **Workflows** with your local profile token. Select **Career review** to run all six specialists, or select a single specialist. Review the action preview when prompted, then approve and resume. Expand each specialist's report to see tool results and deferred actions. **Sum** and **Maximum** are available as local sample workflows.
@@ -99,7 +113,7 @@ Set the mode, permissions, maximum attempts and tool calls, and approval lifetim
 | Specialist | Available now | Deferred |
 |---|---|---|
 | Job Discovery | Review preference coverage and counts from the local job catalogue | Scheduled discovery |
-| Job Evaluation | Review preference coverage and relevant skill, experience, and education evidence | Scoring a specific listing |
+| Job Evaluation | Summarize recent local listings by eligibility and fit using confirmed professional evidence | Private authorization checks are available in Jobs |
 | Resume Tailoring | Review résumé inventory and evidence categories | Tailoring and generation |
 | Application | Review profile preferences and résumé availability | Application preparation and submission |
 | Communication | Review coverage of experience and project evidence | Message drafting and sending |

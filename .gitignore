@@ -94,6 +94,12 @@ pnpm-debug.log*
 *.pth
 
 # Runtime logs and temporary files
+/pytest_all.txt
+/pytest_backend_docs.txt
+/pytest_onboarding.txt
+/pytest_output.txt
+/frontend/build_output.txt
+/frontend/typecheck_output.txt
 logs/
 *.log
 *.tmp

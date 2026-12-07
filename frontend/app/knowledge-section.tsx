@@ -71,6 +71,7 @@ const categoryFields: Record<KnowledgeCategory, FieldDefinition[]> = {
     { key: "degree", label: "Degree", kind: "text" },
     { key: "field_of_study", label: "Field of study", kind: "text" },
     { key: "graduation_date", label: "Graduation date", kind: "date" },
+    { key: "currently_enrolled", label: "Currently enrolled", kind: "select", options: ["", "true", "false"] },
     { key: "gpa", label: "GPA", kind: "number" },
     { key: "grading_scale", label: "Grading scale", kind: "text" },
     { key: "relevant_coursework", label: "Relevant coursework (comma-separated)", kind: "list" },
@@ -238,7 +239,7 @@ function dataFromForm(
     if (typeof value !== "string" || !value.trim()) {
       continue;
     }
-    if (field.key === "currently_working") {
+    if (field.key === "currently_working" || field.key === "currently_enrolled") {
       data[field.key] = value === "true";
     } else if (field.kind === "number") {
       const number = Number(value);
@@ -632,10 +633,10 @@ export default function KnowledgeSection({ backendUrl }: KnowledgeSectionProps) 
                   {field.options?.map((option) => (
                     <option key={option || "not-assessed"} value={option}>
                       {option === ""
-                        ? field.key === "currently_working"
+                        ? field.key === "currently_working" || field.key === "currently_enrolled"
                           ? "Not provided"
                           : "Not assessed"
-                        : field.key === "currently_working"
+                        : field.key === "currently_working" || field.key === "currently_enrolled"
                           ? option === "true"
                             ? "Yes"
                             : "No"

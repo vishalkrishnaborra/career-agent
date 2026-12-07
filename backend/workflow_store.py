@@ -6,13 +6,14 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
-from typing import Iterator
+from typing import Iterator, Literal
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, model_validator
 
 from backend.specialist_tools import Agent
 from backend.specialists import SpecialistReport, SpecialistSummary, planned_tools
+from backend.job_matching import SemanticPairs
 
 from backend.execution import (
     ActionPreview, Approval, ApprovalDecision, AuditEvent, Destination, ErrorCode,
@@ -29,9 +30,16 @@ class WorkflowStart(BaseModel):
     pause_after_plan: StrictBool = False
     model_provider: Destination | None = None
     request_id: UUID | None = None
+    job_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def validate_context(self) -> WorkflowStart:
+        if self.objective == "job_semantics":
+            if self.values or self.model_provider != "ollama" or self.job_id is None or self.request_id is None:
+                raise ValueError("Semantic review requires a job, a request ID, and a local Ollama model.")
+            return self
+        if self.job_id is not None:
+            raise ValueError("Only semantic review accepts a job ID.")
         if bool(self.values) != (self.objective in ("sum", "maximum")):
             raise ValueError("Sample workflows require numbers. Specialist workflows use local records.")
         if self.model_provider is not None and not self.values:
@@ -52,6 +60,7 @@ class WorkflowPlan(BaseModel):
     item_count: int = Field(ge=0, le=32)
     delegates: list[Agent] = Field(default_factory=list, max_length=6)
     job_catalogue: bool = False
+    job_matching: Literal[True] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class WorkflowState(BaseModel):
@@ -66,6 +75,9 @@ class WorkflowState(BaseModel):
     attempts: int = 0
     tool_calls: int = 0
     model_provider: Destination | None = None
+    job_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    input_digest: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    semantic_result: SemanticPairs | None = Field(default=None, exclude_if=lambda value: value is None)
     result: int | None = None
     specialist_reports: list[SpecialistReport] = Field(default_factory=list, max_length=6)
     specialist_summary: SpecialistSummary | None = None
@@ -282,6 +294,7 @@ class WorkflowStore:
                 state = WorkflowState(
                     id=str(uuid4()), objective=workflow.objective, context=workflow.values,
                     pause_after_plan=workflow.pause_after_plan, model_provider=workflow.model_provider,
+                    job_id=str(workflow.job_id) if workflow.job_id else None,
                 )
             if stopped:
                 raise WorkflowError(409, "Emergency stop is engaged.")
@@ -345,6 +358,8 @@ class WorkflowStore:
             approval, approved_config = entry
             policy, stopped = read_policy(db)
             if decision.decision == "modify":
+                if state.objective == "job_semantics":
+                    raise WorkflowError(422, "Start a new semantic review to change its scope.")
                 if decision.provider is None and decision.values is None:
                     raise WorkflowError(422, "Choose a revised destination or sample values.")
                 if decision.provider is not None:
@@ -397,8 +412,11 @@ class WorkflowStore:
                 if (
                     preview.objective != state.objective or preview.values != state.context
                     or preview.provider != state.model_provider
+                    or preview.job_id != state.job_id or preview.input_digest != state.input_digest
                     or preview.agents != (state.plan.delegates if state.plan else [])
-                    or preview.tools != planned_tools(preview.agents, bool(state.plan and state.plan.job_catalogue))
+                    or preview.tools != planned_tools(
+                        preview.agents, bool(state.plan and state.plan.job_catalogue), bool(state.plan and state.plan.job_matching),
+                    )
                 ):
                     raise WorkflowError(409, "The workflow differs from its approved preview.")
                 if provider is not None and (provider != entry[0].preview.provider or configuration != entry[1]):

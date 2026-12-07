@@ -13,7 +13,7 @@ from backend.specialists import SpecialistObjective
 Stage = Literal["planning", "execution", "validation", "completion"]
 Status = Literal["running", "interrupted", "awaiting_approval", "completed", "cancelled", "failed", "timed_out"]
 Objective = Literal["sum", "maximum"]
-WorkflowObjective = Objective | SpecialistObjective
+WorkflowObjective = Objective | SpecialistObjective | Literal["job_semantics"]
 ErrorCode = Literal[
     "interrupted", "provider_unavailable", "rate_limited", "provider_error",
     "attempt_timeout", "deadline", "attempt_limit", "invalid_result", "execution_error",
@@ -51,10 +51,12 @@ class ActionPreview(BaseModel):
     kind: Literal["local_compute", "workspace_read", "model_generation"]
     objective: WorkflowObjective
     agents: list[Agent] = Field(default_factory=list, max_length=6)
-    tools: list[ToolName] = Field(default_factory=list, max_length=4)
+    tools: list[ToolName] = Field(default_factory=list, max_length=5)
     values: list[Sample] = Field(default_factory=list, max_length=32)
     provider: Destination | None = None
     model: str | None = None
+    job_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    input_digest: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class Approval(BaseModel):

@@ -47,7 +47,7 @@ const agentLabels = {
   career_intelligence: "Career Intelligence Agent",
 };
 type Agent = keyof typeof agentLabels;
-const objectiveLabels = { career_review: "Career review", ...agentLabels, sum: "Sum", maximum: "Maximum" };
+const objectiveLabels = { career_review: "Career review", ...agentLabels, sum: "Sum", maximum: "Maximum", job_semantics: "Job skill review" };
 const deferredLabels = {
   job_search: "Finding live job listings",
   scheduled_discovery: "Refreshing boards on a schedule",
@@ -62,6 +62,7 @@ const toolLabels = {
   professional_evidence: "Professional evidence",
   document_inventory: "Document inventory",
   job_catalogue: "Local job listings",
+  job_matching: "Local job matching",
 };
 const toolStatuses = {
   succeeded: "Completed",
@@ -75,10 +76,11 @@ type ToolResult =
   | { kind: "preferences"; profile_exists: boolean; target_roles: number; preferred_countries: number; preferred_locations: number; work_modes: string[] }
   | { kind: "professional_evidence"; categories: { category: string; entries: number; confirmed: number; confirmed_with_evidence: number }[] }
   | { kind: "document_inventory"; category: string; by_status: Record<string, number> }
-  | { kind: "job_catalogue"; open: number; expired: number; unknown: number; enabled_sources: number };
+  | { kind: "job_catalogue"; open: number; expired: number; unknown: number; enabled_sources: number }
+  | { kind: "job_matching"; eligible: number; uncertain: number; ineligible: number; best_score: number | null };
 type Report = {
   agent: Agent;
-  deferred: keyof typeof deferredLabels;
+  deferred: keyof typeof deferredLabels | null;
   tools: { tool: keyof typeof toolLabels; status: keyof typeof toolStatuses; result: ToolResult | null }[];
 };
 
@@ -91,6 +93,8 @@ type Workflow = {
   plan: { operation: Workflow["objective"]; item_count: number; delegates: Agent[] } | null;
   attempts: number;
   result: number | null;
+  job_id?: string;
+  semantic_result?: { pairs: { requirement: number; skill: number }[] };
   retry_after: string | null;
   errors: { code: string; at: string }[];
   specialist_reports: Report[];
@@ -102,6 +106,9 @@ const button = "retry-button rounded-lg border px-4 py-2";
 
 function ToolDetails({ result }: { result: ToolResult }) {
   switch (result.kind) {
+    case "job_matching":
+      return <p className="supporting-text">Recent listings · Eligible {result.eligible} · Uncertain {result.uncertain} · Ineligible {result.ineligible}
+        {result.best_score !== null && ` · Highest local fit ${result.best_score}/100`}. Private authorization checks are available in <a className="underline" href="#ranked-matches">Job matching</a>.</p>;
     case "job_catalogue":
       return <p className="supporting-text">Open {result.open} · Expired {result.expired} · Unknown {result.unknown} · Enabled boards {result.enabled_sources} · <a className="underline" href="#job-discovery">Browse jobs</a></p>;
     case "preferences":
@@ -306,9 +313,12 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
                     {selected.plan.delegates.map((agent) => <li key={agent}>{agentLabels[agent]}</li>)}
                   </ul>
                 </div>
-              ) : selected.plan && <p className="supporting-text">Plan {objectiveLabels[selected.plan.operation]} over {selected.plan.item_count} values</p>}
+              ) : selected.plan && <p className="supporting-text">{selected.job_id
+                ? `Skill review for job ${selected.job_id.slice(0, 8)}`
+                : `Plan ${objectiveLabels[selected.plan.operation]} over ${selected.plan.item_count} values`}</p>}
               <p className="supporting-text">Execution attempts {selected.attempts}</p>
               {selected.status === "completed" && selected.result !== null && <p>Result <strong>{selected.result}</strong></p>}
+              {selected.status === "completed" && selected.semantic_result && <p>{selected.semantic_result.pairs.length} possible skill equivalents. View them in <a className="underline" href="#ranked-matches">Job matching</a> using review ID {selected.id}.</p>}
               {selected.specialist_summary && (
                 <p role="status">Specialist reports {selected.specialist_summary.agents} · Tools completed {selected.specialist_summary.successful_tools} · Tools unsuccessful {selected.specialist_summary.unsuccessful_tools}</p>
               )}
@@ -326,7 +336,7 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
                           </li>
                         ))}
                       </ul>
-                      <p className="supporting-text mt-2">Deferred to a later milestone · {deferredLabels[report.deferred]}</p>
+                      {report.deferred && <p className="supporting-text mt-2">Deferred to a later milestone · {deferredLabels[report.deferred]}</p>}
                     </details>
                   ))}
                 </div>
@@ -341,6 +351,14 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
             </div>
           )}
           {control && <ExecutionControls control={control} approvals={approvals} events={history} busy={busy}
+            reviewScope={async (jobId, digest) => {
+              const response = await fetch(`${backendUrl}/api/jobs/matching/${jobId}/semantic-input?digest=${digest}`, {
+                cache: "no-store", headers: { Authorization: `Bearer ${token.trim()}` },
+              });
+              const data = await response.json().catch(() => ({}));
+              if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "The skill preview is unavailable.");
+              return data;
+            }}
             save={(policy) => void run(async () => {
               await workflowRequest(backendUrl, token, "/control", "PUT", policy);
               await refresh();
