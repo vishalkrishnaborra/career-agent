@@ -23,7 +23,7 @@
 | M3.4 — Discovery dashboard and agent integration | Completed |
 | M4.1 — Independent resume template management | Completed |
 | M4.2 — Intelligent resume tailoring and approval | Completed |
-| M4.3 — LaTeX compilation and PDF generation | Implemented. Live compiler and browser checks blocked in this workspace. |
+| M4.3 — LaTeX compilation and PDF generation | Completed |
 
 ## M0.5 verified results
 
@@ -175,5 +175,10 @@
 - Security review covered the compiler command, timeout cleanup, PDF validation, encrypted storage, and credential scans. npm audit and OSV found no advisories for the checked dependencies. The repository adds no Python or JavaScript dependencies. The compiler requires a trusted local Docker installation and image. Downloaded copies are plaintext.
 - A follow-up on Windows 11 Home confirmed an active hypervisor and enabled firmware virtualization. The WSL launcher was present, but WSL was unprovisioned and no local Docker client or engine was available. The full backend suite passed again with 162 tests and one live compiler skip. The browser access host remained unavailable. The README records a Debian-on-WSL-2 setup path and the live test command. Real compiler, isolation, and browser results are pending.
 - Approved provisioning installed WSL 3.0.5 and enabled Virtual Machine Platform. Windows reported a pending restart and no registered Debian distribution. Docker image setup and live validation remain pending until Debian can boot.
+- After the restart, Debian 13.5 booted under WSL 2. Docker Engine 29.10.1 ran with BuildKit, seccomp, and cgroup v2. The backend ran as a non-root Debian user from the existing Windows checkout using one Debian Python environment. Windows reached the backend over loopback. The Debian vault directory is private and separate from the Windows DPAPI vault.
+- The first real compile exposed a missing CM-Super font. Installing CM-Super at image build time fixed the error while keeping the compiler filesystem read-only at runtime.
+- All 163 backend tests passed with the live compiler enabled and no skips. Frontend type checking, the production build, and `pip check` passed. Real PDFs had the expected one and two pages. Visual inspection of the rasterized synthetic PDF confirmed the margins, coloured headings, typography, bullet indentation, and percent sign.
+- Live HTTP checks exercised PDF and LaTeX downloads, preliminary content approval, rejection above the page limit, exact rendered approval, and rejection of a replaced render ID. Chrome verified the overflow message and disabled approval, opening the PDF preview, approving the current PDF, invalidating approval on recompilation, and omitting content and compiling a new version. The real compiler rejected a LaTeX box overflow.
+- A live container probe verified seccomp, no-new-privileges, a non-root UID and GID, zero effective capabilities, loopback-only networking, no project mount or Docker socket, a read-only root, a bounded writable tmpfs, and CPU, process, memory, and swap limits. pdfLaTeX could neither execute a shell command nor open the tested absolute file path. Validation used synthetic data.
 
 This file records milestone status only; it does not define requirements for pending work.

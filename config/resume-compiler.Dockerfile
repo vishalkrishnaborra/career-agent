@@ -1,6 +1,6 @@
 FROM debian:bookworm-slim
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends texlive-latex-recommended lmodern \
+    && apt-get install -y --no-install-recommends texlive-latex-recommended lmodern cm-super \
     && rm -rf /var/lib/apt/lists/*
 ENV openin_any=p openout_any=p shell_escape=f HOME=/work
 COPY <<'SCRIPT' /usr/local/bin/friday-compile

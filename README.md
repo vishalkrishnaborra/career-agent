@@ -136,15 +136,26 @@ Optional **Ollama wording review** uses the existing local provider gateway and 
 
 ### Compile and approve a PDF
 
-FRIDAY needs a Linux Docker engine with BuildKit and access to the local Docker socket. On Windows, an existing Linux development host can run FRIDAY and the compiler together. On Windows Home, another option is Debian on WSL 2 with Docker Engine inside Debian. Run the backend in Debian so it uses `/var/run/docker.sock`. Enabling WSL 2 requires an elevated Windows session and a restart. Docker daemon access is privileged, so use an environment where that access is already approved. [Install WSL](https://learn.microsoft.com/en-us/windows/wsl/install) · [Install Docker Engine on Debian](https://docs.docker.com/engine/install/debian/) · [Docker daemon access](https://docs.docker.com/engine/install/linux-postinstall/)
+FRIDAY needs a Linux Docker engine with BuildKit and access to the local Docker socket. On Windows, Debian on WSL 2 can run the backend and compiler together. Install Debian with `wsl --install -d Debian`, confirm version 2 with `wsl -l -v`, and install Docker Engine and its Buildx plugin inside Debian. Run the backend as a non-root Debian user with approved access to `/var/run/docker.sock`. Docker socket access carries root-level privileges within Debian. [Install WSL](https://learn.microsoft.com/en-us/windows/wsl/install) · [Install Docker Engine on Debian](https://docs.docker.com/engine/install/debian/) · [Docker daemon access](https://docs.docker.com/engine/install/linux-postinstall/)
 
-From a Linux checkout with the FRIDAY virtual environment active, build the compiler image from the compiler definition alone and run the live compiler test:
+Open Debian from the repository directory so WSL uses the existing checkout under `/mnt/c`. From that checkout, create one Linux virtual environment in your Debian home and keep the Debian vault on the Linux filesystem. The Windows vault uses DPAPI and should stay in its original Windows environment.
 
 ```bash
+python3 -m venv ~/.venv
+source ~/.venv/bin/activate
+python -m pip install -r backend/requirements.txt
+install -d -m 700 "$HOME/.local/share/friday"
+export FRIDAY_DATA_DIR="$HOME/.local/share/friday"
 docker --host unix:///var/run/docker.sock info --format '{{.OSType}} {{json .SecurityOptions}}'
 docker --host unix:///var/run/docker.sock build -t friday-resume-compiler:1 - < config/resume-compiler.Dockerfile
 FRIDAY_TEST_COMPILER=1 python -m pytest -q tests/test_resume_compiler.py
+read -rsp 'FRIDAY local authorization token: ' FRIDAY_PROFILE_TOKEN
+printf '\n'
+export FRIDAY_PROFILE_TOKEN
+python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
 ```
+
+Use a locally generated token of at least 32 characters. Start the existing frontend on Windows and connect to the backend at `http://127.0.0.1:8000`.
 
 For a Windows backend with an existing Windows Docker client backed by a Linux engine, use the same local pipe that FRIDAY uses:
 
@@ -154,7 +165,7 @@ $env:FRIDAY_TEST_COMPILER = "1"
 .\.venv\Scripts\python.exe -m pytest -q tests/test_resume_compiler.py
 ```
 
-The image installs Debian's recommended LaTeX packages and Latin Modern fonts at build time. The default covers standard article templates with geometry, colour, and common typography packages. Templates using additional classes, fonts, or packages need an explicitly provisioned image. FRIDAY uses the local Docker socket and requires the prebuilt image, Linux seccomp, and container resource limits. Each render uses the original locked template and escaped values, with a read-only container, no network or host mounts, and a temporary in-memory work directory. Shell escapes and on-demand package downloads are disabled.
+The image installs Debian's recommended LaTeX packages, Latin Modern, and CM-Super fonts at build time. CM-Super supplies fonts pdfLaTeX can load directly from the read-only image. Templates using additional classes, fonts, or packages need an explicitly provisioned image. FRIDAY uses the local Docker socket and requires the prebuilt image, Linux seccomp, and container resource limits. Each render uses the original locked template and escaped values, with a read-only container, no network or host mounts, and a temporary in-memory work directory. Shell escapes and on-demand package downloads are disabled.
 
 Use **Compile PDF**, **Preview PDF**, and **Approve this rendered PDF** after content review. Download the exact PDF or LaTeX used for that render. The review displays the actual page count. If text exceeds the page limit or a LaTeX box, choose shorter confirmed wording or omit a slot, save a new version, and compile again. FRIDAY preserves the locked formatting and leaves all content changes for explicit review. A new render, draft edit, or template revision invalidates prior rendered approval. Rendered documents remain in the encrypted local vault. Downloaded copies are ordinary files in the selected folder.
 

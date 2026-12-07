@@ -161,3 +161,10 @@ def test_real_compiler_preserves_synthetic_formatting():
     assert "Synthetic Candidate" in page.extract_text() and "25% less noise" in page.extract_text()
     assert len(page["/Resources"]["/Font"]) >= 2
     assert b" rg" in page.get_contents().get_data()
+
+    two_pages = composed.replace(r"\end{document}", r"\newpage Second page\end{document}")
+    assert resume_compiler.validate_pdf(resume_compiler.compile_latex(two_pages.encode())) == 2
+
+    overfull = composed.replace(r"\end{document}", r"\hbox to 1pt{Overfull text}\end{document}")
+    with pytest.raises(TemplateError, match="Text exceeds a LaTeX box"):
+        resume_compiler.compile_latex(overfull.encode())

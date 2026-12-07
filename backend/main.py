@@ -120,13 +120,16 @@ def create_app(
     template_store: TemplateStore | None = None,
 ) -> FastAPI:
     public_branding: dict[str, str] = load_public_branding(config_dir)
-    profiles = profile_store or ProfileStore()
+    data_dir = os.environ.get("FRIDAY_DATA_DIR")
+    profiles = profile_store or (ProfileStore(Path(data_dir)) if data_dir else ProfileStore())
     documents = document_store or DocumentStore(profiles.data_dir)
     knowledge = KnowledgeBase(profiles, documents)
     jobs = JobStore(profiles.data_dir)
     matching = JobMatching(jobs, profiles, knowledge)
     workspace = JobWorkspace(jobs, matching)
-    templates = template_store if template_store is not None else TemplateStore()
+    templates = template_store if template_store is not None else (
+        TemplateStore(Path(data_dir)) if data_dir else TemplateStore()
+    )
     tailoring = TailoringStore(workspace, knowledge, templates, profiles.data_dir)
     @asynccontextmanager
     async def lifespan(app: FastAPI):
