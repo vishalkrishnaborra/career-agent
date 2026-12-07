@@ -23,6 +23,7 @@
 | M3.4 — Discovery dashboard and agent integration | Completed |
 | M4.1 — Independent resume template management | Completed |
 | M4.2 — Intelligent resume tailoring and approval | Completed |
+| M4.3 — LaTeX compilation and PDF generation | Implemented. Live compiler and browser checks blocked in this workspace. |
 
 ## M0.5 verified results
 
@@ -164,5 +165,13 @@
 - Added single and atomic batch content reviews bound to exact draft versions. Edits and regeneration create new pending versions. An optional Ollama workflow sends only reviewed, evidence-backed wording options to the loopback provider and validates the returned indices. Model results require explicit adoption. Content approval is preliminary until PDF validation and is separate from application authorization.
 - Career profile configuration and draft content are encrypted using the existing vault mechanism. Local IDs, timestamps, and review decisions remain visible to someone with database access. Anyone who obtains both the local vault key and ciphertext can read the encrypted content. The blueprint records future continuous discovery, personalized briefings, per-application approval within batches, a manual intervention queue, editable scheduling, and exact resume authorization.
 - All 158 backend tests passed. Frontend type checking, the production build, and `pip check` passed. Production loopback HTTP checks verified the dashboard output, authorization, CORS, no-store headers, source preview, and stale review rejection. Security review covered encrypted content, evidence checks, scoped model approval, and credential scans. npm audit and OSV found no advisories for the checked dependencies. No dependencies were added or live model calls made.
+
+## M4.3 verification
+
+- Added a local Linux container for pdfLaTeX using Debian's recommended LaTeX packages and Latin Modern. The compiler uses a read-only root, an in-memory working directory, no network or host mounts, disabled shell escapes, seccomp, and execution limits. Packages are installed only during explicit image provisioning.
+- Added PDF preview, versioned PDF and LaTeX downloads, actual page counts, and rendered approval. The review can shorten evidence-backed wording or omit a generated slot and save a new version without changing locked layout settings. Rendered files are encrypted and bound to the draft, job, template, and output. New renders, draft edits, and template revisions invalidate prior rendered approval.
+- Production loopback HTTP checks passed with a synthetic PDF fixture. They covered protected M4.2 content approval, generation, page count, downloads, rendered approval, and replacement invalidation. Source comparison verified that composition preserves formatting instructions. The real compile check failed closed because this machine has no local Linux Docker engine or prebuilt compiler image. Visual fidelity and live enforcement of container isolation are unverified here. The browser host was unavailable for the M4.2 interaction repeat.
+- The full backend suite passed with 162 tests and one compiler-dependent skip. Frontend type checking, the production build, `pip check`, and a shell syntax check of the compiler entrypoint passed.
+- Security review covered the compiler command, timeout cleanup, PDF validation, encrypted storage, and credential scans. npm audit and OSV found no advisories for the checked dependencies. The repository adds no Python or JavaScript dependencies. The compiler requires a trusted local Docker installation and image. Downloaded copies are plaintext.
 
 This file records milestone status only; it does not define requirements for pending work.

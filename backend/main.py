@@ -2,7 +2,7 @@ import hmac
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import unquote
 from uuid import UUID
 
@@ -71,7 +71,7 @@ from backend.specialist_tools import ToolRegistry
 from backend.providers import GroqProvider, OllamaProvider, OpenRouterProvider
 from backend.routing import ModelRouter, ProviderID, ProviderView, RoutingPreferences, Usage
 from backend.resume_templates import TemplateError, TemplateStore, VersionGuard, _body, template_router
-from backend.resume_tailoring import CareerConfig, CareerEdit, DraftScope, EditDraft, ReviewRequest, StartDraft, TailoringStore
+from backend.resume_tailoring import CareerConfig, CareerEdit, DraftScope, EditDraft, RenderScope, ReviewRequest, StartDraft, TailoringStore
 
 
 class AISettingsUpdate(BaseModel):
@@ -365,6 +365,22 @@ def create_app(
     @preparation.get("/drafts/{draft_id}/preview")
     def resume_preview(draft_id: UUID, version: int = Query(ge=1, le=2_000_000_000)):
         return tailoring.preview(draft_id, version)
+
+    @preparation.post("/drafts/{draft_id}/render")
+    async def render_resume(draft_id: UUID, request: Request):
+        return await run_in_threadpool(tailoring.render, draft_id, await _body(request, VersionGuard))
+
+    @preparation.post("/drafts/{draft_id}/render/approve")
+    async def approve_render(draft_id: UUID, request: Request):
+        return await run_in_threadpool(tailoring.approve_render, draft_id, await _body(request, RenderScope))
+
+    @preparation.get("/drafts/{draft_id}/renders/{render_id}/{kind}")
+    def resume_file(draft_id: UUID, render_id: UUID, kind: Literal["pdf", "tex"],
+                    version: int = Query(ge=1, le=2_000_000_000)):
+        return Response(tailoring.render_file(draft_id, version, render_id, kind),
+                        media_type="application/pdf" if kind == "pdf" else "text/plain",
+                        headers={"Content-Disposition": f'attachment; filename="resume-v{version}.{kind}"',
+                                 "X-Content-Type-Options": "nosniff"})
 
     @preparation.post("/review")
     async def review_resumes(request: Request):

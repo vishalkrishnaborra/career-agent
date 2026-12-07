@@ -18,6 +18,7 @@ from backend.job_models import JobData, OpportunitySearch
 from backend.job_workspace import JobWorkspace
 from backend.knowledge import KnowledgeBase
 from backend.profile import CareerPreferences
+from backend.resume_compiler import compile_latex, validate_pdf
 from backend.resume_templates import (
     Identifier, Name, Presentation, SlotValues, TemplateError, TemplateModel, TemplateStore, VersionGuard, compose_snapshot,
 )
@@ -76,6 +77,10 @@ class EditDraft(SlotValues, VersionGuard):
 class DraftScope(TemplateModel):
     draft_id: UUID
     version: int = Field(ge=1, le=2_000_000_000, strict=True)
+
+
+class RenderScope(VersionGuard):
+    render_id: UUID
 
 
 class ReviewRequest(TemplateModel):
@@ -308,6 +313,12 @@ class TailoringStore:
                         FOREIGN KEY(draft_id, version) REFERENCES draft_versions(draft_id, version)
                     );
                     CREATE INDEX IF NOT EXISTS draft_reviews_version ON draft_reviews(draft_id, version, id DESC);
+                    CREATE TABLE IF NOT EXISTS draft_renders (
+                        draft_id TEXT NOT NULL, version INTEGER NOT NULL, id TEXT NOT NULL,
+                        pages INTEGER NOT NULL, page_limit INTEGER NOT NULL, approved INTEGER NOT NULL,
+                        data BLOB NOT NULL, PRIMARY KEY(draft_id, version),
+                        FOREIGN KEY(draft_id, version) REFERENCES draft_versions(draft_id, version)
+                    );
                 """)
                 db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                 with db:
@@ -416,6 +427,10 @@ class TailoringStore:
             version = row["version"] if version is None else version
             content = self._content(db, row, version)
             summary = self._summary(db, row, content, version)
+            render = db.execute(
+                "SELECT id, pages, page_limit, approved FROM draft_renders WHERE draft_id = ? AND version = ?",
+                (row["id"], version),
+            ).fetchone()
             history = [dict(item) for item in db.execute(
                 "SELECT version, created FROM draft_versions WHERE draft_id = ? ORDER BY version DESC", (row["id"],),
             )]
@@ -423,7 +438,12 @@ class TailoringStore:
         def coverage(values):
             visible = [values[key].casefold() for key in content.visible_slots]
             return sum(any(_phrase(term, text) for text in visible) for term in content.keywords)
-        return {**summary, "current_version": row["version"], "changes": changes, "history": history,
+        rendered = None
+        if render is not None:
+            current_template = self.templates.get(UUID(row["template_id"]))
+            current = version == row["version"] and current_template.version == row["template_version"]
+            rendered = {**dict(render), "current": current, "approved": bool(render["approved"] and current)}
+        return {**summary, "current_version": row["version"], "changes": changes, "history": history, "render": rendered,
                 "options": {key: [item.text for item in values] for key, values in content.choices.items()},
                 "keywords": content.keywords, "missing": content.missing, "concerns": content.concerns,
                 "origin": content.origin, "fit_before": coverage(content.before), "fit_after": coverage(content.values)}
@@ -471,6 +491,74 @@ class TailoringStore:
             values=content.values, section_order=snapshot.section_order, included_sections=snapshot.included_sections,
         )), "page_limit": snapshot.page_limit}
 
+    @staticmethod
+    def _render_binding(row, version, render_id, pages, page_limit):
+        return (f"friday:render:{row['id']}:{row['job_id']}:{row['template_id']}:{row['template_version']}:"
+                f"{version}:{render_id}:{pages}:{page_limit}").encode()
+
+    def render(self, identifier: UUID, guard: VersionGuard):
+        with self._db() as db:
+            row = self._draft(db, identifier, guard.expected_version)
+        self._require_current_template(row)
+        preview = self.preview(identifier, guard.expected_version)
+        source = preview["source"].encode("utf-8")
+        pdf = compile_latex(source)
+        pages = validate_pdf(pdf)
+        render_id = str(uuid4())
+        with self._db(write=True) as db:
+            row = self._draft(db, identifier, guard.expected_version)
+            self._require_current_template(row)
+            binding = self._render_binding(row, guard.expected_version, render_id, pages, preview["page_limit"])
+            data = self.vault.encrypt(len(source).to_bytes(4, "big") + source + pdf,
+                                      encrypted_data_exists=lambda: self._has_data(db), associated_data=binding)
+            db.execute("""INSERT INTO draft_renders VALUES (?, ?, ?, ?, ?, 0, ?)
+                          ON CONFLICT(draft_id, version) DO UPDATE SET id=excluded.id, pages=excluded.pages,
+                          page_limit=excluded.page_limit, approved=0, data=excluded.data""",
+                       (row["id"], guard.expected_version, render_id, pages, preview["page_limit"], data))
+        return self.detail(identifier)
+
+    def _require_current_template(self, row):
+        current = self.templates.get(UUID(row["template_id"]))
+        if current.version != row["template_version"]:
+            raise TemplateError(409, "The template has changed. Create a new draft from the updated locked template.")
+
+    @staticmethod
+    def _render_row(db, row, version, render_id):
+        output = db.execute("SELECT * FROM draft_renders WHERE draft_id = ? AND version = ? AND id = ?",
+                            (row["id"], version, str(render_id))).fetchone()
+        if output is None:
+            raise TemplateError(409, "This render is unavailable or was replaced. Reload the draft.")
+        return output
+
+    def _render_data(self, db, row, output):
+        return self.vault.decrypt(output["data"], encrypted_data_exists=lambda: self._has_data(db),
+                                  associated_data=self._render_binding(row, output["version"], output["id"],
+                                                                       output["pages"], output["page_limit"]))
+
+    def render_file(self, identifier, version, render_id, kind):
+        with self._db() as db:
+            row = self._draft(db, identifier)
+            output = self._render_row(db, row, version, render_id)
+            data = self._render_data(db, row, output)
+        split = 4 + int.from_bytes(data[:4], "big")
+        return data[4:split] if kind == "tex" else data[split:]
+
+    def approve_render(self, identifier: UUID, scope: RenderScope):
+        current = self._current_evidence()
+        with self._db(write=True) as db:
+            row = self._draft(db, identifier, scope.expected_version)
+            output = self._render_row(db, row, scope.expected_version, scope.render_id)
+            self._require_current_template(row)
+            if output["pages"] > output["page_limit"]:
+                raise TemplateError(409, "Shorten the resume and render a new version within the page limit.")
+            content = self._content(db, row)
+            if self._summary(db, row, content, scope.expected_version)["status"] != "preliminary_approved":
+                raise TemplateError(409, "Complete content approval before approving the rendered PDF.")
+            self._check_evidence((ref for item in _changes(content) for ref in item["evidence"]), current)
+            self._render_data(db, row, output)
+            db.execute("UPDATE draft_renders SET approved = 1 WHERE id = ?", (output["id"],))
+        return self.detail(identifier)
+
     def review(self, request: ReviewRequest):
         if len({scope.draft_id for scope in request.drafts}) != len(request.drafts):
             raise TemplateError(422, "Select each draft once per batch.")
@@ -492,6 +580,9 @@ class TailoringStore:
                 digest = sha256((identity + content.model_dump_json()).encode()).hexdigest()
                 db.execute("INSERT INTO draft_reviews (draft_id, version, digest, decision, created) VALUES (?, ?, ?, ?, ?)",
                            (row["id"], scope.version, digest, request.decision, datetime.now(UTC).isoformat()))
+                if request.decision == "reject":
+                    db.execute("UPDATE draft_renders SET approved = 0 WHERE draft_id = ? AND version = ?",
+                               (row["id"], scope.version))
                 results.append(self._summary(db, row, content, scope.version))
         return results
 

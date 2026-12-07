@@ -20,6 +20,7 @@ type Detail = Entry & {
   current_version: number; changes: Change[]; options: Record<string, string[]>;
   history: { version: number; created: string }[]; keywords: string[]; missing: string[]; concerns: string[];
   fit_before: number; fit_after: number;
+  render: { id: string; pages: number; page_limit: number; approved: boolean; current: boolean } | null;
 };
 type Space = {
   careers: Career[]; drafts: Entry[];
@@ -71,6 +72,7 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
   const [values, setValues] = useState<Record<string, string>>({});
   const [batch, setBatch] = useState<Record<string, number>>({});
   const [preview, setPreview] = useState<string | null>(null);
+  const [pdfPreview, setPdfPreview] = useState<string | null>(null);
   const [rewrite, setRewrite] = useState<Rewrite | null>(null);
   const [workflowId, setWorkflowId] = useState("");
   const [busy, setBusy] = useState(false);
@@ -80,6 +82,11 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
   const historical = detail && detail.version !== detail.current_version;
   const dirty = detail?.changes.some((item) => item.after !== values[item.slot]) ?? false;
   const draftPath = detail ? "/drafts/" + detail.id : "";
+  const rendered = detail?.render;
+
+  useEffect(() => () => {
+    if (pdfPreview) URL.revokeObjectURL(pdfPreview);
+  }, [pdfPreview]);
 
   useEffect(() => {
     function picked(event: Event) {
@@ -118,6 +125,7 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
     setDetail(item);
     setValues(Object.fromEntries(item?.changes.map((row) => [row.slot, row.after]) ?? []));
     setPreview(null); setRewrite(null); setWorkflowId(""); rewriteKey.current = null;
+    setPdfPreview(null);
   }
 
   async function change(path: string, method = "GET", payload?: object) {
@@ -155,6 +163,29 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
 
   const versionQuery = detail ? "?version=" + detail.version : "";
   const blocked = !!detail?.changes.some((item) => item.unsupported);
+  const overflow = !!rendered && rendered.pages > rendered.page_limit;
+
+  async function renderFile(kind: "pdf" | "tex", download = false) {
+    if (!rendered || !detail) return;
+    const response = await fetch(backendUrl + "/api/tailoring" + draftPath + "/renders/" + rendered.id + "/" + kind + versionQuery, {
+      cache: "no-store", headers: { Authorization: "Bearer " + token.trim() },
+    });
+    if (!response.ok) {
+      const result = await response.json().catch(() => ({}));
+      throw new Error(result.detail || "The generated file could not be loaded.");
+    }
+    const url = URL.createObjectURL(await response.blob());
+    if (download) {
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "resume-v" + detail.version + "." + kind;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } else {
+      setPdfPreview(url);
+    }
+  }
+
   return <section id="resume-tailoring" className="info-panel mt-5 rounded-2xl border p-6 md:p-8">
     <h2 className="text-2xl font-medium">Resume preparation</h2>
     {space === null ? <form className="mt-3 space-y-2" onSubmit={(event) => { event.preventDefault(); void act(refresh); }}>
@@ -239,7 +270,7 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
           <div className="grid gap-3 md:grid-cols-2">
             <p className="supporting-text">Before<br />{item.before || "Empty"}</p>
             <label>After<input className={input} maxLength={4000} disabled={busy || !!historical} value={values[item.slot] ?? ""}
-              onChange={(event) => { setValues({ ...values, [item.slot]: event.target.value }); setPreview(null); }} /></label>
+              onChange={(event) => { setValues({ ...values, [item.slot]: event.target.value }); setPreview(null); setPdfPreview(null); }} /></label>
           </div>
           <p>{item.explanation}</p>
           {item.unsupported && <p role="alert">Unsupported wording must be replaced before approval.</p>}
@@ -248,10 +279,17 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
               {entry.sources.length > 0 && " · " + entry.sources.join(", ")}</li>)}</ul>}
           {!historical && detail.options[item.slot]?.length > 0 && <label className="block">Confirmed wording
             <select className={input} value="" onChange={(event) => {
-              if (event.target.value) { setValues({ ...values, [item.slot]: event.target.value }); setPreview(null); }
+              if (event.target.value) { setValues({ ...values, [item.slot]: event.target.value }); setPreview(null); setPdfPreview(null); }
             }} disabled={busy}>
               <option value="">Choose an option</option>{detail.options[item.slot].map((text) => <option value={text} key={text}>{text}</option>)}
             </select></label>}
+          {!historical && item.evidence.length > 0 && values[item.slot] && <button className={button} type="button" disabled={busy}
+            onClick={() => {
+              const shorter = detail.options[item.slot]?.find((option) => option.length < values[item.slot].length);
+              setValues({ ...values, [item.slot]: shorter ?? "" });
+              setPreview(null);
+              setPdfPreview(null);
+            }}>{detail.options[item.slot]?.some((option) => option.length < values[item.slot].length) ? "Use shorter confirmed wording" : "Omit this content"}</button>}
         </div>)}
         <div className="flex flex-wrap gap-2">
           <button className={button} type="button" disabled={busy || !!historical || !dirty}
@@ -263,6 +301,26 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
           {dirty && <button className={button} type="button" disabled={busy} onClick={() => show(detail)}>Discard unsaved edits</button>}
         </div>
         {preview !== null && <label className="block">Composed LaTeX<textarea className={input + " font-mono"} readOnly rows={10} value={preview} /></label>}
+        <div className="space-y-2 border-t pt-3">
+          <h4 className="font-medium">Rendered resume</h4>
+          {rendered && <p>{rendered.pages} {rendered.pages === 1 ? "page" : "pages"} · Limit {rendered.page_limit} · {
+            rendered.approved ? "Rendered PDF approved" : !rendered.current ? "Earlier draft or template" : "PDF approval pending"
+          }</p>}
+          {overflow && <p role="alert">This PDF exceeds the page limit. Shorten or omit confirmed content, save a new version, and render it again.</p>}
+          <div className="flex flex-wrap gap-2">
+            {!historical && <button className={button} type="button" disabled={busy || dirty}
+              onClick={() => void act(() => change(draftPath + "/render", "POST", { expected_version: detail.version }))}>Compile PDF</button>}
+            {rendered && <>
+              <button className={button} type="button" disabled={busy || dirty} onClick={() => void act(() => renderFile("pdf"))}>Preview PDF</button>
+              <button className={button} type="button" disabled={busy || dirty} onClick={() => void act(() => renderFile("pdf", true))}>Download PDF</button>
+              <button className={button} type="button" disabled={busy || dirty} onClick={() => void act(() => renderFile("tex", true))}>Download LaTeX</button>
+              <button className={button} type="button" disabled={busy || dirty || overflow || !rendered.current || rendered.approved || !pdfPreview || detail.status !== "preliminary_approved"}
+                onClick={() => void act(() => change(draftPath + "/render/approve", "POST",
+                  { expected_version: detail.version, render_id: rendered.id }))}>Approve this rendered PDF</button>
+            </>}
+          </div>
+          {pdfPreview && <iframe title="Rendered resume PDF" src={pdfPreview} className="h-[38rem] w-full rounded-lg border" />}
+        </div>
         {!historical && <div className="flex flex-wrap gap-2 border-t pt-3">
           <button className={button} type="button" disabled={busy || dirty || blocked}
             onClick={() => void act(() => review("approve", { [detail.id]: detail.version }))}>Approve this content version</button>
@@ -306,7 +364,7 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
       </div>}
       <button className={button} disabled={busy || dirty} type="button" onClick={() => {
         setSpace(null); setDetail(null); setToken(""); setBatch({}); setValues({}); setCareerEdit(""); setCareerPick(""); setJob("");
-        setPreview(null); setRewrite(null); setWorkflowId(""); setMessage(""); rewriteKey.current = null;
+        setPreview(null); setPdfPreview(null); setRewrite(null); setWorkflowId(""); setMessage(""); rewriteKey.current = null;
       }}>Lock resume preparation</button>
     </div>}
     <p className="profile-message mt-3" role="status">{busy ? "Working…" : message}</p>

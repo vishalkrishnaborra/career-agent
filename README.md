@@ -6,7 +6,7 @@ FRIDAY (`career-agent`) is a personal-first project for career research and appl
 
 ## Status
 
-**M4.2 — Job-specific resume tailoring and preliminary content review.**
+**M4.3 — Isolated LaTeX rendering and PDF review.**
 
 The local app supports encrypted profile details, document review, a professional knowledge base, and guided onboarding. The dashboard includes public job-board discovery, manual listings, specialist workflows, provider settings, approvals, and execution history. Model generation is off by default.
 
@@ -130,9 +130,23 @@ In **Jobs → Preparation queue**, select **Prepare resume**. Open **Resume prep
 
 Use the confirmed wording choices or edit and save a new version. Unsupported manual wording is flagged. Confirm new facts in the Knowledge Base and regenerate to add grounded wording. A draft pins the original locked template version and retains earlier resume versions. **Preview saved LaTeX** shows the composed source using that template.
 
-Review and approve or reject one exact content version, or mark individually reviewed versions for batch review. A stale or unsupported version blocks the entire approval batch. Edits, regeneration, and applying a rewrite each create a pending version. Approval remains preliminary until rendered PDF validation. The Blueprint records separate future application authorization and the option to review both scopes together after document review.
+Review and approve or reject one exact content version, or mark individually reviewed versions for batch review. A stale or unsupported version blocks the entire approval batch. Edits, regeneration, and applying a rewrite each create a pending version. Content review precedes PDF approval. The Blueprint records separate future application authorization and the option to review both scopes together after document review.
 
 Optional **Ollama wording review** uses the existing local provider gateway and exact workflow approval. Review the proposed input, approve and resume the workflow, then apply its result to the same resume version. The model chooses from quoted or mechanically formatted evidence-backed options, and the server validates the selected indices. Job description prose, template source, and private vault fields stay outside that model input. Templates, profiles, drafts and content reviews remain local. Deterministic tailoring works without a provider.
+
+### Compile and approve a PDF
+
+On a machine with a local Linux Docker engine and BuildKit, build the compiler image from the compiler definition alone:
+
+```powershell
+Get-Content -Raw config/resume-compiler.Dockerfile | docker build -t friday-resume-compiler:1 -
+$env:FRIDAY_TEST_COMPILER = "1"
+.\.venv\Scripts\python.exe -m pytest -q tests/test_resume_compiler.py
+```
+
+The image installs Debian's recommended LaTeX packages and Latin Modern fonts at build time. The default covers standard article templates with geometry, colour, and common typography packages. Templates using additional classes, fonts, or packages need an explicitly provisioned image. FRIDAY uses the local Docker socket and requires the prebuilt image, Linux seccomp, and container resource limits. Each render uses the original locked template and escaped values, with a read-only container, no network or host mounts, and a temporary in-memory work directory. Shell escapes and on-demand package downloads are disabled.
+
+Use **Compile PDF**, **Preview PDF**, and **Approve this rendered PDF** after content review. Download the exact PDF or LaTeX used for that render. The review displays the actual page count. If text exceeds the page limit or a LaTeX box, choose shorter confirmed wording or omit a slot, save a new version, and compile again. FRIDAY preserves the locked formatting and leaves all content changes for explicit review. A new render, draft edit, or template revision invalidates prior rendered approval. Rendered documents remain in the encrypted local vault. Downloaded copies are ordinary files in the selected folder.
 
 ## Workflows
 
