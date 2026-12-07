@@ -25,6 +25,7 @@
 | M4.2 — Intelligent resume tailoring and approval | Completed |
 | M4.3 — LaTeX compilation and PDF generation | Completed |
 | M4.4 — Resume validation, comparison and version management | Completed |
+| M4.5 — Resume tailoring agent and workflow integration | Completed |
 
 ## M0.5 verified results
 
@@ -190,5 +191,13 @@
 - All 164 backend tests passed with real compilation enabled in the existing Debian WSL 2 and Docker environment. Frontend type checking, production build, and `pip check` passed. The npm production dependency audit reported zero vulnerabilities. No dependencies were added.
 - Production Chrome verified both PDF previews, grouped history, the estimated fit label, batch approval, section movement, historical comparison, restoration, and confirmed deletion. Live HTTP and integration tests verified authorization, no-store responses, CORS, rollback of an invalid batch, and rejection of stale or mismatched approved-document requests. The security review covered bounded PDF extraction, encrypted artifacts, and approval scope.
 - The validation servers were stopped and the Debian test data and confirmed standalone test files were removed. Windows policy blocked recursive cleanup of synthetic fixture and temporary browser-profile directories.
+
+## M4.5 verified results
+
+- The supervisor accepts local preparation commands for selected or shortlisted jobs. It snapshots the job, career profile, and approved template revision. The Job Evaluation Agent checks each target before the Resume Tailoring Agent saves and compiles documents. Execution uses the existing approval, tool limits, emergency stop, audit, and workflow checkpoints. Queues support up to six jobs, isolated failures, cancellation, and resumption from saved progress.
+- Preparation reuses documents for the same scope. A consolidated report shows target and template information, missing qualifications, preparation errors, and current resume and cover letter review status. Cover letters use confirmed evidence, an editable versioned draft, and a fixed one-page PDF format. Changes and recompilation require fresh review. Individual and atomic batch decisions bind exact versions and renders. The protected resume and cover letter interfaces expose only current exact approvals.
+- All 167 backend tests passed with real compilation enabled in the existing Debian WSL 2 and Docker environment. A real batch isolated an overflowing resume and continued preparing the next job. Tests verified repeat-run reuse, pause and restart recovery, cancellation, approval rollback, stale and mismatched document rejection, and rejection of unsupported cover letter wording.
+- Frontend type checking, production build, and `pip check` passed. The npm production dependency audit reported zero vulnerabilities. Production Chrome verified a natural-language batch, scoped execution approval, both PDF previews, resume approval, two-letter batch approval, report refresh, and regeneration invalidation. Live HTTP verified authorization, no-store responses, encrypted artifact storage, and exact PDF retrieval.
+- Preparation and cover letter generation use no model requests. Optional resume wording review continues through the separately approved local Ollama workflow. No dependencies were added. Validation servers were stopped and the previously launched inspection servers stayed running.
 
 This file records milestone status only; it does not define requirements for pending work.

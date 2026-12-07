@@ -39,6 +39,7 @@ token*.json
 *.odt
 *.rtf
 *.tex
+!/config/templates/cover-letter.tex
 !/config/templates/synthetic-resume.tex
 
 # Browser profiles, sessions, and authentication state

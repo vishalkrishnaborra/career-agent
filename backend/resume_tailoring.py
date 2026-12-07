@@ -395,6 +395,15 @@ class TailoringStore:
                         approved_at TEXT NOT NULL, PRIMARY KEY(draft_id, version),
                         FOREIGN KEY(draft_id, version) REFERENCES draft_renders(draft_id, version) ON DELETE CASCADE
                     );
+                    CREATE TABLE IF NOT EXISTS cover_letters (
+                        draft_id TEXT PRIMARY KEY REFERENCES drafts(id), version INTEGER NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS cover_letter_versions (
+                        draft_id TEXT NOT NULL REFERENCES cover_letters(draft_id), version INTEGER NOT NULL,
+                        content BLOB NOT NULL, render_id TEXT, template_revision TEXT, pdf BLOB,
+                        approval TEXT, rejected INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(draft_id, version)
+                    );
                 """)
                 db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                 with db:
@@ -469,17 +478,42 @@ class TailoringStore:
         job = self.workspace.jobs.get(str(job_id))
         return _generate(job.details, career, template, self.workspace.matching, self.knowledge)
 
+    def configured_careers(self):
+        with self._db() as db:
+            return [self._career(db, row["id"]) for row in db.execute("SELECT id FROM careers ORDER BY rowid")]
+
+    def configured_template(self, career: CareerView):
+        template_id = career.template_id or next((item.id for item in self.templates.list() if item.is_default), None)
+        if template_id is None:
+            raise TemplateError(409, "Select a locked template in the career profile or set a locked default.")
+        template = self.templates.get(template_id)
+        if not template.locked or template.status != "ready" or set(career.slots) - set(template.inspection["slots"]):
+            raise TemplateError(409, "Select a locked, validated template with the configured slots.")
+        return template
+
+    def prepare_draft(self, identifier, job_id, career, template, digest, guard):
+        with self._db() as db:
+            prior = db.execute("SELECT version FROM drafts WHERE id = ?", (str(identifier),)).fetchone()
+        if prior:
+            return prior["version"]
+        content = self._generated(job_id, career, template)
+        if content.job_digest != digest:
+            raise TemplateError(409, "The target listing changed.")
+        guard()
+        with self._db(write=True) as db:
+            guard()
+            inserted = db.execute("INSERT OR IGNORE INTO drafts VALUES (?, ?, ?, ?, ?, 1)",
+                                  (str(identifier), str(job_id), str(career.id), str(template.id), template.version))
+            if inserted.rowcount:
+                self._append(db, identifier, 1, content)
+            return self._draft(db, identifier)["version"]
+
     def create(self, request: StartDraft):
         if not self.workspace.jobs.is_shortlisted(str(request.job_id)):
             raise TemplateError(409, "Shortlist the job before starting a resume.")
         with self._db() as db:
             career = self._career(db, request.career_id)
-        template_id = career.template_id or next((item.id for item in self.templates.list() if item.is_default), None)
-        if template_id is None:
-            raise TemplateError(409, "Select a locked template in the career profile or set a locked default.")
-        template = self.templates.get(template_id)
-        if not template.locked or template.status != "ready":
-            raise TemplateError(409, "Lock a validated template before creating a resume.")
+        template = self.configured_template(career)
         content = self._generated(request.job_id, career, template)
         identifier = uuid4()
         with self._db(write=True) as db:
@@ -674,16 +708,24 @@ class TailoringStore:
         return (f"friday:render:{row['id']}:{row['job_id']}:{row['template_id']}:{row['template_version']}:"
                 f"{version}:{render_id}:{pages}:{page_limit}").encode()
 
-    def render(self, identifier: UUID, guard: VersionGuard):
+    def render(self, identifier: UUID, guard: VersionGuard, *, permit=None, reuse=False):
         with self._db() as db:
             row = self._draft(db, identifier, guard.expected_version)
+            existing = reuse and db.execute("SELECT 1 FROM draft_renders WHERE draft_id = ? AND version = ?",
+                                            (row["id"], row["version"])).fetchone()
+        if existing:
+            return self.detail(identifier)
         self._require_current_template(row)
         preview = self.preview(identifier, guard.expected_version)
         source = preview["source"].encode("utf-8")
+        if permit:
+            permit()
         pdf = compile_latex(source)
         pages = validate_pdf(pdf)
         render_id = str(uuid4())
         with self._db(write=True) as db:
+            if permit:
+                permit()
             row = self._draft(db, identifier, guard.expected_version)
             self._require_current_template(row)
             binding = self._render_binding(row, guard.expected_version, render_id, pages, preview["page_limit"])

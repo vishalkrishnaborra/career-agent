@@ -19,6 +19,7 @@ from backend.job_models import JobError, OpportunityRunResult, SourceOutcome
 from backend.jobs import JobDiscovery
 from backend.job_workspace import JobWorkspace
 from backend.resume_tailoring import RewriteResult, TailoringStore
+from backend.resume_preparation import Preparation, PreparationProgress
 from backend.resume_templates import TemplateError
 from backend.routing import ModelRouter, RoutePermit, RoutingPaused
 from backend.specialist_tools import ToolRegistry
@@ -39,6 +40,7 @@ from backend.workflow_store import (
 _EXECUTION_SECONDS = 10
 _ATTEMPT_SECONDS = 2
 _DISCOVERY_SECONDS = 115
+_PREPARATION_SECONDS = 340
 
 
 class _Result(BaseModel):
@@ -77,6 +79,7 @@ class WorkflowEngine:
         self._discovery = discovery
         self._workspace = workspace
         self._tailoring = tailoring
+        self.preparation = Preparation(tailoring) if tailoring is not None else None
         self._tasks: dict[str, asyncio.Task[None]] = {}
 
         graph = StateGraph(_GraphState, context_schema=_Run)
@@ -124,16 +127,19 @@ class WorkflowEngine:
         if not self.store.needs_review(policy, state) or self.store.approval(state.id):
             return None
         model, configuration = self._provider_configuration(state.model_provider) if state.model_provider else (None, None)
-        kind = "model_generation" if state.model_provider else "local_compute" if state.context else "workspace_read"
+        kind = ("local_preparation" if state.preparation else "model_generation" if state.model_provider else
+                "local_compute" if state.context else "workspace_read")
         agents = state.plan.delegates if state.plan else []
         return self._checkpoint(state, owner, preview=ActionPreview(
             kind=kind, objective=state.objective, agents=agents,
             tools=planned_tools(agents, bool(state.plan and state.plan.job_catalogue), bool(state.plan and state.plan.job_matching),
-                                discovery_refresh=bool(state.discovery.source_ids) if state.discovery is not None else None),
+                                discovery_refresh=bool(state.discovery.source_ids) if state.discovery is not None else None,
+                                preparation=state.preparation is not None),
             values=state.context, provider=state.model_provider, model=model,
             job_id=state.job_id, input_digest=state.input_digest,
             discovery=state.discovery,
             resume=state.resume,
+            preparation=state.preparation_targets if state.preparation else None,
         ), configuration=configuration)
 
     async def _plan(self, data: _GraphState, runtime: Runtime[_Run]) -> _GraphState:
@@ -151,8 +157,12 @@ class WorkflowEngine:
             if not self._tailoring:
                 raise WorkflowError(409, "Resume rewriting is unavailable.")
             state.input_digest = self._tailoring.rewrite_input(state.resume).digest()
+        if state.preparation is not None:
+            if not self.preparation:
+                raise WorkflowError(409, "Document preparation is unavailable.")
+            state.preparation_targets = self.preparation.plan(state.preparation)
         state.plan = WorkflowPlan(
-            operation=state.objective, item_count=len(state.context),
+            operation=state.objective, item_count=len(state.preparation_targets) if state.preparation else len(state.context),
             delegates=delegates, job_catalogue="job_discovery" in delegates,
             job_matching=True if self._tools and self._tools.has_matching and "job_evaluation" in delegates else None,
         )
@@ -168,7 +178,8 @@ class WorkflowEngine:
         owner = runtime.context.owner
         plan = state.plan
         if (
-            plan is None or plan.item_count != len(state.context) or plan.operation != state.objective
+            plan is None or plan.item_count != (len(state.preparation_targets) if state.preparation else len(state.context))
+            or plan.operation != state.objective
             or plan.delegates != select_specialists(state.objective)
         ):
             state.add_issue("invalid_result")
@@ -178,6 +189,11 @@ class WorkflowEngine:
             return review
         self.store.authorize(state.id, owner)
         policy, _ = self.store.policy()
+        if state.preparation is not None:
+            if not state.attempts:
+                state.attempts = 1
+                self._checkpoint(state, owner)
+            return await self._execute_preparation(state, owner)
         if state.attempts >= policy.max_attempts:
             state.add_issue("attempt_limit")
             self._finish(state, "failed")
@@ -383,6 +399,73 @@ class WorkflowEngine:
         self._advance(state, "validation")
         return self._checkpoint(state, owner)
 
+    async def _execute_preparation(self, state, owner):
+        if not self.preparation:
+            raise WorkflowError(409, "Document preparation is unavailable.")
+        if [target.job_id for target in state.preparation_targets] != state.preparation.job_ids:
+            raise WorkflowError(409, "The planned jobs differ from the preparation selection.")
+        progress = {item.job_id: item for item in state.preparation_progress}
+
+        def authorize():
+            self.store.authorize(state.id, owner)
+
+        def start(item, agent, tool):
+            self.store.authorize(state.id, owner, preparation_key=f"{item.job_id}:{tool}", event=AuditEvent(
+                event="tool_started", workflow_id=state.id, agent=agent, tool=tool,
+            ))
+
+        def finished(agent, tool, ok):
+            authorize()
+            self.store.append_event(AuditEvent(event="tool_finished", workflow_id=state.id, agent=agent, tool=tool,
+                                               tool_status="succeeded" if ok else "failed"))
+
+        for target in state.preparation_targets:
+            authorize()
+            item = progress.get(target.job_id)
+            if item is None:
+                item = PreparationProgress(job_id=target.job_id)
+                state.preparation_progress.append(item)
+            if item.phase == "complete":
+                continue
+            if target.issue:
+                item.issues.append(target.issue)
+                item.phase = "complete"
+                self._checkpoint(state, owner)
+                continue
+            if item.phase == "evaluating":
+                self._checkpoint(state, owner)
+                start(item, "job_evaluation", "evaluate_preparation_job")
+                try:
+                    item.missing = await asyncio.to_thread(self.preparation.evaluate, target)
+                except (JobError, TemplateError):
+                    item.phase, item.issues = "complete", ["scope_changed"]
+                except Exception:
+                    item.phase, item.issues = "complete", ["evaluation_failed"]
+                else:
+                    item.phase = "evaluated"
+                finished("job_evaluation", "evaluate_preparation_job", not item.issues)
+                self._checkpoint(state, owner)
+            if item.phase == "complete":
+                continue
+            item.phase = "preparing"
+            self._checkpoint(state, owner)
+            start(item, "resume_tailoring", "prepare_job_documents")
+            try:
+                result = await asyncio.to_thread(self.preparation.prepare, target, item.model_copy(deep=True), authorize)
+            except WorkflowError:
+                raise
+            except (TemplateError, JobError):
+                item.issues = ["scope_changed"]
+            except Exception:
+                item.issues = ["resume_failed", "letter_failed"]
+            else:
+                item.draft_id, item.issues = result.draft_id, result.issues
+            item.phase = "complete"
+            finished("resume_tailoring", "prepare_job_documents", not item.issues)
+            self._checkpoint(state, owner)
+        self._advance(state, "validation")
+        return self._checkpoint(state, owner)
+
     @staticmethod
     def _retry_or_finish(state: WorkflowState, code: ErrorCode, max_attempts: int) -> None:
         state.add_issue(code)
@@ -392,7 +475,10 @@ class WorkflowEngine:
     async def _validate(self, data: _GraphState, runtime: Runtime[_Run]) -> _GraphState:
         state = WorkflowState.model_validate(data["workflow"])
         assigned = select_specialists(state.objective)
-        if state.discovery is not None:
+        if state.preparation is not None:
+            valid = ([item.job_id for item in state.preparation_progress] == state.preparation.job_ids and
+                     all(item.phase == "complete" for item in state.preparation_progress))
+        elif state.discovery is not None:
             valid = state.opportunities is not None and {item.source_id for item in state.source_outcomes} == set(state.discovery.source_ids)
         elif state.objective == "job_semantics":
             valid = state.semantic_result is not None
@@ -460,7 +546,9 @@ class WorkflowEngine:
     async def _run(self, state: WorkflowState, owner: str) -> None:
         try:
             with tracing_context(enabled=False):
-                async with asyncio.timeout(_DISCOVERY_SECONDS if state.discovery is not None else _EXECUTION_SECONDS):
+                deadline = (_PREPARATION_SECONDS if state.preparation is not None else
+                            _DISCOVERY_SECONDS if state.discovery is not None else _EXECUTION_SECONDS)
+                async with asyncio.timeout(deadline):
                     await self._graph.ainvoke(
                         {"workflow": state.model_dump(mode="json")},
                         config={"recursion_limit": 12, "callbacks": []},
@@ -472,7 +560,7 @@ class WorkflowEngine:
             self._settle(state.id, owner, "interrupted", "interrupted")
             raise
         except TimeoutError:
-            self._settle(state.id, owner, "timed_out", "deadline")
+            self._settle(state.id, owner, "interrupted" if state.preparation is not None else "timed_out", "deadline")
         except (WorkflowError, JobError, TemplateError):
             self._settle(state.id, owner, "failed", "permission_denied")
         except Exception:

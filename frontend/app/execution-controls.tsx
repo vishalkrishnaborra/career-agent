@@ -21,7 +21,7 @@ export type Approval = {
   revision: number;
   expires_at: string;
   preview: {
-    kind: "local_compute" | "workspace_read" | "model_generation";
+    kind: "local_compute" | "workspace_read" | "model_generation" | "local_preparation";
     objective: string;
     agents: string[];
     tools: string[];
@@ -31,6 +31,7 @@ export type Approval = {
     job_id?: string;
     input_digest?: string;
     resume?: { draft_id: string; version: number };
+    preparation?: { job_id: string; career_id: string | null; template_version: number | null; issue: string | null }[];
     discovery?: { source_ids: string[]; search: { query: string; location: string; company: string } };
   };
 };
@@ -87,7 +88,9 @@ function ApprovalPreview({ approval, busy, decide, reviewScope }: {
     <article className="space-y-2 rounded-lg border p-3">
       <h4 className="font-medium capitalize">{readable(preview.kind)} · {approval.status}</h4>
       <p className="supporting-text">Workflow {approval.workflow_id.slice(0, 8)} · Revision {approval.revision} · Expires {new Date(approval.expires_at).toLocaleString()}</p>
-      {preview.agents.length > 0 && <p>{preview.agents.map(readable).join(", ")} can read {preview.tools.map(readable).join(", ")}.</p>}
+      {preview.agents.length > 0 && <p>{preview.agents.map(readable).join(", ")} will use {preview.tools.map(readable).join(", ")}.</p>}
+      {preview.preparation && <p>Allow local document preparation for {preview.preparation.length} selected jobs.
+        Generated documents await separate review. <a className="underline" href="#workflows">See the preparation report for scope.</a></p>}
       {preview.discovery && <p>Review the search filters and selected sources in <a className="underline" href="#ranked-matches">Job discovery</a>.</p>}
       {preview.values.length > 0 && <p>Compute the {preview.objective} of [{preview.values.join(", ")}].{preview.provider && " Return the numeric value."}</p>}
       {preview.provider && <p>Destination {preview.provider} · Model {preview.model} · One zero-cost request. {resume
@@ -172,7 +175,7 @@ export default function ExecutionControls({ control, approvals, events, busy, sa
           <fieldset className="space-y-2" disabled={busy}>
             <legend className="sr-only">Execution policy</legend>
             <label className="block max-w-xs">Execution mode<select name="mode" className={input} defaultValue={policy.mode}><option value="manual">Manual</option><option value="assisted">Assisted</option><option value="autonomous">Autonomous</option></select></label>
-            <p className="supporting-text">Manual reviews every run. Assisted reviews workspace reads and model requests. Autonomous can run permitted local reads. Model requests always require approval.</p>
+            <p className="supporting-text">Manual reviews every run. Assisted reviews workspace reads and model requests. Autonomous can run permitted local reads. Document preparation and model requests always require approval.</p>
             <label className="profile-check"><input className="profile-checkbox" type="checkbox" name="workspace" defaultChecked={policy.allow_workspace_reads} />Allow local workspace summaries</label>
             <label className="profile-check"><input className="profile-checkbox" type="checkbox" name="models" defaultChecked={policy.allow_model_generation} />Allow approved model samples</label>
             <label className="profile-check"><input className="profile-checkbox" type="checkbox" name="cloud" defaultChecked={policy.allow_cloud_samples} />Allow approved public samples on OpenRouter</label>

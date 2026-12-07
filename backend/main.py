@@ -75,6 +75,8 @@ from backend.resume_tailoring import (
     CareerConfig, CareerEdit, DeleteVersion, DraftScope, EditDraft, RenderDecision, RenderReview,
     RenderScope, ReviewRequest, StartDraft, TailoringStore, VersionOperation,
 )
+from backend.cover_letters import LetterEdit
+from backend.resume_preparation import PreparationCommand
 
 
 class AISettingsUpdate(BaseModel):
@@ -165,6 +167,7 @@ def create_app(
     app.state.job_discovery = discovery
     app.state.model_gateway = router
     app.state.workflows = workflows
+    preparation_service = workflows.preparation
     configured_token = (
         local_auth_token
         if local_auth_token is not None
@@ -408,6 +411,40 @@ def create_app(
         scope = RenderDecision(draft_id=draft_id, version=version, render_id=render_id)
         return Response(tailoring.approved_document(job_id, scope), media_type="application/pdf",
                         headers={"Content-Disposition": 'attachment; filename="approved-resume.pdf"',
+                                 "X-Content-Type-Options": "nosniff"})
+
+    @preparation.get("/drafts/{draft_id}/letter")
+    def cover_letter(draft_id: UUID):
+        return preparation_service.letters.detail(draft_id)
+
+    @preparation.put("/drafts/{draft_id}/letter")
+    async def edit_cover_letter(draft_id: UUID, request: Request):
+        return await run_in_threadpool(preparation_service.letters.edit, draft_id, await _body(request, LetterEdit))
+
+    @preparation.post("/drafts/{draft_id}/letter/regenerate")
+    async def regenerate_cover_letter(draft_id: UUID, request: Request):
+        return await run_in_threadpool(preparation_service.letters.edit, draft_id,
+                                       await _body(request, VersionGuard), regenerate=True)
+
+    @preparation.post("/drafts/{draft_id}/letter/render")
+    async def render_cover_letter(draft_id: UUID, request: Request):
+        return await run_in_threadpool(preparation_service.letters.render, draft_id, await _body(request, VersionGuard))
+
+    @preparation.post("/letter-review")
+    async def review_cover_letters(request: Request):
+        return await run_in_threadpool(preparation_service.letters.review, await _body(request, RenderReview))
+
+    @preparation.get("/drafts/{draft_id}/letter/{render_id}")
+    def cover_letter_pdf(draft_id: UUID, render_id: UUID, version: int = Query(ge=1, le=2_000_000_000)):
+        return Response(preparation_service.letters.file(RenderDecision(draft_id=draft_id, version=version, render_id=render_id)),
+                        media_type="application/pdf", headers={"X-Content-Type-Options": "nosniff"})
+
+    @preparation.get("/approved-cover-letters/{job_id}/{draft_id}/{version}/{render_id}")
+    def approved_cover_letter(job_id: UUID, draft_id: UUID, version: Annotated[int, PathParameter(ge=1, le=2_000_000_000)],
+                              render_id: UUID):
+        scope = RenderDecision(draft_id=draft_id, version=version, render_id=render_id)
+        return Response(preparation_service.letters.file(scope, approved_job=job_id), media_type="application/pdf",
+                        headers={"Content-Disposition": 'attachment; filename="approved-cover-letter.pdf"',
                                  "X-Content-Type-Options": "nosniff"})
 
     @preparation.get("/drafts/{draft_id}/renders/{render_id}/{kind}")
@@ -756,6 +793,19 @@ def create_app(
     @workflow.get("")
     async def list_workflows() -> list[WorkflowState]:
         return workflows.store.recent()
+
+    @workflow.post("/prepare", status_code=202)
+    async def start_preparation(request: Request):
+        command = await _body(request, PreparationCommand)
+        scope = await run_in_threadpool(preparation_service.command_scope, command)
+        return workflows.start(WorkflowStart(objective="prepare_documents", request_id=command.request_id, preparation=scope))
+
+    @workflow.get("/{workflow_id}/preparation")
+    def preparation_report(workflow_id: UUID):
+        state = workflows.store.get(str(workflow_id))
+        if state.preparation is None:
+            raise WorkflowError(404, "Preparation queue not found.")
+        return {"status": state.status, "jobs": preparation_service.report(state.preparation_targets, state.preparation_progress)}
 
     @workflow.post("", status_code=202)
     async def start_workflow(payload: WorkflowStart) -> WorkflowState:

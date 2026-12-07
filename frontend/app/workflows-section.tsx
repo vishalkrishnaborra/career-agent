@@ -47,7 +47,7 @@ const agentLabels = {
   career_intelligence: "Career Intelligence Agent",
 };
 type Agent = keyof typeof agentLabels;
-const objectiveLabels = { career_review: "Career review", ...agentLabels, sum: "Sum", maximum: "Maximum", job_semantics: "Job skill review", discover_opportunities: "Opportunity discovery", resume_rewrite: "Resume wording review" };
+const objectiveLabels = { career_review: "Career review", ...agentLabels, sum: "Sum", maximum: "Maximum", job_semantics: "Job skill review", discover_opportunities: "Opportunity discovery", resume_rewrite: "Resume wording review", prepare_documents: "Document preparation" };
 const deferredLabels = {
   job_search: "Finding live job listings",
   scheduled_discovery: "Refreshing boards on a schedule",
@@ -65,6 +65,8 @@ const toolLabels = {
   job_matching: "Local job matching",
   refresh_job_source: "Refresh job source",
   rank_opportunities: "Rank opportunities",
+  evaluate_preparation_job: "Evaluate target job",
+  prepare_job_documents: "Prepare and validate documents",
 };
 const toolStatuses = {
   succeeded: "Completed",
@@ -103,6 +105,26 @@ type Workflow = {
   errors: { code: string; at: string }[];
   specialist_reports: Report[];
   specialist_summary: { agents: number; successful_tools: number; unsuccessful_tools: number } | null;
+  updated_at: string;
+};
+
+type TargetJob = { id: string; title: string | null; company: string | null };
+type PreparationOptions = { careers: { id: string; name: string }[]; shortlisted: TargetJob[] };
+type PreparedDocument = { version: number; status: string; render_id: string | null; issues?: string[] };
+type PreparationRow = {
+  job_id: string; title: string | null; company: string | null; phase: string; draft_id: string | null;
+  issues: string[]; missing: number; missing_information: string[];
+  resume: PreparedDocument | null; letter: PreparedDocument | null;
+  career: string | null; career_version: number | null; template: string | null; template_version: number | null;
+};
+const preparationIssues: Record<string, string> = {
+  job_unavailable: "Target job unavailable", career_required: "Choose a career profile",
+  template_required: "Select a locked template", scope_changed: "The approved job, career profile, or template changed",
+  evaluation_failed: "Job evaluation failed",
+  resume_failed: "Resume preparation failed", resume_validation: "Review the resume PDF validation",
+  letter_failed: "Cover letter preparation failed", letter_validation: "Review the cover letter validation",
+  target_information: "Job title or company required", confirmed_evidence: "Confirmed evidence required",
+  unsupported_wording: "Unsupported wording", listing_changed: "Target listing changed", stale_evidence: "Evidence changed",
 };
 
 const sample = [3, 7, -2];
@@ -176,10 +198,39 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [history, setHistory] = useState<Audit[]>([]);
   const [modelProvider, setModelProvider] = useState("");
+  const [command, setCommand] = useState("Prepare resumes for shortlisted jobs");
+  const [options, setOptions] = useState<PreparationOptions | null>(null);
+  const [pickedJobs, setPickedJobs] = useState<string[]>([]);
+  const [incomingJobs, setIncomingJobs] = useState<TargetJob[]>([]);
+  const [careerId, setCareerId] = useState("");
+  const [report, setReport] = useState<{ id: string; jobs: PreparationRow[] } | null>(null);
   const requestId = useRef<{ body: string; id: string } | null>(null);
   const selected = runs?.find((run) => run.id === selectedId) ?? runs?.[0];
+  const reportId = selected?.objective === "prepare_documents" ? selected.id : null;
+  const reportUpdated = reportId ? selected?.updated_at : null;
   const running = runs?.some((run) => run.status === "running") ?? false;
   const sampleObjective = objective === "sum" || objective === "maximum";
+
+  useEffect(() => {
+    function selectJob(event: Event) {
+      const jobs = (event as CustomEvent<TargetJob[]>).detail;
+      if (!jobs?.length) return;
+      setIncomingJobs(jobs);
+      setPickedJobs(jobs.map((job) => job.id));
+      setCommand("Prepare documents for selected jobs");
+    }
+    window.addEventListener("friday:queue-preparation", selectJob);
+    return () => window.removeEventListener("friday:queue-preparation", selectJob);
+  }, []);
+
+  useEffect(() => {
+    if (!reportId || !reportUpdated) return;
+    const controller = new AbortController();
+    void workflowRequest(backendUrl, token, `/${reportId}/preparation`, "GET", undefined, controller.signal)
+      .then((data) => { if (!controller.signal.aborted) setReport({ id: reportId, jobs: data.jobs }); })
+      .catch(() => { if (!controller.signal.aborted) setMessage("The preparation report could not be loaded."); });
+    return () => controller.abort();
+  }, [backendUrl, token, reportId, reportUpdated]);
 
   function applySnapshot(snapshot: Awaited<ReturnType<typeof workflowSnapshot>>) {
     setRuns(snapshot.runs);
@@ -231,6 +282,23 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
     await refresh();
   }
 
+  async function loadOptions() {
+    const response = await fetch(backendUrl + "/api/tailoring", {
+      cache: "no-store", headers: { Authorization: "Bearer " + token.trim() },
+    });
+    if (!response.ok) throw new Error("The preparation selection could not be loaded.");
+    setOptions(await response.json());
+  }
+
+  async function submitPreparation() {
+    const body = { command, job_ids: pickedJobs, career_id: careerId || null };
+    const fingerprint = JSON.stringify(body);
+    const id = requestId.current?.body === fingerprint ? requestId.current.id : crypto.randomUUID();
+    requestId.current = { body: fingerprint, id };
+    await change("/prepare", { ...body, request_id: id });
+    requestId.current = null;
+  }
+
   function lock() {
     setRuns(null);
     setToken("");
@@ -240,6 +308,11 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
     setApprovals([]);
     setHistory([]);
     setModelProvider("");
+    setOptions(null);
+    setReport(null);
+    setPickedJobs([]);
+    setIncomingJobs([]);
+    setCareerId("");
     requestId.current = null;
   }
 
@@ -257,6 +330,36 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
         </form>
       ) : (
         <div className="mt-4 space-y-5">
+          <form className="space-y-3 border-b pb-4" onSubmit={(event) => { event.preventDefault(); void run(submitPreparation); }}>
+            <label className="profile-field block max-w-xl">Preparation command
+              <input className="profile-input mt-1 w-full rounded-lg border p-2" value={command} maxLength={200}
+                required disabled={busy} onChange={(event) => setCommand(event.target.value)} />
+            </label>
+            <p className="supporting-text">Use the shortlist or select up to six jobs. Review the job and template scope before running.</p>
+            <div className="flex flex-wrap gap-2">
+              <button className={button} type="button" disabled={busy} onClick={() => void run(loadOptions)}>Load jobs and career profiles</button>
+              <button className={button} type="submit" disabled={busy || running || control?.emergency_stop}>Plan document preparation</button>
+            </div>
+            {(options || incomingJobs.length > 0) && <label className="profile-field block max-w-xl">Selected jobs
+              <select className="profile-input mt-1 w-full rounded-lg border p-2" multiple size={Math.min(6, Math.max(2, (options?.shortlisted.length ?? 0) + 1))}
+                value={pickedJobs} disabled={busy} onChange={(event) => {
+                  const selection = Array.from(event.target.selectedOptions, (option) => option.value);
+                  setPickedJobs(selection);
+                  setCommand(selection.length ? "Prepare documents for selected jobs" : "Prepare resumes for shortlisted jobs");
+                }}>
+                {incomingJobs.filter((job) => !options?.shortlisted.some((item) => item.id === job.id)).map((job) =>
+                  <option key={job.id} value={job.id}>{job.title ?? "Selected job"} · {job.company ?? "Unknown employer"}</option>)}
+                {options?.shortlisted.map((job) => <option key={job.id} value={job.id}>{job.title ?? "Untitled job"} · {job.company ?? "Unknown employer"}</option>)}
+              </select>
+            </label>}
+            {options && <label className="profile-field block max-w-xl">Career profile for this batch
+              <select className="profile-input mt-1 w-full rounded-lg border p-2" value={careerId} disabled={busy}
+                onChange={(event) => setCareerId(event.target.value)}>
+                <option value="">Match each job to a career profile</option>
+                {options.careers.map((career) => <option key={career.id} value={career.id}>{career.name}</option>)}
+              </select>
+            </label>}
+          </form>
           <form className="space-y-3" onSubmit={(event) => {
             event.preventDefault();
             const body = {
@@ -321,6 +424,29 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
                 ? `Skill review for job ${selected.job_id.slice(0, 8)}`
                 : `Plan ${objectiveLabels[selected.plan.operation]} over ${selected.plan.item_count} values`}</p>}
               <p className="supporting-text">Execution attempts {selected.attempts}</p>
+              {report && report.id === reportId && <div className="space-y-2">
+                <h3 className="font-medium">Preparation report</h3>
+                <button className={button} type="button" disabled={busy} onClick={() => void run(async () => {
+                  const data = await workflowRequest(backendUrl, token, `/${selected.id}/preparation`);
+                  setReport({ id: selected.id, jobs: data.jobs });
+                })}>Refresh document status</button>
+                <ul className="space-y-2">{report.jobs.map((job) => <li className="rounded-lg border p-3" key={job.job_id}>
+                  <p>{job.title ?? "Target job"} · {job.company ?? job.job_id.slice(0, 8)} · {job.phase}</p>
+                  {job.career && <p>Career profile {job.career} v{job.career_version}
+                    {job.template && ` · Template ${job.template} v${job.template_version}`}</p>}
+                  {job.resume && <p>Resume v{job.resume.version} · {job.resume.status.replaceAll("_", " ")}
+                    {job.resume.render_id ? " · PDF ready" : " · PDF pending"}</p>}
+                  {job.letter && <p>Cover letter v{job.letter.version} · {job.letter.status}
+                    {job.letter.render_id ? " · PDF ready" : " · PDF pending"}</p>}
+                  {job.missing_information.length > 0
+                    ? <p>Missing qualifications · {job.missing_information.join(", ")}</p>
+                    : job.missing > 0 && <p>{job.missing} qualifications need review.</p>}
+                  {[...new Set([...job.issues, ...(job.letter?.issues ?? [])])].map((issue) =>
+                    <p className="supporting-text" key={issue}>{preparationIssues[issue] ?? issue}</p>)}
+                  {job.draft_id && <a className="underline" href="#resume-tailoring" onClick={() =>
+                    window.dispatchEvent(new CustomEvent("friday:open-prepared-draft", { detail: job.draft_id }))}>Open prepared documents</a>}
+                </li>)}</ul>
+              </div>}
               {selected.status === "completed" && selected.result !== null && <p>Result <strong>{selected.result}</strong></p>}
               {selected.status === "completed" && selected.semantic_result && <p>{selected.semantic_result.pairs.length} possible skill equivalents. View them in <a className="underline" href="#ranked-matches">Job matching</a> using review ID {selected.id}.</p>}
               {selected.status === "completed" && selected.rewrite_result && <p>Reviewed wording can be applied in <a className="underline" href="#resume-tailoring">Resume preparation</a> using workflow ID {selected.id}.</p>}

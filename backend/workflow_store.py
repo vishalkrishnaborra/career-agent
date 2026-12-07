@@ -16,12 +16,15 @@ from backend.specialists import SpecialistReport, SpecialistSummary, planned_too
 from backend.job_matching import SemanticPairs
 from backend.job_models import DiscoveryScope, OpportunityRunResult, SourceOutcome
 from backend.resume_tailoring import DraftScope, RewriteResult
+from backend.resume_preparation import MAX_PREPARATIONS, PreparationProgress, PreparationScope, PreparationTarget
 
 from backend.execution import (
     ActionPreview, Approval, ApprovalDecision, AuditEvent, Destination, ErrorCode,
     ExecutionPolicy, Objective, Sample, Stage, Status, WorkflowError, WorkflowObjective,
     approval_row, initialize, log, now, read_policy, write_approval, write_policy,
 )
+
+PREPARATION_LEASE_SECONDS = 65
 
 
 class WorkflowStart(BaseModel):
@@ -35,9 +38,17 @@ class WorkflowStart(BaseModel):
     job_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     discovery: DiscoveryScope | None = Field(default=None, exclude_if=lambda value: value is None)
     resume: DraftScope | None = Field(default=None, exclude_if=lambda value: value is None)
+    preparation: PreparationScope | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def validate_context(self) -> WorkflowStart:
+        if self.objective == "prepare_documents":
+            if (self.preparation is None or self.values or self.job_id or self.discovery or self.resume
+                    or self.model_provider or self.request_id is None):
+                raise ValueError("Document preparation requires a local job selection and request ID.")
+            return self
+        if self.preparation is not None:
+            raise ValueError("Only document preparation accepts a preparation scope.")
         if self.objective == "resume_rewrite":
             if self.resume is None or self.values or self.job_id or self.discovery or self.model_provider != "ollama" or self.request_id is None:
                 raise ValueError("Resume rewriting requires a draft version, request ID, and local Ollama.")
@@ -100,6 +111,10 @@ class WorkflowState(BaseModel):
     active_source: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     source_outcomes: list[SourceOutcome] = Field(default_factory=list, max_length=4, exclude_if=lambda value: not value)
     opportunities: OpportunityRunResult | None = Field(default=None, exclude_if=lambda value: value is None)
+    preparation: PreparationScope | None = Field(default=None, exclude_if=lambda value: value is None)
+    preparation_targets: list[PreparationTarget] = Field(default_factory=list, max_length=MAX_PREPARATIONS, exclude_if=lambda value: not value)
+    preparation_progress: list[PreparationProgress] = Field(default_factory=list, max_length=MAX_PREPARATIONS, exclude_if=lambda value: not value)
+    preparation_tools: list[str] = Field(default_factory=list, max_length=2 * MAX_PREPARATIONS, exclude_if=lambda value: not value)
     result: int | None = None
     specialist_reports: list[SpecialistReport] = Field(default_factory=list, max_length=6)
     specialist_summary: SpecialistSummary | None = None
@@ -294,7 +309,7 @@ class WorkflowStore:
     @staticmethod
     def needs_review(policy: ExecutionPolicy, state: WorkflowState) -> bool:
         return (
-            state.model_provider is not None or policy.mode == "manual"
+            state.model_provider is not None or state.preparation is not None or policy.mode == "manual"
             or (policy.mode == "assisted" and not state.context)
         )
 
@@ -326,6 +341,7 @@ class WorkflowStore:
                     job_id=str(workflow.job_id) if workflow.job_id else None,
                     discovery=workflow.discovery,
                     resume=workflow.resume,
+                    preparation=workflow.preparation,
                 )
             if stopped:
                 raise WorkflowError(409, "Emergency stop is engaged.")
@@ -337,6 +353,8 @@ class WorkflowStore:
             state.retry_after = None
             owner = uuid4().hex
             lease = discovery_lease_seconds if state.discovery is not None and discovery_lease_seconds else lease_seconds
+            if state.preparation is not None:
+                lease = PREPARATION_LEASE_SECONDS
             self._save(db, state, owner, timestamp + lease)
             if isinstance(workflow, WorkflowStart) and workflow.request_id:
                 db.execute("INSERT INTO workflow_requests VALUES (?, ?, ?)",
@@ -353,6 +371,7 @@ class WorkflowStore:
                 return False
             previous = self._load(row)
             state.tool_calls = previous.tool_calls
+            state.preparation_tools = previous.preparation_tools
             entry = approval_row(db, state.id)
             if preview is not None and entry is None:
                 approval = Approval(workflow_id=state.id, preview=preview, expires_at=now() + timedelta(seconds=policy.approval_seconds))
@@ -368,7 +387,8 @@ class WorkflowStore:
                 state.status = "failed"
                 state.add_issue("delivery_uncertain")
                 state.finished_at = now()
-            self._save(db, state, owner, row["lease_until"])
+            lease_until = time.time() + PREPARATION_LEASE_SECONDS if state.preparation else row["lease_until"]
+            self._save(db, state, owner, lease_until)
             if previous.stage != state.stage or previous.status != state.status or previous.errors != state.errors:
                 issue = state.errors[-1].code if previous.errors != state.errors else None
                 self._audit_state(db, state, issue=issue)
@@ -426,7 +446,7 @@ class WorkflowStore:
             return approval
 
     def authorize(self, workflow_id: str, owner: str, *, provider=None, configuration=None,
-                  dispatch: bool = False, event: AuditEvent | None = None) -> None:
+                  dispatch: bool = False, event: AuditEvent | None = None, preparation_key: str | None = None) -> None:
         with self._connection(write=True) as db:
             row = self._find(db, workflow_id)
             policy, stopped = read_policy(db)
@@ -447,10 +467,12 @@ class WorkflowStore:
                     or preview.job_id != state.job_id or preview.input_digest != state.input_digest
                     or preview.discovery != state.discovery
                     or preview.resume != state.resume
+                    or preview.preparation != (state.preparation_targets if state.preparation else None)
                     or preview.agents != (state.plan.delegates if state.plan else [])
                     or preview.tools != planned_tools(
                         preview.agents, bool(state.plan and state.plan.job_catalogue), bool(state.plan and state.plan.job_matching),
                         discovery_refresh=bool(state.discovery.source_ids) if state.discovery is not None else None,
+                        preparation=state.preparation is not None,
                     )
                 ):
                     raise WorkflowError(409, "The workflow differs from its approved preview.")
@@ -460,9 +482,13 @@ class WorkflowStore:
                     self._approval_change(db, *entry, "dispatching")
             if event:
                 if event.event == "tool_started":
+                    if preparation_key in state.preparation_tools:
+                        return
                     if state.tool_calls >= policy.max_tools:
                         raise WorkflowError(403, "The workflow reached its tool execution limit.")
                     state.tool_calls += 1
+                    if preparation_key:
+                        state.preparation_tools.append(preparation_key)
                     self._save(db, state, owner, row["lease_until"])
                 log(db, event)
 

@@ -36,6 +36,17 @@ type Space = {
 };
 type Rewrite = { slots: string[]; wording: string[][]; keywords: string[] };
 type RenderSelection = { draft_id: string; version: number; render_id: string };
+type Letter = {
+  draft_id: string; version: number; text: string; status: string; render_id: string | null;
+  issues: string[]; unsupported_paragraphs: number[]; evidence: Record<string, Change["evidence"]>;
+};
+const letterIssues: Record<string, string> = {
+  target_information: "Keep the job-specific opening with the title and company.",
+  confirmed_evidence: "Include at least one confirmed statement.",
+  unsupported_wording: "Use the confirmed wording below for factual statements.",
+  listing_changed: "The listing changed. Prepare documents for the updated job.",
+  stale_evidence: "Confirmed evidence changed. Review the evidence and regenerate the draft.",
+};
 const button = "retry-button rounded-lg border px-4 py-2";
 const input = "profile-input mt-1 w-full rounded-lg border p-2";
 const statusLabel = { pending: "Awaiting content review", preliminary_approved: "Preliminary content approval", rejected: "Rejected" };
@@ -81,6 +92,11 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
   const [values, setValues] = useState<Record<string, string>>({});
   const [batch, setBatch] = useState<Record<string, number>>({});
   const [renderBatch, setRenderBatch] = useState<RenderSelection[]>([]);
+  const [letterBatch, setLetterBatch] = useState<RenderSelection[]>([]);
+  const [requestedDraft, setRequestedDraft] = useState("");
+  const [letter, setLetter] = useState<Letter | null>(null);
+  const [letterText, setLetterText] = useState("");
+  const [letterPdf, setLetterPdf] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [pdfPreview, setPdfPreview] = useState<string | null>(null);
   const [priorPdf, setPriorPdf] = useState<string | null>(null);
@@ -93,6 +109,7 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
   const career = space?.careers.find((item) => item.id === careerEdit);
   const historical = detail && detail.version !== detail.current_version;
   const dirty = detail?.changes.some((item) => item.after !== values[item.slot]) ?? false;
+  const letterDirty = !!letter && letter.text !== letterText;
   const draftPath = detail ? "/drafts/" + detail.id : "";
   const rendered = detail?.render;
   const draftGroups = new Map<string, Entry[]>();
@@ -108,14 +125,17 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
   useEffect(() => () => {
     if (priorPdf) URL.revokeObjectURL(priorPdf);
   }, [priorPdf]);
+  useEffect(() => () => {
+    if (letterPdf) URL.revokeObjectURL(letterPdf);
+  }, [letterPdf]);
 
   useEffect(() => {
-    function picked(event: Event) {
+    function prepared(event: Event) {
       const key = (event as CustomEvent<string>).detail;
-      if (/^[\da-f-]{36}$/i.test(key)) setJob(key);
+      if (/^[\da-f-]{36}$/i.test(key)) setRequestedDraft(key);
     }
-    window.addEventListener("friday:prepare-resume", picked);
-    return () => window.removeEventListener("friday:prepare-resume", picked);
+    window.addEventListener("friday:open-prepared-draft", prepared);
+    return () => window.removeEventListener("friday:open-prepared-draft", prepared);
   }, []);
 
   async function request<T>(path = "", method = "GET", body?: object, service = "tailoring"): Promise<T> {
@@ -148,6 +168,13 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
     setValues(Object.fromEntries(item?.changes.map((row) => [row.slot, row.after]) ?? []));
     setPreview(null); setRewrite(null); setWorkflowId(""); rewriteKey.current = null;
     setPdfPreview(null); setPriorPdf(null); setConfirmDeletion(false);
+    if (item?.id !== detail?.id || item?.version !== item?.current_version) showLetter(null);
+  }
+
+  function showLetter(item: Letter | null) {
+    setLetter(item);
+    setLetterText(item?.text ?? "");
+    setLetterPdf(null);
   }
 
   async function change(path: string, method = "GET", payload?: object) {
@@ -234,6 +261,20 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
     setMessage(decision === "approve" ? "Approved the selected PDFs." : "Rejected the selected PDFs.");
   }
 
+  async function changeLetter(path = "", method = "GET", payload?: object) {
+    showLetter(await request<Letter>(draftPath + "/letter" + path, method, payload));
+  }
+
+  async function reviewLetters(decision: "approve" | "reject", drafts: RenderSelection[]) {
+    await request("/letter-review", "POST", { decision, drafts });
+    setLetterBatch((current) => current.filter((item) => !drafts.some((scope) => scope.draft_id === item.draft_id)));
+    if (detail && drafts.some((scope) => scope.draft_id === detail.id)) await changeLetter();
+    setMessage(decision === "approve" ? "Approved the selected cover letters." : "Rejected the selected cover letters.");
+  }
+
+  const letterSelection = letter?.render_id
+    ? { draft_id: letter.draft_id, version: letter.version, render_id: letter.render_id } : null;
+
   function moveSection(index: number, offset: number) {
     if (!detail) return;
     const order = [...detail.layout.order];
@@ -248,6 +289,10 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
         onChange={(event) => setToken(event.target.value)} required disabled={busy} /></label>
       <button className={button} type="submit" disabled={busy}>Open resume preparation</button>
     </form> : <div className="mt-4 space-y-5">
+      {requestedDraft && <button className={button} type="button" disabled={busy || dirty || letterDirty} onClick={() => void act(async () => {
+        await change("/drafts/" + requestedDraft);
+        setRequestedDraft("");
+      })}>Load prepared documents</button>}
       <details className="space-y-3">
         <summary className="font-medium">Career profiles</summary>
         <label className="block max-w-md">Profile to edit<select className={input} value={careerEdit}
@@ -296,12 +341,12 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
         <button className={button} type="button" disabled={busy} onClick={() => void act(refresh)}>Refresh preparation queue</button>
       </form>
       {(draftOffset > 0 || space.more_drafts) && <div className="flex gap-2">
-        <button className={button} type="button" disabled={busy || dirty || draftOffset === 0}
+        <button className={button} type="button" disabled={busy || dirty || letterDirty || draftOffset === 0}
           onClick={() => void act(async () => { await refresh(draftOffset - 100); show(null); })}>Newer drafts</button>
-        <button className={button} type="button" disabled={busy || dirty || !space.more_drafts}
+        <button className={button} type="button" disabled={busy || dirty || letterDirty || !space.more_drafts}
           onClick={() => void act(async () => { await refresh(draftOffset + 100); show(null); })}>Older drafts</button>
       </div>}
-      <label className="block max-w-xl">Resume draft<select className={input} disabled={busy || dirty} value={detail?.id ?? ""} onChange={(event) => {
+      <label className="block max-w-xl">Resume draft<select className={input} disabled={busy || dirty || letterDirty} value={detail?.id ?? ""} onChange={(event) => {
         const id = event.target.value;
         if (id) void act(() => change("/drafts/" + id));
         else show(null);
@@ -318,13 +363,13 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
           <p>{detail.career_name} · Resume version {detail.version} · Pinned template version {detail.template_version}</p>
           <p className="supporting-text">{statusLabel[detail.status]} · Content review is preliminary until rendered validation.</p>
         </div>
-        <label>Version history<select className={input} disabled={busy || dirty} value={detail.version} onChange={(event) => {
+        <label>Version history<select className={input} disabled={busy || dirty || letterDirty} value={detail.version} onChange={(event) => {
           const version = event.target.value;
           void act(() => change(draftPath + "?version=" + version));
         }}>
           {detail.history.map((item) => <option key={item.version} value={item.version}>Version {item.version} · {new Date(item.created).toLocaleString()}</option>)}
         </select></label>
-        <label>Compare against<select className={input} disabled={busy || dirty} value={detail.against ?? ""} onChange={(event) => {
+        <label>Compare against<select className={input} disabled={busy || dirty || letterDirty} value={detail.against ?? ""} onChange={(event) => {
           const against = event.target.value;
           void act(() => change(draftPath + versionQuery + (against ? "&against=" + against : "")));
         }}>
@@ -493,6 +538,52 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
           <button className={button} type="button" disabled={busy || dirty || !workflowId.trim()}
             onClick={() => void act(() => change(draftPath + "/rewrite/" + encodeURIComponent(workflowId.trim()), "POST"))}>Apply reviewed wording as new version</button>
         </details>}
+        {!historical && <section className="space-y-3 border-t pt-3" aria-label="Cover letter">
+          <h4 className="font-medium">Cover letter</h4>
+          {!letter ? <button className={button} type="button" disabled={busy || dirty}
+            onClick={() => void act(() => changeLetter())}>Open cover letter</button> : <>
+            <p>Cover letter version {letter.version} · {letter.status}{letter.render_id ? " · PDF ready" : " · PDF pending"}</p>
+            {letter.issues.map((issue) => <p key={issue} role="alert">{letterIssues[issue] ?? issue}</p>)}
+            {letter.unsupported_paragraphs.length > 0 && <p>Review paragraphs {letter.unsupported_paragraphs.join(", ")}.</p>}
+            <label className="block">Cover letter draft
+              <textarea className={input} value={letterText} rows={10} maxLength={6000} disabled={busy}
+                onChange={(event) => { setLetterText(event.target.value); setLetterPdf(null); }} />
+            </label>
+            <details><summary>Confirmed statements and evidence</summary>
+              <ul className="list-disc pl-5">{Object.entries(letter.evidence).map(([statement, evidence]) => <li key={statement}>
+                <p>{statement}</p>
+                <ul>{evidence.map((ref) => <li className="supporting-text" key={ref.entry_id + ref.field}>
+                  {ref.quote} · Knowledge entry {ref.entry_id}
+                  {ref.sources.length > 0 && " · " + ref.sources.join(", ")}
+                </li>)}</ul>
+              </li>)}</ul>
+            </details>
+            <div className="flex flex-wrap gap-2">
+              <button className={button} type="button" disabled={busy || !letterDirty || !letterText.trim()} onClick={() =>
+                void act(() => changeLetter("", "PUT", { expected_version: letter.version, text: letterText }))}>Save cover letter version</button>
+              {letterDirty && <button className={button} type="button" disabled={busy} onClick={() => showLetter(letter)}>Discard cover letter edits</button>}
+              <button className={button} type="button" disabled={busy || letterDirty} onClick={() =>
+                void act(() => changeLetter("/regenerate", "POST", { expected_version: letter.version }))}>Regenerate cover letter</button>
+              <button className={button} type="button" disabled={busy || letterDirty} onClick={() =>
+                void act(() => changeLetter("/render", "POST", { expected_version: letter.version }))}>Compile cover letter PDF</button>
+              {letterSelection && <>
+                <button className={button} type="button" disabled={busy || letterDirty} onClick={() => void act(async () => {
+                  const data = await file(draftPath + "/letter/" + letterSelection.render_id + "?version=" + letter.version);
+                  setLetterPdf(URL.createObjectURL(data));
+                })}>Preview cover letter PDF</button>
+                <button className={button} type="button" disabled={busy || letterDirty || !letterPdf || !!letter.issues.length || letter.status === "approved"}
+                  onClick={() => void act(() => reviewLetters("approve", [letterSelection]))}>Approve cover letter PDF</button>
+                <button className={button} type="button" disabled={busy || letterDirty}
+                  onClick={() => void act(() => reviewLetters("reject", [letterSelection]))}>Reject cover letter PDF</button>
+                <button className={button} type="button" disabled={busy || letterDirty || !letterPdf || !!letter.issues.length || letterBatch.length >= 20}
+                  onClick={() => setLetterBatch([...letterBatch.filter((item) => item.draft_id !== letter.draft_id), letterSelection])}>
+                  Mark cover letter for batch review
+                </button>
+              </>}
+            </div>
+            {letterPdf && <iframe title="Cover letter PDF" src={letterPdf} className="h-[38rem] w-full rounded-lg border" />}
+          </>}
+        </section>}
       </article>}
       {Object.keys(batch).length > 0 && <div className="space-y-2">
         <h3 className="font-medium">Batch content review</h3>
@@ -517,8 +608,22 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
         <button className={button} disabled={busy || dirty} type="button"
           onClick={() => void act(() => reviewRendered("reject", renderBatch))}>Reject selected PDFs</button>
       </div>}
-      <button className={button} disabled={busy || dirty} type="button" onClick={() => {
-        setSpace(null); setDraftOffset(0); show(null); setToken(""); setBatch({}); setRenderBatch([]); setCareerEdit(""); setCareerPick(""); setJob("");
+      {letterBatch.length > 0 && <div className="space-y-2">
+        <h3 className="font-medium">Batch cover letter review</h3>
+        <ul className="list-disc pl-5">{letterBatch.map((scope) => <li key={scope.draft_id}>
+          {space.drafts.find((item) => item.id === scope.draft_id)?.job_title ?? "Cover letter"} · v{scope.version}
+          {" · Draft " + scope.draft_id.slice(0, 8) + " · PDF " + scope.render_id.slice(0, 8)}
+          <button type="button" className="ml-2 underline" onClick={() =>
+            setLetterBatch(letterBatch.filter((item) => item.draft_id !== scope.draft_id))}>Remove cover letter from batch</button>
+        </li>)}</ul>
+        <button className={button} disabled={busy || letterDirty} type="button"
+          onClick={() => void act(() => reviewLetters("approve", letterBatch))}>Approve selected cover letters</button>
+        <button className={button} disabled={busy || letterDirty} type="button"
+          onClick={() => void act(() => reviewLetters("reject", letterBatch))}>Reject selected cover letters</button>
+      </div>}
+      <button className={button} disabled={busy || dirty || letterDirty} type="button" onClick={() => {
+        setSpace(null); setDraftOffset(0); show(null); setToken(""); setBatch({}); setRenderBatch([]); setLetterBatch([]);
+        setRequestedDraft(""); setCareerEdit(""); setCareerPick(""); setJob("");
         setMessage("");
       }}>Lock resume preparation</button>
     </div>}

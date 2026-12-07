@@ -314,6 +314,10 @@ export default function OpportunitiesPanel<T>({
         onChange={(event) => setChecked(event.target.checked ? page.items.map((item) => item.id) : [])} />Select this page</label>
       {Object.entries({ shortlisted: "Shortlist", dismissed: "Dismiss", new: "Restore", reevaluate: "Reevaluate" }).map(([action, text]) =>
         <button className={button} disabled={busy || loading || !checked.length} key={action} type="button" onClick={() => void act(() => bulk(action))}>{text} selected</button>)}
+      {checked.length > 0 && checked.length <= 6 && <a className="underline" href="#workflows" onClick={() =>
+        window.dispatchEvent(new CustomEvent("friday:queue-preparation", {
+          detail: page.items.filter((item) => checked.includes(item.id)),
+        }))}>Prepare selected jobs</a>}
     </div>
     <p role="status">{loading ? "Loading opportunities…" : `${page.total} ${page.total === 1 ? "opportunity" : "opportunities"}`}</p>
     <ul className="divide-y" aria-busy={loading}>
@@ -324,8 +328,8 @@ export default function OpportunitiesPanel<T>({
           <button type="button" className="text-left font-medium underline" disabled={busy || loading} onClick={() => show(item.id)}>{item.title ?? "Untitled listing"} · {item.company ?? "Unknown company"}</button>
           <p className="supporting-text capitalize">{item.eligibility} · Fit {item.score}/100 · {item.status}
             {item.disposition !== "new" && ` · ${item.disposition}`}{item.locations.length ? ` · ${item.locations.join(", ")}` : ""}</p>
-          {item.disposition === "shortlisted" && <a className="underline" href="#resume-tailoring"
-            onClick={() => window.dispatchEvent(new CustomEvent("friday:prepare-resume", { detail: item.id }))}>Prepare resume</a>}
+          <a className="underline" href="#workflows"
+            onClick={() => window.dispatchEvent(new CustomEvent("friday:queue-preparation", { detail: [item] }))}>Prepare documents</a>
         </div>
       </li>)}
     </ul>

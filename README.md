@@ -6,7 +6,7 @@ FRIDAY (`career-agent`) is a personal-first project for career research and appl
 
 ## Status
 
-**M4.3 — Isolated LaTeX rendering and PDF review.**
+**M4.5 — Supervisor-managed resume and cover letter preparation.**
 
 The local app supports encrypted profile details, document review, a professional knowledge base, and guided onboarding. The dashboard includes public job-board discovery, manual listings, specialist workflows, provider settings, approvals, and execution history. Model generation is off by default.
 
@@ -178,6 +178,16 @@ The review shows evidence references, unsupported wording, changed evidence, key
 Duplicate any saved version into a new draft or restore a historical version as a new pending revision. Neither copies approval. To delete a historical version and its render, check the explicit confirmation in the history panel. The current revision is protected. Preview each PDF before marking it for batch review. FRIDAY checks the entire batch before storing its approvals and rejects the batch if any selected render has changed. Page-limit failures, missing extractable text, unsupported claims, stale evidence, or a changed target listing block final approval. Regenerate legacy drafts without a listing snapshot and review their rendered documents again.
 
 Future application workflows can resolve an exact authorized document through the protected `GET /api/tailoring/approved-documents/{job_id}/{draft_id}/{version}/{render_id}` endpoint or the same backend method internally. A successful lookup returns the approved PDF bytes. A mismatch or stale approval returns an error. The approval covers the draft content, locked template revision, PDF bytes and target job. Application submissions require separate authorization.
+
+### Prepare a job or batch
+
+Choose **Prepare documents** on a listing, select up to six listings in Jobs, or open **Workflows** and enter “Prepare resumes for shortlisted jobs.” Supported commands use a selected-job or shortlist scope. Select a career profile for the batch, or let FRIDAY choose the only configured profile or the unique closest match by target-role phrase. An ambiguous profile or unavailable locked template is reported for that job.
+
+Plan the batch, review the target jobs, career profiles, and template revisions, then approve the preparation preview and resume the workflow. The Job Evaluation Agent checks each target and the Resume Tailoring Agent generates review drafts and PDFs locally. The queue records each job's progress and failures independently. Pause, resume, or cancel from Workflows. Use **Refresh document status** to see approvals and newer versions after editing. Retrying the same job, career and template scope reuses the prepared draft and any current renders. Regenerate explicitly to incorporate newly confirmed evidence.
+
+Open the prepared documents from the report. Resume and cover letter approvals are separate from permission to run preparation. The cover letter uses confirmed statements and a fixed one-page LaTeX layout. Edit it by retaining, reordering, or omitting confirmed statements, then save a version and compile its PDF. Unsupported paragraphs require revision before approval. Preview each PDF before individual approval or before adding it to a batch. Editing, regenerating, or recompiling a document requires review of the new version or output.
+
+The protected `GET /api/tailoring/approved-cover-letters/{job_id}/{draft_id}/{version}/{render_id}` endpoint returns the exact approved cover letter PDF. The preparation report supplies the current version and render ID for each document. The preparation workflow and cover letter generation run deterministically without a provider. Optional resume wording review continues through its separate approved loopback Ollama workflow.
 
 ## Workflows
 
