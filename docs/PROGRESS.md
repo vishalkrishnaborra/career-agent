@@ -174,5 +174,6 @@
 - The full backend suite passed with 162 tests and one compiler-dependent skip. Frontend type checking, the production build, `pip check`, and a shell syntax check of the compiler entrypoint passed.
 - Security review covered the compiler command, timeout cleanup, PDF validation, encrypted storage, and credential scans. npm audit and OSV found no advisories for the checked dependencies. The repository adds no Python or JavaScript dependencies. The compiler requires a trusted local Docker installation and image. Downloaded copies are plaintext.
 - A follow-up on Windows 11 Home confirmed an active hypervisor and enabled firmware virtualization. The WSL launcher was present, but WSL was unprovisioned and no local Docker client or engine was available. The full backend suite passed again with 162 tests and one live compiler skip. The browser access host remained unavailable. The README records a Debian-on-WSL-2 setup path and the live test command. Real compiler, isolation, and browser results are pending.
+- Approved provisioning installed WSL 3.0.5 and enabled Virtual Machine Platform. Windows reported a pending restart and no registered Debian distribution. Docker image setup and live validation remain pending until Debian can boot.
 
 This file records milestone status only; it does not define requirements for pending work.
