@@ -18,6 +18,8 @@ from backend.job_matching import JobMatching, SemanticPairs
 from backend.job_models import JobError, OpportunityRunResult, SourceOutcome
 from backend.jobs import JobDiscovery
 from backend.job_workspace import JobWorkspace
+from backend.resume_tailoring import RewriteResult, TailoringStore
+from backend.resume_templates import TemplateError
 from backend.routing import ModelRouter, RoutePermit, RoutingPaused
 from backend.specialist_tools import ToolRegistry
 from backend.specialists import delegate, planned_tools, select_specialists, summarize
@@ -65,6 +67,7 @@ class WorkflowEngine:
         self, data_dir: Path, *, model_gateway: ModelGateway | ModelRouter | None = None,
         tools: ToolRegistry | None = None, approved_router: ModelRouter | None = None, matching: JobMatching | None = None,
         discovery: JobDiscovery | None = None, workspace: JobWorkspace | None = None,
+        tailoring: TailoringStore | None = None,
     ) -> None:
         self.store = WorkflowStore(data_dir)
         self._model_gateway = model_gateway
@@ -73,6 +76,7 @@ class WorkflowEngine:
         self._matching = matching
         self._discovery = discovery
         self._workspace = workspace
+        self._tailoring = tailoring
         self._tasks: dict[str, asyncio.Task[None]] = {}
 
         graph = StateGraph(_GraphState, context_schema=_Run)
@@ -129,6 +133,7 @@ class WorkflowEngine:
             values=state.context, provider=state.model_provider, model=model,
             job_id=state.job_id, input_digest=state.input_digest,
             discovery=state.discovery,
+            resume=state.resume,
         ), configuration=configuration)
 
     async def _plan(self, data: _GraphState, runtime: Runtime[_Run]) -> _GraphState:
@@ -142,6 +147,10 @@ class WorkflowEngine:
             if not self._matching or not state.job_id:
                 raise WorkflowError(409, "Select a job for semantic review.")
             state.input_digest = self._matching.semantic_input(state.job_id).digest()
+        if state.resume is not None:
+            if not self._tailoring:
+                raise WorkflowError(409, "Resume rewriting is unavailable.")
+            state.input_digest = self._tailoring.rewrite_input(state.resume).digest()
         state.plan = WorkflowPlan(
             operation=state.objective, item_count=len(state.context),
             delegates=delegates, job_catalogue="job_discovery" in delegates,
@@ -223,17 +232,23 @@ class WorkflowEngine:
             raise WorkflowError(409, "A configured model destination is required.")
 
         semantic = state.objective == "job_semantics"
+        rewrite = state.objective == "resume_rewrite"
 
         def reviewed_input():
-            if not self._matching or not state.job_id or provider != "ollama":
-                raise WorkflowError(409, "Semantic review requires a local model and a selected job.")
-            inputs = self._matching.semantic_input(state.job_id)
+            if provider != "ollama":
+                raise WorkflowError(409, "Review requires a local model.")
+            if rewrite and self._tailoring and state.resume:
+                inputs = self._tailoring.rewrite_input(state.resume)
+            elif semantic and self._matching and state.job_id:
+                inputs = self._matching.semantic_input(state.job_id)
+            else:
+                raise WorkflowError(409, "The review scope is unavailable.")
             if inputs.digest() != state.input_digest:
-                raise WorkflowError(409, "The semantic review inputs have changed.")
+                raise WorkflowError(409, "The review inputs have changed.")
             return inputs
 
         def guard(version: str, dispatch: bool) -> None:
-            if semantic and dispatch:
+            if (semantic or rewrite) and dispatch:
                 reviewed_input()
             if self._provider_configuration(provider)[1] != version:
                 raise WorkflowError(409, "The approved provider configuration changed.")
@@ -252,15 +267,15 @@ class WorkflowEngine:
             ))
 
         try:
-            if semantic:
+            if semantic or rewrite:
                 inputs = reviewed_input()
                 prompt = inputs.prompt()
-                output = SemanticPairs
+                output = RewriteResult if rewrite else SemanticPairs
             else:
                 prompt = f"Compute the {state.objective} of {state.context}. Return the numeric value."
                 output = _Result
             result = await self._approved_router.generate(
-                prompt, output, task="evaluation" if semantic else "planning",
+                prompt, output, task="evaluation" if semantic or rewrite else "planning",
                 privacy="public" if provider == "openrouter" else "local",
                 allowed_cloud=frozenset({provider}) if provider == "openrouter" else frozenset(),
                 permit=RoutePermit(provider, guard, observe),
@@ -275,12 +290,15 @@ class WorkflowEngine:
             state.add_issue("provider_error")
             self._finish(state, "failed")
             return self._checkpoint(state, owner, abandon_dispatch=True)
-        if semantic:
-            if not isinstance(result, SemanticPairs) or not inputs.accepts(result):
+        if semantic or rewrite:
+            if not isinstance(result, output) or not inputs.accepts(result):
                 state.add_issue("invalid_result")
                 self._finish(state, "failed")
                 return self._checkpoint(state, owner, model_finished=True)
-            state.semantic_result = result
+            if rewrite:
+                state.rewrite_result = result
+            else:
+                state.semantic_result = result
         else:
             state.result = result.value
         self._advance(state, "validation")
@@ -378,6 +396,8 @@ class WorkflowEngine:
             valid = state.opportunities is not None and {item.source_id for item in state.source_outcomes} == set(state.discovery.source_ids)
         elif state.objective == "job_semantics":
             valid = state.semantic_result is not None
+        elif state.objective == "resume_rewrite":
+            valid = state.rewrite_result is not None
         elif assigned:
             state.specialist_summary = summarize(
                 assigned, state.specialist_reports, bool(state.plan and state.plan.job_catalogue), bool(state.plan and state.plan.job_matching),
@@ -414,8 +434,8 @@ class WorkflowEngine:
         return state
 
     def decide(self, workflow_id: str, decision: ApprovalDecision):
-        if decision.provider and self.store.get(workflow_id).objective == "job_semantics":
-            raise WorkflowError(422, "Semantic review uses the approved local model only.")
+        if decision.provider and self.store.get(workflow_id).objective in ("job_semantics", "resume_rewrite"):
+            raise WorkflowError(422, "This review uses the approved local model only.")
         model, configuration = self._provider_configuration(decision.provider) if decision.provider else (None, None)
         return self.store.decide(workflow_id, decision, model=model, configuration=configuration)
 
@@ -453,7 +473,7 @@ class WorkflowEngine:
             raise
         except TimeoutError:
             self._settle(state.id, owner, "timed_out", "deadline")
-        except (WorkflowError, JobError):
+        except (WorkflowError, JobError, TemplateError):
             self._settle(state.id, owner, "failed", "permission_denied")
         except Exception:
             self._settle(state.id, owner, "failed", "execution_error")

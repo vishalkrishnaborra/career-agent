@@ -6,7 +6,7 @@ FRIDAY (`career-agent`) is a personal-first project for career research and appl
 
 ## Status
 
-**M4.1 — Independent resume template management.**
+**M4.2 — Job-specific resume tailoring and preliminary content review.**
 
 The local app supports encrypted profile details, document review, a professional knowledge base, and guided onboarding. The dashboard includes public job-board discovery, manual listings, specialist workflows, provider settings, approvals, and execution history. Model generation is off by default.
 
@@ -73,7 +73,7 @@ Open **Jobs** with your local profile token. Search the employer directory by na
 
 The **Opportunities** list combines discovered jobs, eligibility, and fit. Search listing titles, companies, locations and descriptions, filter by source or listing details, and sort by eligibility and fit, recency, or title. Each page displays up to 20 listings. Open a listing to see its requirements, score breakdown, source observations, field provenance, and original posting or application links.
 
-Try **Find remote Python internships in India** in the request box, then review the interpreted keywords, employment type, work mode, company after “at,” and location after “in.” Interpretation is local and deterministic. Unsupported phrases remain literal search terms. Save named searches or save a default view. Shortlist, dismiss, restore, or reevaluate selected listings. The **Preparation queue** is the saved shortlist for future resume tailoring.
+Try **Find remote Python internships in India** in the request box, then review the interpreted keywords, employment type, work mode, company after “at,” and location after “in.” Interpretation is local and deterministic. Unsupported phrases remain literal search terms. Save named searches or save a default view. Shortlist, dismiss, restore, or reevaluate selected listings. The **Preparation queue** is the saved shortlist for resume tailoring.
 
 Use **Discovery run** to select up to four configured sources. With the existing manual or assisted execution policy, review the exact filters and source scope, then approve and run. Autonomous mode follows the workspace read policy. The Job Discovery Agent refreshes the selected sources using existing cooldowns and deduplication. The Job Evaluation Agent then ranks the matching catalogue using confirmed professional evidence. Choose no sources for a local catalogue run. The dashboard itself can also check private authorization details. The run requires no model provider.
 
@@ -121,6 +121,18 @@ To control section visibility and order, place an approved group at document lev
 Each save creates an immutable version. Restoring an earlier snapshot appends a new version. Duplicating copies the latest saved version into an unlocked template with independent history. Locks protect saved layout, content defaults, and section rules. The template store is separate from profiles, AI providers, and workflows. Imported source, metadata, content, and version snapshots use the existing encrypted vault mechanism with a dedicated key. Private template files are excluded by Git ignore rules. Preserve the original template key when backing up the local workspace.
 
 Validation reports unsupported classes, packages, commands, environment issues, and misplaced slots. Known file and command-execution constructs are blocked. Complex macros and external assets may need manual rework. Source preview makes no attempt to compile a template or measure page count. The page limit is saved for future use.
+
+### Prepare a resume for a shortlisted job
+
+In **Jobs → Preparation queue**, select **Prepare resume**. Open **Resume preparation** with the local authorization token, create a career profile, and choose a locked resume template or use the locked default. Career profiles have independent target roles, work preferences, and template slot mappings. They draw from the same confirmed professional knowledge base and support any profession.
+
+**Generate resume draft** reads the selected job, recognizes explicit requirements and relevant job terms, and prioritizes confirmed evidence. It can select skills, experience, projects, education, coursework, certifications, and achievements. The before-and-after comparison links suggested wording to the exact Knowledge Base field and shows estimated keyword coverage. Missing or ambiguous requirements are listed for review. Keyword coverage describes the draft’s overlap with recognized terms. Eligibility and employer hiring likelihood are separate.
+
+Use the confirmed wording choices or edit and save a new version. Unsupported manual wording is flagged. Confirm new facts in the Knowledge Base and regenerate to add grounded wording. A draft pins the original locked template version and retains earlier resume versions. **Preview saved LaTeX** shows the composed source using that template.
+
+Review and approve or reject one exact content version, or mark individually reviewed versions for batch review. A stale or unsupported version blocks the entire approval batch. Edits, regeneration, and applying a rewrite each create a pending version. Approval remains preliminary until rendered PDF validation. The Blueprint records separate future application authorization and the option to review both scopes together after document review.
+
+Optional **Ollama wording review** uses the existing local provider gateway and exact workflow approval. Review the proposed input, approve and resume the workflow, then apply its result to the same resume version. The model chooses from quoted or mechanically formatted evidence-backed options, and the server validates the selected indices. Job description prose, template source, and private vault fields stay outside that model input. Templates, profiles, drafts and content reviews remain local. Deterministic tailoring works without a provider.
 
 ## Workflows
 

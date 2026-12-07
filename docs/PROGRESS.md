@@ -22,6 +22,7 @@
 | M3.3 — Eligibility filtering and job matching | Completed |
 | M3.4 — Discovery dashboard and agent integration | Completed |
 | M4.1 — Independent resume template management | Completed |
+| M4.2 — Intelligent resume tailoring and approval | Completed |
 
 ## M0.5 verified results
 
@@ -156,5 +157,12 @@
 - Added guided conversion from selected text and supported bullet and section patterns. Content is escaped and inserted into explicit slots. Section visibility and reordering follow saved constraints. A synthetic fixture verified byte-for-byte recomposition of the original LaTeX, including formatting and CRLF line endings.
 - Added source-only inspection and preview. Unsupported constructs are reported with line numbers, and known file and execution constructs block import. The repository includes one synthetic template. Private imports are ignored by Git. Page limits are stored as settings for later use.
 - All 154 backend tests passed. Frontend type checking, production build, and `pip check` passed. Production Chrome and HTTP checks verified import, conversion, preview, default selection, locking, duplication, authorization, and CORS. Security review verified encrypted snapshots, ciphertext binding, request limits, and blocked file and command constructs. npm audit and OSV reported zero advisories. No dependencies or LaTeX distribution were installed.
+
+## M4.2 verified results
+
+- Added editable career profiles with independent role preferences and template mappings. Shortlisted jobs feed deterministic tailoring that selects confirmed professional evidence, explains changes, and flags missing qualifications and unsupported edits. Drafts pin a locked LaTeX template version and show a source preview and version history.
+- Added single and atomic batch content reviews bound to exact draft versions. Edits and regeneration create new pending versions. An optional Ollama workflow sends only reviewed, evidence-backed wording options to the loopback provider and validates the returned indices. Model results require explicit adoption. Content approval is preliminary until PDF validation and is separate from application authorization.
+- Career profile configuration and draft content are encrypted using the existing vault mechanism. Local IDs, timestamps, and review decisions remain visible to someone with database access. Anyone who obtains both the local vault key and ciphertext can read the encrypted content. The blueprint records future continuous discovery, personalized briefings, per-application approval within batches, a manual intervention queue, editable scheduling, and exact resume authorization.
+- All 158 backend tests passed. Frontend type checking, the production build, and `pip check` passed. Production loopback HTTP checks verified the dashboard output, authorization, CORS, no-store headers, source preview, and stale review rejection. Security review covered encrypted content, evidence checks, scoped model approval, and credential scans. npm audit and OSV found no advisories for the checked dependencies. No dependencies were added or live model calls made.
 
 This file records milestone status only; it does not define requirements for pending work.

@@ -316,6 +316,34 @@ class KnowledgeBase:
                     rows.append(row)
         return result
 
+    def resume_facts(self, profile, fields: dict[str, tuple[str, ...]]) -> list[dict]:
+        """Read only explicitly confirmed fields and return their professional references."""
+        confirmed = set(profile.confirmed_fields)
+        facts = []
+        if profile.professional.summary and confirmed & {"professional", "professional.summary"}:
+            facts.append({"category": "summary", "field": "summary", "text": profile.professional.summary,
+                          "entry_id": profile.professional.summary_provenance.record_id, "sources": []})
+        for category, keys in fields.items():
+            collection, _ = _COLLECTIONS[category]
+            for index, record in enumerate(getattr(profile.professional, collection)):
+                path = self._entry_path(category, index)
+                values = self._record_data(category, record)
+                if category == "certification" and values.get("expires_on") and values["expires_on"] < datetime.now(UTC).date().isoformat():
+                    continue
+                for key in keys:
+                    value = values.get(key)
+                    full = f"{path}.{key}"
+                    whole = bool(confirmed & {"professional", f"professional.{collection}", path, full})
+                    items = value if isinstance(value, list) else [value]
+                    for item_index, item in enumerate(items):
+                        if isinstance(item, str) and item.strip() and (whole or f"{full}.{item_index}" in confirmed):
+                            facts.append({
+                                "category": category, "field": key, "text": item,
+                                "entry_id": record.provenance.record_id,
+                                "sources": sorted({reference.source_type for reference in record.provenance.evidence}),
+                            })
+        return facts
+
     def _validated_record(
         self,
         category: KnowledgeCategory,

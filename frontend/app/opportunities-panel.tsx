@@ -324,6 +324,8 @@ export default function OpportunitiesPanel<T>({
           <button type="button" className="text-left font-medium underline" disabled={busy || loading} onClick={() => show(item.id)}>{item.title ?? "Untitled listing"} · {item.company ?? "Unknown company"}</button>
           <p className="supporting-text capitalize">{item.eligibility} · Fit {item.score}/100 · {item.status}
             {item.disposition !== "new" && ` · ${item.disposition}`}{item.locations.length ? ` · ${item.locations.join(", ")}` : ""}</p>
+          {item.disposition === "shortlisted" && <a className="underline" href="#resume-tailoring"
+            onClick={() => window.dispatchEvent(new CustomEvent("friday:prepare-resume", { detail: item.id }))}>Prepare resume</a>}
         </div>
       </li>)}
     </ul>

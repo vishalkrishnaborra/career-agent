@@ -179,6 +179,14 @@ def _settings(snapshot: Snapshot, inspection: Inspection, options: Presentation)
     return values, order, set(included)
 
 
+def compose_snapshot(snapshot: Snapshot, options: Presentation) -> str:
+    source = _check_source(snapshot.source)
+    if not source.ready:
+        raise TemplateError(409, "Finish conversion before previewing composed source.")
+    values, order, included = _settings(snapshot, source, options)
+    return compose(snapshot.source, source, values, order, included)
+
+
 def _convert(payload: Conversion) -> ConversionPreview:
     source = payload.source
     analysis = _check_source(source)
@@ -407,9 +415,6 @@ class TemplateStore:
         with self._connection() as db:
             row = self._template(db, template_id, expected)
             snapshot, _ = self._read(db, row["id"], row["version"])
-        analysis = _check_source(snapshot.source)
-        if not analysis.ready:
-            raise TemplateError(409, "Finish conversion before previewing composed source.")
         try:
             options = Presentation(
                 values=snapshot.values | presentation.values,
@@ -418,8 +423,7 @@ class TemplateStore:
             )
         except ValidationError:
             raise TemplateError(422, "The combined preview values exceed supported content limits.") from None
-        values, order, included = _settings(snapshot, analysis, options)
-        return {"source": compose(snapshot.source, analysis, values, order, included), "page_limit": snapshot.page_limit}
+        return {"source": compose_snapshot(snapshot, options), "page_limit": snapshot.page_limit}
 
 
 async def _body(request: Request, model: type[_T]) -> _T:

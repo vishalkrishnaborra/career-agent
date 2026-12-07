@@ -576,6 +576,12 @@ class JobStore:
                 """, [(job_id, state, now) for job_id in existing])
             return len(existing)
 
+    def is_shortlisted(self, job_id: str) -> bool:
+        with self._connection() as db:
+            return db.execute(
+                "SELECT 1 FROM job_dispositions WHERE job_id = ? AND state = 'shortlisted'", (job_id,),
+            ).fetchone() is not None
+
     def opportunity_preferences(self, search: OpportunitySearch | None = None) -> OpportunitySearch:
         with self._connection(write=search is not None) as db:
             if search is not None:

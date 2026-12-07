@@ -30,6 +30,7 @@ export type Approval = {
     model: string | null;
     job_id?: string;
     input_digest?: string;
+    resume?: { draft_id: string; version: number };
     discovery?: { source_ids: string[]; search: { query: string; location: string; company: string } };
   };
 };
@@ -56,19 +57,20 @@ const button = "retry-button rounded-lg border px-4 py-2";
 const input = "profile-input mt-1 w-full rounded-lg border p-2";
 const readable = (text: string) => text.replaceAll("_", " ");
 
-type Scope = { requirements: string[]; confirmed_skills: string[] };
+type Scope = { requirements: string[]; confirmed_skills: string[]; wording?: string[][]; slots?: string[] };
+type ReviewScope = (job: string | undefined, digest: string, resume?: Approval["preview"]["resume"]) => Promise<Scope>;
 
 function ApprovalPreview({ approval, busy, decide, reviewScope }: {
   approval: Approval;
   busy: boolean;
   decide: (id: string, body: object) => void;
-  reviewScope: (job: string, digest: string) => Promise<Scope>;
+  reviewScope: ReviewScope;
 }) {
   const preview = approval.preview;
   const [scope, setScope] = useState<Scope | null>(null);
   const [scopeMessage, setScopeMessage] = useState("");
   const [loading, setLoading] = useState(false);
-  const { job_id: jobId, input_digest: digest } = preview;
+  const { job_id: jobId, input_digest: digest, resume } = preview;
   function modify(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -88,7 +90,8 @@ function ApprovalPreview({ approval, busy, decide, reviewScope }: {
       {preview.agents.length > 0 && <p>{preview.agents.map(readable).join(", ")} can read {preview.tools.map(readable).join(", ")}.</p>}
       {preview.discovery && <p>Review the search filters and selected sources in <a className="underline" href="#ranked-matches">Job discovery</a>.</p>}
       {preview.values.length > 0 && <p>Compute the {preview.objective} of [{preview.values.join(", ")}].{preview.provider && " Return the numeric value."}</p>}
-      {preview.provider && <p>Destination {preview.provider} · Model {preview.model} · One zero-cost request. {preview.job_id
+      {preview.provider && <p>Destination {preview.provider} · Model {preview.model} · One zero-cost request. {resume
+        ? `Review confirmed wording for resume version ${resume.version} on loopback Ollama.` : preview.job_id
         ? `Review the explicit requirements and confirmed skill labels for job ${preview.job_id.slice(0, 8)} on loopback Ollama.`
         : preview.provider === "openrouter" ? "The sample numbers will be sent to OpenRouter." : "The sample stays on the loopback Ollama connection."}</p>}
       {approval.status === "pending" && (
@@ -100,23 +103,28 @@ function ApprovalPreview({ approval, busy, decide, reviewScope }: {
               <button className={button} type="submit" disabled={busy}>Save revised preview</button>
             </form>
           )}
-          {jobId && digest && <>
+          {(jobId || resume) && digest && <>
             <button className={button} type="button" disabled={busy || loading} onClick={async () => {
               setScope(null);
               setScopeMessage("");
               setLoading(true);
-              try { setScope(await reviewScope(jobId, digest)); }
+              try { setScope(await reviewScope(jobId, digest, resume)); }
               catch (error) { setScopeMessage(error instanceof Error ? error.message : "The review preview could not be loaded."); }
               finally { setLoading(false); }
-            }}>Review exact skill labels</button>
+            }}>{resume ? "Review exact wording options" : "Review exact skill labels"}</button>
             {scope && <div className="supporting-text">
+              {resume ? <>
+                <p>Confirmed job terms · {scope.confirmed_skills.join(", ") || "None"}</p>
+                <ul className="list-disc pl-5">{scope.slots?.map((slot, index) => <li key={slot}>{slot} · {scope.wording?.[index].join(" / ")}</li>)}</ul>
+              </> : <>
               <p>Listing requirements · {scope.requirements.join(", ")}</p>
               <p>Confirmed skill labels · {scope.confirmed_skills.join(", ")}</p>
+              </>}
             </div>}
             {scopeMessage && <p role="status">{scopeMessage}</p>}
           </>}
           <div className="flex flex-wrap gap-2">
-            {!preview.discovery && <button className="profile-save rounded-lg border px-4 py-2" type="button" disabled={busy || Boolean(jobId && !scope)} onClick={() => decide(approval.workflow_id, { revision: approval.revision, decision: "approve" })}>Approve preview</button>}
+            {!preview.discovery && <button className="profile-save rounded-lg border px-4 py-2" type="button" disabled={busy || Boolean((jobId || resume) && !scope)} onClick={() => decide(approval.workflow_id, { revision: approval.revision, decision: "approve" })}>Approve preview</button>}
             <button className={button} type="button" disabled={busy} onClick={() => decide(approval.workflow_id, { revision: approval.revision, decision: "reject" })}>Reject preview</button>
           </div>
         </>
@@ -133,7 +141,7 @@ export default function ExecutionControls({ control, approvals, events, busy, sa
   save: (policy: Policy) => void;
   setStop: (engaged: boolean) => void;
   decide: (id: string, body: object) => void;
-  reviewScope: (job: string, digest: string) => Promise<Scope>;
+  reviewScope: ReviewScope;
 }) {
   const policy = control.policy;
   function savePolicy(event: FormEvent<HTMLFormElement>) {

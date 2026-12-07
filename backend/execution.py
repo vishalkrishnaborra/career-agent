@@ -10,11 +10,12 @@ from backend.routing import ProviderID
 from backend.specialist_tools import Agent, ToolName, ToolStatus
 from backend.specialists import SpecialistObjective
 from backend.job_models import DiscoveryScope
+from backend.resume_tailoring import DraftScope
 
 Stage = Literal["planning", "execution", "validation", "completion"]
 Status = Literal["running", "interrupted", "awaiting_approval", "completed", "cancelled", "failed", "timed_out"]
 Objective = Literal["sum", "maximum"]
-WorkflowObjective = Objective | SpecialistObjective | Literal["job_semantics"]
+WorkflowObjective = Objective | SpecialistObjective | Literal["job_semantics", "resume_rewrite"]
 ErrorCode = Literal[
     "interrupted", "provider_unavailable", "rate_limited", "provider_error",
     "attempt_timeout", "deadline", "attempt_limit", "invalid_result", "execution_error",
@@ -59,6 +60,7 @@ class ActionPreview(BaseModel):
     job_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     input_digest: str | None = Field(default=None, exclude_if=lambda value: value is None)
     discovery: DiscoveryScope | None = Field(default=None, exclude_if=lambda value: value is None)
+    resume: DraftScope | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class Approval(BaseModel):

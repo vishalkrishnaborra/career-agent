@@ -9,6 +9,7 @@ import AISettingsSection from "./ai-settings-section";
 import WorkflowsSection from "./workflows-section";
 import JobDiscoverySection from "./job-discovery-section";
 import ResumeTemplateSection from "./resume-template-section";
+import ResumeTailoringSection from "./resume-tailoring-section";
 
 type Branding = {
   display_name: string;
@@ -107,6 +108,9 @@ export default function Home() {
             <a className="profile-link rounded-lg border px-4 py-2" href="#resume-templates">
               Templates
             </a>
+            <a className="profile-link rounded-lg border px-4 py-2" href="#resume-tailoring">
+              Resume preparation
+            </a>
             <a className="profile-link rounded-lg border px-4 py-2" href="#workflows">
               Workflows
             </a>
@@ -156,9 +160,9 @@ export default function Home() {
         >
           <article className="info-panel rounded-2xl border p-6 md:p-8">
             <p className="eyebrow">Development phase</p>
-            <h2 className="mt-5 text-xl font-medium">M4.1 · Resume template management</h2>
+            <h2 className="mt-5 text-xl font-medium">M4.2 · Job-specific resume preparation</h2>
             <p className="supporting-text mt-3">
-              Import LaTeX templates, map editable content, and manage versions.
+              Tailor content for shortlisted jobs, compare changes, and review exact resume versions.
             </p>
           </article>
           <article className="info-panel rounded-2xl border p-6 md:p-8">
@@ -174,6 +178,7 @@ export default function Home() {
 
         <JobDiscoverySection backendUrl={backendUrl} />
         <ResumeTemplateSection backendUrl={backendUrl} />
+        <ResumeTailoringSection backendUrl={backendUrl} />
         <WorkflowsSection backendUrl={backendUrl} />
         <AISettingsSection backendUrl={backendUrl} />
         <OnboardingSection backendUrl={backendUrl} />

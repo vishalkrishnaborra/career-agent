@@ -15,6 +15,7 @@ from backend.specialist_tools import Agent
 from backend.specialists import SpecialistReport, SpecialistSummary, planned_tools
 from backend.job_matching import SemanticPairs
 from backend.job_models import DiscoveryScope, OpportunityRunResult, SourceOutcome
+from backend.resume_tailoring import DraftScope, RewriteResult
 
 from backend.execution import (
     ActionPreview, Approval, ApprovalDecision, AuditEvent, Destination, ErrorCode,
@@ -33,9 +34,16 @@ class WorkflowStart(BaseModel):
     request_id: UUID | None = None
     job_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     discovery: DiscoveryScope | None = Field(default=None, exclude_if=lambda value: value is None)
+    resume: DraftScope | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def validate_context(self) -> WorkflowStart:
+        if self.objective == "resume_rewrite":
+            if self.resume is None or self.values or self.job_id or self.discovery or self.model_provider != "ollama" or self.request_id is None:
+                raise ValueError("Resume rewriting requires a draft version, request ID, and local Ollama.")
+            return self
+        if self.resume is not None:
+            raise ValueError("Only resume rewriting accepts a resume draft.")
         if self.objective == "discover_opportunities":
             if self.values or self.model_provider or self.job_id or self.discovery is None or self.request_id is None:
                 raise ValueError("Discovery requires a search scope and request ID.")
@@ -86,6 +94,8 @@ class WorkflowState(BaseModel):
     job_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     input_digest: str | None = Field(default=None, exclude_if=lambda value: value is None)
     semantic_result: SemanticPairs | None = Field(default=None, exclude_if=lambda value: value is None)
+    resume: DraftScope | None = Field(default=None, exclude_if=lambda value: value is None)
+    rewrite_result: RewriteResult | None = Field(default=None, exclude_if=lambda value: value is None)
     discovery: DiscoveryScope | None = Field(default=None, exclude_if=lambda value: value is None)
     active_source: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     source_outcomes: list[SourceOutcome] = Field(default_factory=list, max_length=4, exclude_if=lambda value: not value)
@@ -315,6 +325,7 @@ class WorkflowStore:
                     pause_after_plan=workflow.pause_after_plan, model_provider=workflow.model_provider,
                     job_id=str(workflow.job_id) if workflow.job_id else None,
                     discovery=workflow.discovery,
+                    resume=workflow.resume,
                 )
             if stopped:
                 raise WorkflowError(409, "Emergency stop is engaged.")
@@ -379,8 +390,8 @@ class WorkflowStore:
             approval, approved_config = entry
             policy, stopped = read_policy(db)
             if decision.decision == "modify":
-                if state.objective == "job_semantics":
-                    raise WorkflowError(422, "Start a new semantic review to change its scope.")
+                if state.objective in ("job_semantics", "resume_rewrite"):
+                    raise WorkflowError(422, "Start a new review to change its scope.")
                 if decision.provider is None and decision.values is None:
                     raise WorkflowError(422, "Choose a revised destination or sample values.")
                 if decision.provider is not None:
@@ -435,6 +446,7 @@ class WorkflowStore:
                     or preview.provider != state.model_provider
                     or preview.job_id != state.job_id or preview.input_digest != state.input_digest
                     or preview.discovery != state.discovery
+                    or preview.resume != state.resume
                     or preview.agents != (state.plan.delegates if state.plan else [])
                     or preview.tools != planned_tools(
                         preview.agents, bool(state.plan and state.plan.job_catalogue), bool(state.plan and state.plan.job_matching),

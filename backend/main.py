@@ -7,6 +7,7 @@ from urllib.parse import unquote
 from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -69,7 +70,8 @@ from backend.workflows import WorkflowEngine
 from backend.specialist_tools import ToolRegistry
 from backend.providers import GroqProvider, OllamaProvider, OpenRouterProvider
 from backend.routing import ModelRouter, ProviderID, ProviderView, RoutingPreferences, Usage
-from backend.resume_templates import TemplateError, TemplateStore, template_router
+from backend.resume_templates import TemplateError, TemplateStore, VersionGuard, _body, template_router
+from backend.resume_tailoring import CareerConfig, CareerEdit, DraftScope, EditDraft, ReviewRequest, StartDraft, TailoringStore
 
 
 class AISettingsUpdate(BaseModel):
@@ -124,6 +126,8 @@ def create_app(
     jobs = JobStore(profiles.data_dir)
     matching = JobMatching(jobs, profiles, knowledge)
     workspace = JobWorkspace(jobs, matching)
+    templates = template_store if template_store is not None else TemplateStore()
+    tailoring = TailoringStore(workspace, knowledge, templates, profiles.data_dir)
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         try:
@@ -150,7 +154,7 @@ def create_app(
     discovery = JobDiscovery(jobs, stopped=lambda: workflows.store.policy()[1])
     workflows = WorkflowEngine(
         profiles.data_dir, tools=ToolRegistry(profiles, knowledge, documents, jobs, matching=matching), approved_router=router,
-        matching=matching, discovery=discovery, workspace=workspace,
+        matching=matching, discovery=discovery, workspace=workspace, tailoring=tailoring,
     )
     app.state.job_discovery = discovery
     app.state.model_gateway = router
@@ -194,12 +198,12 @@ def create_app(
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
-    app.include_router(template_router(template_store if template_store is not None else TemplateStore(), authorize_sensitive_operation))
+    app.include_router(template_router(templates, authorize_sensitive_operation))
 
     @app.middleware("http")
     async def prevent_private_response_caching(request: Request, call_next):
         response = await call_next(request)
-        if request.url.path.startswith(("/api/onboarding/", "/api/ai/", "/api/workflows", "/api/jobs", "/api/templates")):
+        if request.url.path.startswith(("/api/onboarding/", "/api/ai/", "/api/workflows", "/api/jobs", "/api/templates", "/api/tailoring")):
             response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -213,6 +217,8 @@ def create_app(
             return JSONResponse(status_code=422, content={"detail": "Check the job or source fields."})
         if request.url.path.startswith("/api/templates"):
             return JSONResponse(status_code=422, content={"detail": "Check the template ID and version."})
+        if request.url.path.startswith("/api/tailoring"):
+            return JSONResponse(status_code=422, content={"detail": "Check the resume draft, profile, or version."})
         details = [
             {
                 "loc": item.get("loc", ()),
@@ -323,6 +329,66 @@ def create_app(
         if error.diagnostic is not None:
             content["issues"] = error.diagnostic
         return JSONResponse(status_code=error.status, content=content)
+
+    preparation = APIRouter(prefix="/api/tailoring", dependencies=[Depends(authorize_sensitive_operation)])
+
+    @preparation.get("")
+    def preparation_workspace():
+        return tailoring.bootstrap()
+
+    @preparation.post("/careers", status_code=201)
+    async def create_career(request: Request):
+        return await run_in_threadpool(tailoring.save_career, await _body(request, CareerConfig))
+
+    @preparation.put("/careers/{career_id}")
+    async def edit_career(career_id: UUID, request: Request):
+        edit = await _body(request, CareerEdit)
+        config = CareerConfig.model_validate(edit.model_dump(exclude={"expected_version"}))
+        return await run_in_threadpool(tailoring.save_career, config, career_id, edit.expected_version)
+
+    @preparation.post("/drafts", status_code=201)
+    async def create_resume_draft(request: Request):
+        return await run_in_threadpool(tailoring.create, await _body(request, StartDraft))
+
+    @preparation.get("/drafts/{draft_id}")
+    def resume_detail(draft_id: UUID, version: int | None = Query(default=None, ge=1, le=2_000_000_000)):
+        return tailoring.detail(draft_id, version)
+
+    @preparation.put("/drafts/{draft_id}")
+    async def edit_resume_draft(draft_id: UUID, request: Request):
+        return await run_in_threadpool(tailoring.edit, draft_id, await _body(request, EditDraft))
+
+    @preparation.post("/drafts/{draft_id}/regenerate")
+    async def regenerate_resume(draft_id: UUID, request: Request):
+        return await run_in_threadpool(tailoring.regenerate, draft_id, await _body(request, VersionGuard))
+
+    @preparation.get("/drafts/{draft_id}/preview")
+    def resume_preview(draft_id: UUID, version: int = Query(ge=1, le=2_000_000_000)):
+        return tailoring.preview(draft_id, version)
+
+    @preparation.post("/review")
+    async def review_resumes(request: Request):
+        return await run_in_threadpool(tailoring.review, await _body(request, ReviewRequest))
+
+    @preparation.get("/drafts/{draft_id}/rewrite-input")
+    def review_rewrite_input(
+        draft_id: UUID, version: int = Query(ge=1, le=2_000_000_000),
+        digest: str | None = Query(default=None, pattern=r"^[a-f0-9]{64}$"),
+    ):
+        inputs = tailoring.rewrite_input(DraftScope(draft_id=draft_id, version=version))
+        if digest and digest != inputs.digest():
+            raise TemplateError(409, "The rewrite inputs changed.")
+        return inputs
+
+    @preparation.post("/drafts/{draft_id}/rewrite/{workflow_id}")
+    def apply_resume_rewrite(draft_id: UUID, workflow_id: UUID):
+        state = workflows.store.get(str(workflow_id))
+        if (state.objective != "resume_rewrite" or state.status != "completed" or state.resume is None
+                or state.resume.draft_id != draft_id or not state.input_digest or state.rewrite_result is None):
+            raise TemplateError(409, "Complete the local rewrite for this draft first.")
+        return tailoring.apply_rewrite(state.resume, state.input_digest, state.rewrite_result)
+
+    app.include_router(preparation)
 
     @app.get("/api/health")
     def health() -> dict[str, str]:

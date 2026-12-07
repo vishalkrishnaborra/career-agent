@@ -47,7 +47,7 @@ const agentLabels = {
   career_intelligence: "Career Intelligence Agent",
 };
 type Agent = keyof typeof agentLabels;
-const objectiveLabels = { career_review: "Career review", ...agentLabels, sum: "Sum", maximum: "Maximum", job_semantics: "Job skill review", discover_opportunities: "Opportunity discovery" };
+const objectiveLabels = { career_review: "Career review", ...agentLabels, sum: "Sum", maximum: "Maximum", job_semantics: "Job skill review", discover_opportunities: "Opportunity discovery", resume_rewrite: "Resume wording review" };
 const deferredLabels = {
   job_search: "Finding live job listings",
   scheduled_discovery: "Refreshing boards on a schedule",
@@ -96,6 +96,8 @@ type Workflow = {
   attempts: number;
   result: number | null;
   job_id?: string;
+  resume?: { draft_id: string; version: number };
+  rewrite_result?: { choices: { slot: number; option: number }[] };
   semantic_result?: { pairs: { requirement: number; skill: number }[] };
   retry_after: string | null;
   errors: { code: string; at: string }[];
@@ -315,12 +317,13 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
                     {selected.plan.delegates.map((agent) => <li key={agent}>{agentLabels[agent]}</li>)}
                   </ul>
                 </div>
-              ) : selected.plan && <p className="supporting-text">{selected.job_id
+              ) : selected.plan && <p className="supporting-text">{selected.resume ? `Wording review for resume version ${selected.resume.version}` : selected.job_id
                 ? `Skill review for job ${selected.job_id.slice(0, 8)}`
                 : `Plan ${objectiveLabels[selected.plan.operation]} over ${selected.plan.item_count} values`}</p>}
               <p className="supporting-text">Execution attempts {selected.attempts}</p>
               {selected.status === "completed" && selected.result !== null && <p>Result <strong>{selected.result}</strong></p>}
               {selected.status === "completed" && selected.semantic_result && <p>{selected.semantic_result.pairs.length} possible skill equivalents. View them in <a className="underline" href="#ranked-matches">Job matching</a> using review ID {selected.id}.</p>}
+              {selected.status === "completed" && selected.rewrite_result && <p>Reviewed wording can be applied in <a className="underline" href="#resume-tailoring">Resume preparation</a> using workflow ID {selected.id}.</p>}
               {selected.specialist_summary && (
                 <p role="status">Specialist reports {selected.specialist_summary.agents} · Tools completed {selected.specialist_summary.successful_tools} · Tools unsuccessful {selected.specialist_summary.unsuccessful_tools}</p>
               )}
@@ -353,13 +356,16 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
             </div>
           )}
           {control && <ExecutionControls control={control} approvals={approvals} events={history} busy={busy}
-            reviewScope={async (jobId, digest) => {
-              const response = await fetch(`${backendUrl}/api/jobs/matching/${jobId}/semantic-input?digest=${digest}`, {
+            reviewScope={async (jobId, digest, resume) => {
+              const path = resume
+                ? `/api/tailoring/drafts/${resume.draft_id}/rewrite-input?version=${resume.version}&digest=${digest}`
+                : `/api/jobs/matching/${jobId}/semantic-input?digest=${digest}`;
+              const response = await fetch(backendUrl + path, {
                 cache: "no-store", headers: { Authorization: `Bearer ${token.trim()}` },
               });
               const data = await response.json().catch(() => ({}));
               if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "The skill preview is unavailable.");
-              return data;
+              return resume ? { requirements: [], confirmed_skills: data.keywords, slots: data.slots, wording: data.wording } : data;
             }}
             save={(policy) => void run(async () => {
               await workflowRequest(backendUrl, token, "/control", "PUT", policy);
