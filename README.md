@@ -6,7 +6,7 @@ FRIDAY (`career-agent`) is a personal-first project for career research and appl
 
 ## Status
 
-**M3.4 — Unified job discovery and preparation queue.**
+**M4.1 — Independent resume template management.**
 
 The local app supports encrypted profile details, document review, a professional knowledge base, and guided onboarding. The dashboard includes public job-board discovery, manual listings, specialist workflows, provider settings, approvals, and execution history. Model generation is off by default.
 
@@ -109,6 +109,18 @@ Configure excluded companies, allowed countries, cities, employment types and wo
 Batch evaluations reuse in-memory results until relevant listing data, confirmed evidence, preferences, eligibility dates, or settings change. Reevaluate selected listings to refresh only those evaluations. Recency and title sorts page in SQLite when eligibility and match filters permit. A cold fit sort evaluates all candidates within the current search. The standalone Job Evaluation Agent summarizes up to 100 recent listings. The combined discovery run ranks the requested scope. Private authorization checks run in the authenticated dashboard.
 
 Optional **skill review with local Ollama** uses the existing zero-cost gateway when Ollama is configured for evaluation and model execution is enabled. Preview the exact skill labels, request a review, then approve and resume the workflow. A changed input requires a fresh review. The model receives bounded lists of unmatched requirement labels and confirmed skill labels. Suggestions are advisory and require review. They cannot change scores, eligibility, or profile evidence. Ranking works without a model.
+
+## Resume templates
+
+Open **Resume templates** with the local authorization token, then import a UTF-8 `.tex` file or add the synthetic example. Give each template a name, description, and page limit. Imports that need conversion remain editable drafts. A template that passes static inspection and declares a content slot can be selected as the default or locked. [Synthetic LaTeX example](config/templates/synthetic-resume.tex)
+
+Use **LaTeX source and conversion** to inspect the source. Highlight literal text inside the document body and map it to a lowercase slot name. The guide can also propose plain `\item` text and group standalone `\section` headings. Review the converted source and slot values before saving. For layouts that need manual conversion, keep the existing typography, margins, headings, and spacing in the source. Replace only editable text with a named slot, such as `<<FRIDAY:candidate-name>>` inside `\textbf{...}`. FRIDAY substitutes escaped single-line text and leaves the enclosing formatting in the layout.
+
+To control section visibility and order, place an approved group at document level with `% FRIDAY:sections`, then put `% FRIDAY:section section-id` immediately before each section, and close the group with `% FRIDAY:end-sections`. Keep each marker on its own line. Initial order follows the source. Enable reordering and mark optional sections explicitly. Other sections remain required. **Preview composed LaTeX** shows the resulting source, including temporary slot or section changes made while the saved template is locked.
+
+Each save creates an immutable version. Restoring an earlier snapshot appends a new version. Duplicating copies the latest saved version into an unlocked template with independent history. Locks protect saved layout, content defaults, and section rules. The template store is separate from profiles, AI providers, and workflows. Imported source, metadata, content, and version snapshots use the existing encrypted vault mechanism with a dedicated key. Private template files are excluded by Git ignore rules. Preserve the original template key when backing up the local workspace.
+
+Validation reports unsupported classes, packages, commands, environment issues, and misplaced slots. Known file and command-execution constructs are blocked. Complex macros and external assets may need manual rework. Source preview makes no attempt to compile a template or measure page count. The page limit is saved for future use.
 
 ## Workflows
 

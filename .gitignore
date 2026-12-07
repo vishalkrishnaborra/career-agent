@@ -38,6 +38,8 @@ token*.json
 *.docx
 *.odt
 *.rtf
+*.tex
+!/config/templates/synthetic-resume.tex
 
 # Browser profiles, sessions, and authentication state
 **/browser-sessions/

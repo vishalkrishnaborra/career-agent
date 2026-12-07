@@ -21,6 +21,7 @@
 | M3.2 — Expanded employer and platform coverage | Completed |
 | M3.3 — Eligibility filtering and job matching | Completed |
 | M3.4 — Discovery dashboard and agent integration | Completed |
+| M4.1 — Independent resume template management | Completed |
 
 ## M0.5 verified results
 
@@ -148,5 +149,12 @@
 - Added a deterministic discovery request interpreter and a supervisor run that coordinates source refreshes, deduplication, and ranking. Runs refresh up to four selected sources or use the local catalogue. Existing workspace approvals, source pacing, cooldowns, and emergency controls apply. Tests verified source failure isolation and cancellation that preserves completed refreshes.
 - On 4,000 synthetic listings across five employer and role groups, a cold recency page took 117 ms and evaluated 20 jobs. Cold fit ranking took 2.37 s. The next ranked page took 168 ms and a filtered page took 157 ms, both with zero new evaluations. Reevaluating 20 selected jobs took 25 ms. These were local backend measurements.
 - All 143 backend tests passed, as did frontend type checking, the production build, and `pip check`. Production Chrome and HTTP checks with mocked public feeds verified the scoped approval, a partial source failure, listing provenance, and bulk queue actions. Security review covered fixed outbound targets, source scope, local authorization, CORS, and plain-text rendering. npm audit and OSV reported zero advisories. No dependencies were added.
+
+## M4.1 verified results
+
+- Added a standalone template workspace for UTF-8 LaTeX imports, metadata, page limits, default selection, locks, duplication, immutable version history, and restoration. A dedicated vault key encrypts source, content values, and metadata independently of the profile and document databases.
+- Added guided conversion from selected text and supported bullet and section patterns. Content is escaped and inserted into explicit slots. Section visibility and reordering follow saved constraints. A synthetic fixture verified byte-for-byte recomposition of the original LaTeX, including formatting and CRLF line endings.
+- Added source-only inspection and preview. Unsupported constructs are reported with line numbers, and known file and execution constructs block import. The repository includes one synthetic template. Private imports are ignored by Git. Page limits are stored as settings for later use.
+- All 154 backend tests passed. Frontend type checking, production build, and `pip check` passed. Production Chrome and HTTP checks verified import, conversion, preview, default selection, locking, duplication, authorization, and CORS. Security review verified encrypted snapshots, ciphertext binding, request limits, and blocked file and command constructs. npm audit and OSV reported zero advisories. No dependencies or LaTeX distribution were installed.
 
 This file records milestone status only; it does not define requirements for pending work.

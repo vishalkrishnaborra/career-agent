@@ -69,6 +69,7 @@ from backend.workflows import WorkflowEngine
 from backend.specialist_tools import ToolRegistry
 from backend.providers import GroqProvider, OllamaProvider, OpenRouterProvider
 from backend.routing import ModelRouter, ProviderID, ProviderView, RoutingPreferences, Usage
+from backend.resume_templates import TemplateError, TemplateStore, template_router
 
 
 class AISettingsUpdate(BaseModel):
@@ -114,6 +115,7 @@ def create_app(
     local_auth_token: str | None = None,
     document_store: DocumentStore | None = None,
     ai_provider: ModelProvider | None = None,
+    template_store: TemplateStore | None = None,
 ) -> FastAPI:
     public_branding: dict[str, str] = load_public_branding(config_dir)
     profiles = profile_store or ProfileStore()
@@ -192,10 +194,12 @@ def create_app(
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
+    app.include_router(template_router(template_store if template_store is not None else TemplateStore(), authorize_sensitive_operation))
+
     @app.middleware("http")
     async def prevent_private_response_caching(request: Request, call_next):
         response = await call_next(request)
-        if request.url.path.startswith(("/api/onboarding/", "/api/ai/", "/api/workflows", "/api/jobs")):
+        if request.url.path.startswith(("/api/onboarding/", "/api/ai/", "/api/workflows", "/api/jobs", "/api/templates")):
             response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -207,6 +211,8 @@ def create_app(
             return JSONResponse(status_code=422, content={"detail": "Invalid workflow request."})
         if request.url.path.startswith("/api/jobs"):
             return JSONResponse(status_code=422, content={"detail": "Check the job or source fields."})
+        if request.url.path.startswith("/api/templates"):
+            return JSONResponse(status_code=422, content={"detail": "Check the template ID and version."})
         details = [
             {
                 "loc": item.get("loc", ()),
@@ -310,6 +316,13 @@ def create_app(
     @app.exception_handler(JobError)
     async def job_error_handler(request: Request, error: JobError) -> JSONResponse:
         return JSONResponse(status_code=error.status, content={"detail": str(error)})
+
+    @app.exception_handler(TemplateError)
+    async def template_error_handler(request: Request, error: TemplateError) -> JSONResponse:
+        content = {"detail": str(error)}
+        if error.diagnostic is not None:
+            content["issues"] = error.diagnostic
+        return JSONResponse(status_code=error.status, content=content)
 
     @app.get("/api/health")
     def health() -> dict[str, str]:

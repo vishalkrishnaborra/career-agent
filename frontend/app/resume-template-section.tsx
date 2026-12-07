@@ -1,0 +1,374 @@
+"use client";
+
+import { useRef, useState } from "react";
+import type { FormEvent } from "react";
+
+type Issue = { kind: string; line: number; message: string };
+type Section = { key: string; title: string };
+type Inspection = {
+  status: "ready" | "draft" | "blocked"; issues: Issue[]; slots: string[]; sections: Section[];
+  suggestions: { key: string; start: number; end: number }[]; can_group_headings: boolean;
+};
+type Snapshot = {
+  name: string; description: string; page_limit: number; source: string; values: Record<string, string>;
+  allow_reorder: boolean; optional_sections: string[]; section_order: string[] | null; included_sections: string[] | null;
+};
+type Summary = {
+  id: string; name: string; description: string; page_limit: number; version: number; locked: boolean;
+  is_default: boolean; status: "draft" | "ready"; updated_at: string;
+};
+type Details = Summary & {
+  snapshot: Snapshot; inspection: Inspection; history: { version: number; created_at: string; status: Summary["status"] }[];
+};
+type Conversion = { source: string; values: Record<string, string>; inspection: Inspection };
+const button = "retry-button rounded-lg border px-4 py-2";
+const input = "profile-input mt-1 w-full rounded-lg border p-2";
+const sourceInput = input + " font-mono text-sm";
+const sizeLimit = 256 * 1024;
+const title = { ready: "Validated source", draft: "Conversion needed", blocked: "Blocked source" };
+const dateLabel = (value: string) => new Date(value).toLocaleString();
+
+function sourceOffset(source: string, selectionOffset: number) {
+  let browserOffset = 0;
+  let sourceOffset = 0;
+  for (const [character] of source.matchAll(/\r\n|[\s\S]/gu)) {
+    if (browserOffset >= selectionOffset) break;
+    browserOffset += character === "\r\n" ? 1 : character.length;
+    sourceOffset += character === "\r\n" ? 2 : 1;
+  }
+  return sourceOffset;
+}
+
+function Diagnostics({ issues }: { issues: Issue[] }) {
+  return issues.length > 0 ? <ul className="list-disc space-y-1 pl-5">
+    {issues.map((issue, index) => <li key={index}>Line {issue.line} · {issue.message}</li>)}
+  </ul> : null;
+}
+
+export default function ResumeTemplateSection({ backendUrl }: { backendUrl: string }) {
+  const [token, setToken] = useState("");
+  const [templates, setTemplates] = useState<Summary[] | null>(null);
+  const [selected, setSelected] = useState<Details | null>(null);
+  const [draft, setDraft] = useState<Snapshot | null>(null);
+  const [inspection, setInspection] = useState<Inspection | null>(null);
+  const [previewSource, setPreviewSource] = useState<string | null>(null);
+  const [historyView, setHistoryView] = useState<Details | null>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [importName, setImportName] = useState("");
+  const [copyName, setCopyName] = useState("");
+  const [slotName, setSlotName] = useState("");
+  const [autoItems, setAutoItems] = useState(false);
+  const [groupHeadings, setGroupHeadings] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [issues, setIssues] = useState<Issue[]>([]);
+  const sourceEditor = useRef<HTMLTextAreaElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const dirty = draft && selected && !selected.locked && JSON.stringify(draft) !== JSON.stringify(selected.snapshot);
+
+  async function request<T>(path = "", method = "GET", payload?: object): Promise<T> {
+    const response = await fetch(backendUrl + "/api/templates" + path, {
+      method, cache: "no-store",
+      headers: { Authorization: "Bearer " + token.trim(), ...(payload ? { "Content-Type": "application/json" } : {}) },
+      body: payload ? JSON.stringify(payload) : undefined,
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      if (Array.isArray(body.issues)) setIssues(body.issues);
+      throw new Error(typeof body.detail === "string" ? body.detail : "The template request failed.");
+    }
+    return body;
+  }
+
+  async function run(action: () => Promise<void>) {
+    setBusy(true);
+    setMessage("");
+    setIssues([]);
+    try { await action(); }
+    catch (error) { setMessage(error instanceof Error ? error.message : "The template request failed."); }
+    finally { setBusy(false); }
+  }
+
+  function show(details: Details) {
+    setSelected(details);
+    setDraft(details.snapshot);
+    setInspection(details.inspection);
+    setPreviewSource(null);
+    setHistoryView(null);
+    setCopyName(details.name.slice(0, 95) + " copy");
+    setSlotName("");
+    setAutoItems(false);
+    setGroupHeadings(false);
+  }
+
+  async function open() {
+    const items = await request<Summary[]>();
+    const first = items.find((item) => item.is_default) ?? items[0];
+    if (first) show(await request<Details>("/" + first.id));
+    setTemplates(items);
+  }
+
+  async function change(path: string, method: string, payload?: object) {
+    show(await request<Details>(path, method, payload));
+    setTemplates(await request<Summary[]>());
+  }
+
+  function changeDraft(properties: Partial<Snapshot>) {
+    setDraft((current) => current && { ...current, ...properties });
+    setPreviewSource(null);
+  }
+
+  function importFile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void run(async () => {
+      if (!file || !/\.tex$/i.test(file.name) || !file.size || file.size > sizeLimit) {
+        throw new Error("Choose a nonempty .tex file up to 256 KiB.");
+      }
+      let source: string;
+      try { source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await file.arrayBuffer()); }
+      catch { throw new Error("Save the LaTeX source as UTF-8 and import it again."); }
+      await change("", "POST", { name: importName, source });
+      setFile(null);
+      setImportName("");
+      if (fileInput.current) fileInput.current.value = "";
+      setMessage("Template imported. Review the syntax and conversion status.");
+    });
+  }
+
+  function inspect() {
+    if (!draft) return;
+    void run(async () => {
+      const report = await request<Inspection>("/inspect", "POST", { source: draft.source });
+      setInspection(report);
+      const sections = new Set(report.sections.map((section) => section.key));
+      const optional = draft.optional_sections.filter((key) => sections.has(key));
+      changeDraft({
+        values: Object.fromEntries(report.slots.map((key) => [key, draft.values[key] ?? ""])),
+        optional_sections: optional,
+        ...(sections.size === 0 ? { allow_reorder: false } : {}),
+        section_order: draft.section_order?.length === sections.size && draft.section_order.every((key) => sections.has(key)) ? draft.section_order : null,
+        included_sections: draft.included_sections && [...sections].filter((key) =>
+          !optional.includes(key) || draft.included_sections?.includes(key)),
+      });
+    });
+  }
+
+  function convert(selectionOnly: boolean) {
+    if (!draft || !sourceEditor.current) return;
+    const editor = sourceEditor.current;
+    const range = {
+      key: slotName.trim(), start: sourceOffset(draft.source, editor.selectionStart),
+      end: sourceOffset(draft.source, editor.selectionEnd),
+    };
+    void run(async () => {
+      if (selectionOnly && (!/^[a-z][a-z0-9_-]{0,39}$/.test(range.key) || range.start === range.end)) {
+        throw new Error("Select literal text in the source and enter a unique lowercase slot name.");
+      }
+      const result = await request<Conversion>("/convert", "POST", {
+        source: draft.source, values: draft.values, selections: selectionOnly ? [range] : [],
+        auto_items: !selectionOnly && autoItems, group_headings: !selectionOnly && groupHeadings,
+      });
+      changeDraft({ source: result.source, values: result.values });
+      setInspection(result.inspection);
+      setAutoItems(false);
+      setGroupHeadings(false);
+      setSlotName("");
+      setMessage("Review the converted source and content slots before saving.");
+    });
+  }
+
+  const sections = inspection?.sections ?? [];
+  const order = draft?.section_order ?? sections.map((section) => section.key);
+  const included = draft?.included_sections ?? order;
+  const layoutChanged = !!(draft && selected && (
+    draft.source !== selected.snapshot.source || draft.allow_reorder !== selected.snapshot.allow_reorder ||
+    JSON.stringify(draft.optional_sections) !== JSON.stringify(selected.snapshot.optional_sections)
+  ));
+  const unavailable = busy || !selected || !draft;
+
+  return <section id="resume-templates" aria-labelledby="resume-template-title" className="info-panel mt-5 rounded-2xl border p-6 md:p-8">
+    <h2 id="resume-template-title" className="text-2xl font-medium">Resume templates</h2>
+    {templates === null ? <form className="mt-3 space-y-2" onSubmit={(event) => { event.preventDefault(); void run(open); }}>
+      <label className="profile-field block max-w-lg">Local authorization token
+        <input className={input} type="password" autoComplete="off" required disabled={busy} value={token}
+          onChange={(event) => setToken(event.target.value)} />
+      </label>
+      <button className={button} disabled={busy} type="submit">Open resume templates</button>
+    </form> : <div className="mt-4 space-y-5">
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="min-w-56 flex-1">Template
+          <select className={input} value={selected?.id ?? ""} disabled={busy || !!dirty || templates.length === 0}
+            onChange={(event) => {
+              const id = event.target.value;
+              void run(async () => show(await request<Details>("/" + id)));
+            }}>
+            <option value="" disabled>Choose a template</option>
+            {templates.map((item) => <option key={item.id} value={item.id}>
+              {item.name}{item.is_default ? " · Default" : ""}{item.locked ? " · Locked" : ""}{item.status === "draft" ? " · Draft" : ""}
+            </option>)}
+          </select>
+        </label>
+        <button className={button} type="button" disabled={busy || !!dirty} onClick={() => {
+          setToken(""); setTemplates(null); setSelected(null); setDraft(null); setInspection(null);
+          setPreviewSource(null); setHistoryView(null); setFile(null); setImportName(""); setCopyName("");
+          setSlotName(""); setMessage(""); setIssues([]);
+        }}>Lock template workspace</button>
+      </div>
+      {dirty && <p className="supporting-text">Unsaved edits <button className="underline" type="button" disabled={busy}
+        onClick={() => { if (selected) show(selected); }}>Discard edits</button></p>}
+      <details className="space-y-3">
+        <summary className="font-medium">Import a LaTeX template</summary>
+        <form className="grid items-end gap-2 md:grid-cols-3" onSubmit={importFile}>
+          <label>LaTeX source file<input ref={fileInput} className={input} type="file" accept=".tex" required disabled={busy || !!dirty}
+            onChange={(event) => {
+              const chosen = event.target.files?.[0] ?? null;
+              setFile(chosen);
+              if (chosen) setImportName(chosen.name.replace(/\.tex$/i, "").slice(0, 100));
+            }} /></label>
+          <label>Imported template name<input className={input} required maxLength={100} disabled={busy || !!dirty}
+            value={importName} onChange={(event) => setImportName(event.target.value)} /></label>
+          <button className={button} type="submit" disabled={busy || !!dirty}>Import .tex file</button>
+        </form>
+        <button className={button} type="button" disabled={busy || !!dirty} onClick={() => void run(async () => {
+          await change("/example", "POST");
+          setMessage("Synthetic template added.");
+        })}>Add synthetic example</button>
+      </details>
+      {selected && draft && <div className="space-y-4 border-t pt-4">
+        <div className="space-y-2">
+          <h3 className="font-medium">{selected.name} · Version {selected.version}</h3>
+          <p className="supporting-text">{title[selected.status]} · {selected.locked ? "Locked" : "Editable"}{selected.is_default ? " · Default" : ""}</p>
+          <div className="flex flex-wrap gap-2">
+            <button className={button} type="button" disabled={unavailable || !!dirty || selected.status === "draft"} onClick={() => void run(async () => {
+              await change("/" + selected.id + "/lock", "PUT", { locked: !selected.locked, expected_version: selected.version });
+            })}>{selected.locked ? "Unlock template" : "Lock template"}</button>
+            <button className={button} type="button" disabled={unavailable || !!dirty || selected.status === "draft"} onClick={() => void run(async () => {
+              await request("/default", "PUT", { template_id: selected.is_default ? null : selected.id, expected_version: selected.version });
+              setTemplates(await request<Summary[]>());
+              show(await request<Details>("/" + selected.id));
+            })}>{selected.is_default ? "Clear default" : "Make default"}</button>
+          </div>
+        </div>
+        <fieldset className="grid gap-3 md:grid-cols-3" disabled={busy || selected.locked}>
+          <legend className="font-medium">Template properties</legend>
+          <label>Name<input className={input} maxLength={100} value={draft.name} onChange={(event) => changeDraft({ name: event.target.value })} /></label>
+          <label>Description<input className={input} maxLength={1200} value={draft.description} onChange={(event) => changeDraft({ description: event.target.value })} /></label>
+          <label>Page limit<input className={input} type="number" min={1} max={10} value={draft.page_limit}
+            onChange={(event) => changeDraft({ page_limit: Number(event.target.value) })} /></label>
+        </fieldset>
+        <details className="space-y-3">
+          <summary className="font-medium">LaTeX source and conversion</summary>
+          <label className="block">Layout source<textarea ref={sourceEditor} className={sourceInput} rows={16}
+            spellCheck={false} readOnly={selected.locked} disabled={busy} value={draft.source} onChange={(event) => {
+              changeDraft({ source: event.target.value });
+              setInspection(null);
+            }} /></label>
+          <button className={button} type="button" disabled={busy || selected.locked} onClick={inspect}>Inspect source</button>
+          {inspection && <>
+            <p>{title[inspection.status]}</p>
+            {inspection.status === "draft" && inspection.issues.length === 0 && <p className="supporting-text">Add at least one content slot to complete conversion.</p>}
+            <Diagnostics issues={inspection.issues} />
+          </>}
+          {!selected.locked && <fieldset className="space-y-3" disabled={busy}>
+            <legend className="font-medium">Guided conversion</legend>
+            <p className="supporting-text">Highlight literal text in the source above to turn it into a slot. Keep the braces and formatting commands around the text.</p>
+            <div className="flex flex-wrap items-end gap-2">
+              <label>New slot name<input className={input} maxLength={40} placeholder="candidate-name"
+                value={slotName} onChange={(event) => setSlotName(event.target.value)} /></label>
+              <button className={button} type="button" onClick={() => convert(true)}>Map selected text</button>
+            </div>
+            {inspection && <div className="space-y-2">
+              <label className="profile-check"><input type="checkbox" checked={autoItems} disabled={!inspection.suggestions.length}
+                onChange={(event) => setAutoItems(event.target.checked)} />Map {inspection.suggestions.length} suggested bullet items</label>
+              <label className="profile-check"><input type="checkbox" checked={groupHeadings} disabled={!inspection.can_group_headings}
+                onChange={(event) => setGroupHeadings(event.target.checked)} />Group standalone section headings</label>
+              <button className={button} type="button" disabled={!autoItems && !groupHeadings} onClick={() => convert(false)}>Apply suggested mappings</button>
+            </div>}
+            <p className="supporting-text">Complex layouts may need manual edits. See the documented slot and section markers when automatic mapping is unavailable.</p>
+          </fieldset>}
+        </details>
+        {inspection && inspection.slots.length > 0 && <fieldset className="grid gap-3 md:grid-cols-2" disabled={busy}>
+          <legend className="font-medium">{selected.locked ? "Preview content" : "Content slots"}</legend>
+          {inspection.slots.map((key) => <label key={key} className="block">{key}<input className={input} maxLength={4000}
+            value={draft.values[key] ?? ""} onChange={(event) => changeDraft({ values: { ...draft.values, [key]: event.target.value } })} /></label>)}
+        </fieldset>}
+        {sections.length > 0 && <fieldset className="space-y-2" disabled={busy}>
+          <legend className="font-medium">{selected.locked ? "Preview sections" : "Section settings"}</legend>
+          {!selected.locked && <label className="profile-check"><input type="checkbox" checked={draft.allow_reorder} onChange={(event) => {
+            changeDraft({ allow_reorder: event.target.checked, ...(event.target.checked ? {} : { section_order: null }) });
+          }} />Allow reordering this section group</label>}
+          <ol className="space-y-2">
+            {order.map((key, index) => {
+              const section = sections.find((item) => item.key === key);
+              if (!section) return null;
+              const optional = draft.optional_sections.includes(key);
+              return <li key={key} className="flex flex-wrap items-center gap-3 rounded-lg border p-2">
+                <strong>{section.title}</strong>
+                {!selected.locked && <label className="profile-check"><input type="checkbox" checked={optional}
+                  onChange={(event) => changeDraft({
+                    optional_sections: event.target.checked ? [...draft.optional_sections, key] : draft.optional_sections.filter((item) => item !== key),
+                    included_sections: event.target.checked || included.includes(key) ? draft.included_sections : [...included, key],
+                  })} />Optional · {key}</label>}
+                <label className="profile-check"><input type="checkbox" checked={included.includes(key)} disabled={!optional}
+                  onChange={(event) => changeDraft({ included_sections: event.target.checked ? [...included, key] : included.filter((item) => item !== key) })} />Include</label>
+                {draft.allow_reorder && ([-1, 1] as const).map((direction) => <button key={direction} className={button} type="button"
+                  aria-label={`Move ${section.title} ${direction < 0 ? "up" : "down"}`}
+                  disabled={index + direction < 0 || index + direction >= order.length} onClick={() => {
+                    const moved = [...order];
+                    [moved[index], moved[index + direction]] = [moved[index + direction], moved[index]];
+                    changeDraft({ section_order: moved });
+                  }}>{direction < 0 ? "Up" : "Down"}</button>)}
+              </li>;
+            })}
+          </ol>
+        </fieldset>}
+        <div className="flex flex-wrap gap-2">
+          <button className={button} type="button" disabled={busy || selected.locked || !dirty || !inspection || inspection.status === "blocked"} onClick={() => void run(async () => {
+            await change("/" + selected.id, "PUT", { ...draft, expected_version: selected.version });
+            setMessage("New template version saved.");
+          })}>Save version</button>
+          <button className={button} type="button" disabled={busy || selected.status !== "ready" || layoutChanged} onClick={() => void run(async () => {
+            const result = await request<{ source: string }>("/" + selected.id + "/preview?version=" + selected.version, "POST", {
+              values: draft.values, section_order: draft.section_order, included_sections: draft.included_sections,
+            });
+            setPreviewSource(result.source);
+          })}>Preview composed LaTeX</button>
+        </div>
+        {previewSource !== null && <div className="space-y-2">
+          <label className="block">Composed source<textarea className={sourceInput} readOnly rows={10} value={previewSource} /></label>
+          <button className={button} type="button" onClick={() => setPreviewSource(null)}>Close source preview</button>
+        </div>}
+        <details className="space-y-3">
+          <summary className="font-medium">Duplicate and version history</summary>
+          <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
+            event.preventDefault();
+            void run(() => change("/" + selected.id + "/duplicate", "POST", { name: copyName, expected_version: selected.version }));
+          }}>
+            <label>Duplicate name<input className={input} maxLength={100} value={copyName} required
+              onChange={(event) => setCopyName(event.target.value)} /></label>
+            <button className={button} type="submit" disabled={busy || !!dirty}>Duplicate saved version</button>
+          </form>
+          <ul className="space-y-2">
+            {selected.history.map((item) => <li key={item.version} className="flex flex-wrap items-center gap-2">
+              <span>Version {item.version} · {dateLabel(item.created_at)} · {title[item.status]}</span>
+              {item.version < selected.version && <button className={button} type="button" disabled={busy}
+                onClick={() => void run(async () => setHistoryView(await request<Details>("/" + selected.id + "/versions/" + item.version)))}>
+                View version {item.version}</button>}
+            </li>)}
+          </ul>
+          {historyView && <div className="space-y-2">
+            <p>Version {historyView.version} · {historyView.name} · Page limit {historyView.page_limit}</p>
+            <label className="block">Historical layout source<textarea className={sourceInput} readOnly rows={8} value={historyView.snapshot.source} /></label>
+            <button className={button} type="button" onClick={() => setHistoryView(null)}>Close historical version</button>
+            <button className={button} type="button" disabled={busy || selected.locked || !!dirty} onClick={() => void run(async () => {
+              await change("/" + selected.id + "/versions/" + historyView.version + "/restore", "POST", { expected_version: selected.version });
+              setMessage("Historical snapshot restored as a new version.");
+            })}>Restore as new version</button>
+          </div>}
+        </details>
+      </div>}
+    </div>}
+    <p className="profile-message mt-3" role="status">{busy ? "Working…" : message}</p>
+    <Diagnostics issues={issues} />
+  </section>;
+}
