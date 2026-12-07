@@ -120,7 +120,7 @@ To control section visibility and order, place an approved group at document lev
 
 Each save creates an immutable version. Restoring an earlier snapshot appends a new version. Duplicating copies the latest saved version into an unlocked template with independent history. Locks protect saved layout, content defaults, and section rules. The template store is separate from profiles, AI providers, and workflows. Imported source, metadata, content, and version snapshots use the existing encrypted vault mechanism with a dedicated key. Private template files are excluded by Git ignore rules. Preserve the original template key when backing up the local workspace.
 
-Validation reports unsupported classes, packages, commands, environment issues, and misplaced slots. Known file and command-execution constructs are blocked. Complex macros and external assets may need manual rework. Source preview makes no attempt to compile a template or measure page count. The page limit is saved for future use.
+Validation reports unsupported classes, packages, commands, environment issues, and misplaced slots. Known file and command-execution constructs are blocked. Complex macros and external assets may need manual rework. The source preview shows LaTeX. The rendered review checks the saved page limit against the PDF.
 
 ### Prepare a resume for a shortlisted job
 
@@ -136,10 +136,20 @@ Optional **Ollama wording review** uses the existing local provider gateway and 
 
 ### Compile and approve a PDF
 
-On a machine with a local Linux Docker engine and BuildKit, build the compiler image from the compiler definition alone:
+FRIDAY needs a Linux Docker engine with BuildKit and access to the local Docker socket. On Windows, an existing Linux development host can run FRIDAY and the compiler together. On Windows Home, another option is Debian on WSL 2 with Docker Engine inside Debian. Run the backend in Debian so it uses `/var/run/docker.sock`. Enabling WSL 2 requires an elevated Windows session and a restart. Docker daemon access is privileged, so use an environment where that access is already approved. [Install WSL](https://learn.microsoft.com/en-us/windows/wsl/install) · [Install Docker Engine on Debian](https://docs.docker.com/engine/install/debian/) · [Docker daemon access](https://docs.docker.com/engine/install/linux-postinstall/)
+
+From a Linux checkout with the FRIDAY virtual environment active, build the compiler image from the compiler definition alone and run the live compiler test:
+
+```bash
+docker --host unix:///var/run/docker.sock info --format '{{.OSType}} {{json .SecurityOptions}}'
+docker --host unix:///var/run/docker.sock build -t friday-resume-compiler:1 - < config/resume-compiler.Dockerfile
+FRIDAY_TEST_COMPILER=1 python -m pytest -q tests/test_resume_compiler.py
+```
+
+For a Windows backend with an existing Windows Docker client backed by a Linux engine, use the same local pipe that FRIDAY uses:
 
 ```powershell
-Get-Content -Raw config/resume-compiler.Dockerfile | docker build -t friday-resume-compiler:1 -
+Get-Content -Raw config/resume-compiler.Dockerfile | docker --host npipe:////./pipe/docker_engine build -t friday-resume-compiler:1 -
 $env:FRIDAY_TEST_COMPILER = "1"
 .\.venv\Scripts\python.exe -m pytest -q tests/test_resume_compiler.py
 ```
