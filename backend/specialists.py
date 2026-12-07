@@ -64,6 +64,8 @@ class SpecialistSummary(ToolModel):
 
 
 def select_specialists(objective: str) -> list[Agent]:
+    if objective == "prepare_application":
+        return ["application"]
     if objective == "prepare_documents":
         return ["job_evaluation", "resume_tailoring"]
     if objective == "discover_opportunities":
@@ -82,7 +84,9 @@ def _assignments(agent: Agent, include_catalogue: bool, include_matching: bool) 
 
 
 def planned_tools(agents: list[Agent], include_catalogue: bool = False, include_matching: bool = False, *,
-                  discovery_refresh: bool | None = None, preparation: bool = False) -> list[ToolName]:
+                  discovery_refresh: bool | None = None, preparation: bool = False, application: bool = False) -> list[ToolName]:
+    if application:
+        return ["prepare_application_record"]
     if preparation:
         return ["evaluate_preparation_job", "prepare_job_documents"]
     if discovery_refresh is not None:

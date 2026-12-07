@@ -17,6 +17,7 @@ from backend.job_matching import SemanticPairs
 from backend.job_models import DiscoveryScope, OpportunityRunResult, SourceOutcome
 from backend.resume_tailoring import DraftScope, RewriteResult
 from backend.resume_preparation import MAX_PREPARATIONS, PreparationProgress, PreparationScope, PreparationTarget
+from backend.applications import ApplicationScope
 
 from backend.execution import (
     ActionPreview, Approval, ApprovalDecision, AuditEvent, Destination, ErrorCode,
@@ -39,9 +40,17 @@ class WorkflowStart(BaseModel):
     discovery: DiscoveryScope | None = Field(default=None, exclude_if=lambda value: value is None)
     resume: DraftScope | None = Field(default=None, exclude_if=lambda value: value is None)
     preparation: PreparationScope | None = Field(default=None, exclude_if=lambda value: value is None)
+    application: ApplicationScope | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def validate_context(self) -> WorkflowStart:
+        if self.objective == "prepare_application":
+            if (self.application is None or self.values or self.job_id or self.discovery or self.resume
+                    or self.preparation or self.model_provider or self.request_id is None):
+                raise ValueError("Application preparation requires an application version and request ID.")
+            return self
+        if self.application is not None:
+            raise ValueError("Only application preparation accepts an application scope.")
         if self.objective == "prepare_documents":
             if (self.preparation is None or self.values or self.job_id or self.discovery or self.resume
                     or self.model_provider or self.request_id is None):
@@ -115,6 +124,8 @@ class WorkflowState(BaseModel):
     preparation_targets: list[PreparationTarget] = Field(default_factory=list, max_length=MAX_PREPARATIONS, exclude_if=lambda value: not value)
     preparation_progress: list[PreparationProgress] = Field(default_factory=list, max_length=MAX_PREPARATIONS, exclude_if=lambda value: not value)
     preparation_tools: list[str] = Field(default_factory=list, max_length=2 * MAX_PREPARATIONS, exclude_if=lambda value: not value)
+    application: ApplicationScope | None = Field(default=None, exclude_if=lambda value: value is None)
+    application_prepared: Literal[True] | None = Field(default=None, exclude_if=lambda value: value is None)
     result: int | None = None
     specialist_reports: list[SpecialistReport] = Field(default_factory=list, max_length=6)
     specialist_summary: SpecialistSummary | None = None
@@ -309,7 +320,7 @@ class WorkflowStore:
     @staticmethod
     def needs_review(policy: ExecutionPolicy, state: WorkflowState) -> bool:
         return (
-            state.model_provider is not None or state.preparation is not None or policy.mode == "manual"
+            state.model_provider is not None or state.preparation is not None or state.application is not None or policy.mode == "manual"
             or (policy.mode == "assisted" and not state.context)
         )
 
@@ -342,6 +353,7 @@ class WorkflowStore:
                     discovery=workflow.discovery,
                     resume=workflow.resume,
                     preparation=workflow.preparation,
+                    application=workflow.application,
                 )
             if stopped:
                 raise WorkflowError(409, "Emergency stop is engaged.")
@@ -410,7 +422,7 @@ class WorkflowStore:
             approval, approved_config = entry
             policy, stopped = read_policy(db)
             if decision.decision == "modify":
-                if state.objective in ("job_semantics", "resume_rewrite"):
+                if state.objective in ("job_semantics", "resume_rewrite", "prepare_application"):
                     raise WorkflowError(422, "Start a new review to change its scope.")
                 if decision.provider is None and decision.values is None:
                     raise WorkflowError(422, "Choose a revised destination or sample values.")
@@ -468,11 +480,13 @@ class WorkflowStore:
                     or preview.discovery != state.discovery
                     or preview.resume != state.resume
                     or preview.preparation != (state.preparation_targets if state.preparation else None)
+                    or preview.application != state.application
                     or preview.agents != (state.plan.delegates if state.plan else [])
                     or preview.tools != planned_tools(
                         preview.agents, bool(state.plan and state.plan.job_catalogue), bool(state.plan and state.plan.job_matching),
                         discovery_refresh=bool(state.discovery.source_ids) if state.discovery is not None else None,
                         preparation=state.preparation is not None,
+                        application=state.application is not None,
                     )
                 ):
                     raise WorkflowError(409, "The workflow differs from its approved preview.")

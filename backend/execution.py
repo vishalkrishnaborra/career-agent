@@ -12,11 +12,12 @@ from backend.specialists import SpecialistObjective
 from backend.job_models import DiscoveryScope
 from backend.resume_tailoring import DraftScope
 from backend.resume_preparation import PreparationTarget
+from backend.applications import ApplicationScope
 
 Stage = Literal["planning", "execution", "validation", "completion"]
 Status = Literal["running", "interrupted", "awaiting_approval", "completed", "cancelled", "failed", "timed_out"]
 Objective = Literal["sum", "maximum"]
-WorkflowObjective = Objective | SpecialistObjective | Literal["job_semantics", "resume_rewrite", "prepare_documents"]
+WorkflowObjective = Objective | SpecialistObjective | Literal["job_semantics", "resume_rewrite", "prepare_documents", "prepare_application"]
 ErrorCode = Literal[
     "interrupted", "provider_unavailable", "rate_limited", "provider_error",
     "attempt_timeout", "deadline", "attempt_limit", "invalid_result", "execution_error",
@@ -63,6 +64,7 @@ class ActionPreview(BaseModel):
     discovery: DiscoveryScope | None = Field(default=None, exclude_if=lambda value: value is None)
     resume: DraftScope | None = Field(default=None, exclude_if=lambda value: value is None)
     preparation: list[PreparationTarget] | None = Field(default=None, exclude_if=lambda value: value is None)
+    application: ApplicationScope | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class Approval(BaseModel):

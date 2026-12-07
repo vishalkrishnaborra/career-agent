@@ -76,6 +76,8 @@ from backend.resume_tailoring import (
     RenderScope, ReviewRequest, StartDraft, TailoringStore, VersionOperation,
 )
 from backend.cover_letters import LetterEdit
+from backend.application_answers import AnswerEdit, AnswerUpdate
+from backend.applications import ApplicationDocuments, ApplicationRun, ApplicationScope, ApplicationStart, ApplicationUpdate, QuestionEdit
 from backend.resume_preparation import PreparationCommand
 
 
@@ -168,6 +170,7 @@ def create_app(
     app.state.model_gateway = router
     app.state.workflows = workflows
     preparation_service = workflows.preparation
+    applications = workflows.applications
     configured_token = (
         local_auth_token
         if local_auth_token is not None
@@ -212,7 +215,8 @@ def create_app(
     @app.middleware("http")
     async def prevent_private_response_caching(request: Request, call_next):
         response = await call_next(request)
-        if request.url.path.startswith(("/api/onboarding/", "/api/ai/", "/api/workflows", "/api/jobs", "/api/templates", "/api/tailoring")):
+        if request.url.path.startswith(("/api/onboarding/", "/api/ai/", "/api/workflows", "/api/jobs", "/api/templates",
+                                        "/api/tailoring", "/api/applications")):
             response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -228,6 +232,8 @@ def create_app(
             return JSONResponse(status_code=422, content={"detail": "Check the template ID and version."})
         if request.url.path.startswith("/api/tailoring"):
             return JSONResponse(status_code=422, content={"detail": "Check the resume draft, profile, or version."})
+        if request.url.path.startswith("/api/applications"):
+            return JSONResponse(status_code=422, content={"detail": "Check the application fields and version."})
         details = [
             {
                 "loc": item.get("loc", ()),
@@ -478,6 +484,70 @@ def create_app(
         return tailoring.apply_rewrite(state.resume, state.input_digest, state.rewrite_result)
 
     app.include_router(preparation)
+
+    application = APIRouter(prefix="/api/applications", dependencies=[Depends(authorize_sensitive_operation)])
+
+    @application.get("")
+    def application_workspace(offset: int = Query(default=0, ge=0, le=2_000_000_000)):
+        return applications.workspace_view(offset)
+
+    @application.post("", status_code=201)
+    async def create_application(request: Request):
+        return await run_in_threadpool(applications.create, await _body(request, ApplicationStart, label="application"))
+
+    @application.get("/review")
+    def application_review_queue(offset: int = Query(default=0, ge=0, le=2_000_000_000)):
+        return applications.review_queue(offset)
+
+    @application.get("/answers")
+    def answer_bank():
+        return applications.answer_bank()
+
+    @application.post("/answers", status_code=201)
+    async def add_answer(request: Request):
+        return await run_in_threadpool(applications.save_answer, await _body(request, AnswerEdit, label="answer"))
+
+    @application.get("/answers/{answer_id}")
+    def answer_history(answer_id: UUID):
+        return applications.answer_bank(answer_id)
+
+    @application.put("/answers/{answer_id}")
+    async def edit_answer(answer_id: UUID, request: Request):
+        return await run_in_threadpool(applications.save_answer, await _body(request, AnswerUpdate, label="answer"), answer_id)
+
+    @application.post("/answers/{answer_id}/confirmation")
+    async def confirm_answer(answer_id: UUID, request: Request, confirmed: bool = True):
+        return await run_in_threadpool(applications.confirm_answer, answer_id, await _body(request, VersionGuard, label="answer"),
+                                       confirmed=confirmed)
+
+    @application.get("/{application_id}")
+    def application_detail(application_id: UUID, options: bool = False):
+        return applications.detail(application_id, options=options)
+
+    @application.put("/{application_id}")
+    async def edit_application(application_id: UUID, request: Request):
+        return await run_in_threadpool(applications.settings, application_id, await _body(request, ApplicationUpdate, label="application"))
+
+    @application.post("/{application_id}/questions")
+    async def add_application_question(application_id: UUID, request: Request):
+        return await run_in_threadpool(applications.question, application_id, await _body(request, QuestionEdit, label="question"))
+
+    @application.put("/{application_id}/questions/{question_id}")
+    async def edit_application_question(application_id: UUID, question_id: UUID, request: Request):
+        return await run_in_threadpool(applications.question, application_id, await _body(request, QuestionEdit, label="question"), question_id)
+
+    @application.put("/{application_id}/documents")
+    async def attach_application_documents(application_id: UUID, request: Request):
+        return await run_in_threadpool(applications.set_documents, application_id,
+                                       await _body(request, ApplicationDocuments, label="document"))
+
+    @application.post("/{application_id}/prepare", status_code=202)
+    async def start_application_preparation(application_id: UUID, request: Request):
+        command = await _body(request, ApplicationRun, label="application")
+        scope = ApplicationScope(application_id=application_id, version=command.expected_version)
+        return workflows.start(WorkflowStart(objective="prepare_application", request_id=command.request_id, application=scope))
+
+    app.include_router(application)
 
     @app.get("/api/health")
     def health() -> dict[str, str]:

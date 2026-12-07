@@ -6,7 +6,7 @@ FRIDAY (`career-agent`) is a personal-first project for career research and appl
 
 ## Status
 
-**M4.5 — Supervisor-managed resume and cover letter preparation.**
+**M5.1 — Local application preparation and answer bank.**
 
 The local app supports encrypted profile details, document review, a professional knowledge base, and guided onboarding. The dashboard includes public job-board discovery, manual listings, specialist workflows, provider settings, approvals, and execution history. Model generation is off by default.
 
@@ -188,6 +188,18 @@ Plan the batch, review the target jobs, career profiles, and template revisions,
 Open the prepared documents from the report. Resume and cover letter approvals are separate from permission to run preparation. The cover letter uses confirmed statements and a fixed one-page LaTeX layout. Edit it by retaining, reordering, or omitting confirmed statements, then save a version and compile its PDF. Unsupported paragraphs require revision before approval. Preview each PDF before individual approval or before adding it to a batch. Editing, regenerating, or recompiling a document requires review of the new version or output.
 
 The protected `GET /api/tailoring/approved-cover-letters/{job_id}/{draft_id}/{version}/{render_id}` endpoint returns the exact approved cover letter PDF. The preparation report supplies the current version and render ID for each document. The preparation workflow and cover letter generation run deterministically without a provider. Optional resume wording review continues through its separate approved loopback Ollama workflow.
+
+## Application preparation
+
+Choose **Prepare application** from a listing or open **Applications** and select a shortlisted job. FRIDAY reopens an existing record for the same listing, including known listing merges. Choose a career profile if the available profiles do not give a clear match. Set the target country when the posting is ambiguous, and select the standard fields required for this job.
+
+Use **Plan application preparation**, approve the Application Agent preview in Workflows, and resume the run. The agent can attach a unique current approved resume and cover letter for the job and career profile. When several approved PDFs are available, choose the exact versions in Applications. Refresh readiness after updating a document or answering a question. Readiness reflects the tracked questions, current document approvals, and the existing eligibility checks. It is a local preparation result.
+
+Standard fields are read from confirmed profile and professional records. Work authorization and sponsorship require a matching country and current confirmation. Missing, conflicting, and expired details appear in the **Application review queue**. Add screening questions as needed. Suggested professional evidence is available for review before you write and confirm an answer. Handle legal declarations, agreements, and consent requests manually.
+
+In the **Answer bank**, save a reusable answer draft, optionally limit it by country, employer, role, or career profile, then confirm the saved revision. For the same question, a matching narrower scope takes priority. Competing answers with incomparable scopes require review. Edits create a new revision that needs confirmation. Adding evidence IDs ties confirmation to the current confirmed evidence. A validity date or a change to cited evidence can make an answer outdated. Withdraw an answer to remove it from retrieval while keeping its revision history.
+
+Application questions, answer text, and revisions stay encrypted in the local vault. Standard profile values are read in place. The Application Agent uses deterministic local preparation through the existing supervisor approval and audit controls.
 
 ## Workflows
 

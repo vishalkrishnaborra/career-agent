@@ -47,7 +47,7 @@ const agentLabels = {
   career_intelligence: "Career Intelligence Agent",
 };
 type Agent = keyof typeof agentLabels;
-const objectiveLabels = { career_review: "Career review", ...agentLabels, sum: "Sum", maximum: "Maximum", job_semantics: "Job skill review", discover_opportunities: "Opportunity discovery", resume_rewrite: "Resume wording review", prepare_documents: "Document preparation" };
+const objectiveLabels = { career_review: "Career review", ...agentLabels, sum: "Sum", maximum: "Maximum", job_semantics: "Job skill review", discover_opportunities: "Opportunity discovery", resume_rewrite: "Resume wording review", prepare_documents: "Document preparation", prepare_application: "Application preparation" };
 const deferredLabels = {
   job_search: "Finding live job listings",
   scheduled_discovery: "Refreshing boards on a schedule",
@@ -67,6 +67,7 @@ const toolLabels = {
   rank_opportunities: "Rank opportunities",
   evaluate_preparation_job: "Evaluate target job",
   prepare_job_documents: "Prepare and validate documents",
+  prepare_application_record: "Prepare application record",
 };
 const toolStatuses = {
   succeeded: "Completed",
@@ -106,6 +107,7 @@ type Workflow = {
   specialist_reports: Report[];
   specialist_summary: { agents: number; successful_tools: number; unsuccessful_tools: number } | null;
   updated_at: string;
+  application?: { application_id: string; version: number };
 };
 
 type TargetJob = { id: string; title: string | null; company: string | null };
@@ -220,7 +222,12 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
       setCommand("Prepare documents for selected jobs");
     }
     window.addEventListener("friday:queue-preparation", selectJob);
-    return () => window.removeEventListener("friday:queue-preparation", selectJob);
+    function selectWorkflow(event: Event) { setSelectedId((event as CustomEvent<string>).detail); }
+    window.addEventListener("friday:open-workflow", selectWorkflow);
+    return () => {
+      window.removeEventListener("friday:queue-preparation", selectJob);
+      window.removeEventListener("friday:open-workflow", selectWorkflow);
+    };
   }, []);
 
   useEffect(() => {
@@ -424,6 +431,8 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
                 ? `Skill review for job ${selected.job_id.slice(0, 8)}`
                 : `Plan ${objectiveLabels[selected.plan.operation]} over ${selected.plan.item_count} values`}</p>}
               <p className="supporting-text">Execution attempts {selected.attempts}</p>
+              {selected.application && <p>Application {selected.application.application_id.slice(0, 8)} · v{selected.application.version} ·{" "}
+                <a className="underline" href="#applications">Open application workspace</a></p>}
               {report && report.id === reportId && <div className="space-y-2">
                 <h3 className="font-medium">Preparation report</h3>
                 <button className={button} type="button" disabled={busy} onClick={() => void run(async () => {

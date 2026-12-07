@@ -1,0 +1,397 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import type { FormEvent } from "react";
+
+type Career = { id: string; name: string };
+type Job = { id: string; title: string | null; company: string | null };
+type Scope = { country?: string | null; employer?: string | null; role?: string | null; career_id?: string | null };
+type Render = { draft_id: string; version: number; render_id: string };
+type Fact = { entry_id: string; text: string };
+type Question = {
+  id: string; text: string; standard?: string | null; required: boolean; status: string;
+  value?: unknown; evidence?: string[]; suggestions?: Fact[];
+  kind?: "screening" | "manual"; evidence_term?: string | null;
+};
+type Entry = {
+  id: string; job_id: string; version: number; title: string | null; company: string | null;
+  career_id: string | null; prepared: string | null;
+};
+type Application = Entry & {
+  context: Scope; country_override: string | null; ready: boolean; concerns: string[]; unanswered: number;
+  questions: Question[]; standard_fields: string[];
+  documents: Record<"resume" | "letter", { scope: Render | null; status: string }>;
+  document_options?: Record<"resume" | "letter", Render[]>;
+  eligibility_checks: { criterion: string; outcome: string; explanation: string }[];
+  missing_qualifications: string[];
+};
+type Answer = {
+  id: string; version: number; question: string; answer: string; scope: Scope; evidence_ids: string[];
+  valid_until: string | null; status: string; created: string; confirmed: boolean;
+};
+type Workspace = { applications: Entry[]; careers: Career[]; jobs: Job[]; fields: Record<string, string>; more: boolean };
+type Editor = { id?: string; version?: number; question: string; answer: string; scope: Scope; evidence: string; valid: string };
+
+const button = "retry-button rounded-lg border px-4 py-2";
+const input = "profile-input mt-1 w-full rounded-lg border p-2";
+const blank: Editor = { question: "", answer: "", scope: {}, evidence: "", valid: "" };
+const labels: Record<string, string> = {
+  answered: "Confirmed answer available", ambiguous: "Choose the applicable detail", missing: "Information needed",
+  outdated: "Reconfirmation needed", conflicting: "Conflicting information", manual: "Requires manual handling",
+  incomplete: "Confirmed fields are incomplete", unconfirmed: "Answer needs confirmation", review: "Evidence available for review",
+  approved: "Approved PDF attached", job_unavailable: "The listing is unavailable", career_required: "Choose a career profile",
+  country_conflict: "The country conflicts with the listing", uncertain: "Eligibility needs review",
+  ineligible: "Eligibility requirements are unmet", missing_qualifications: "Qualifications need review",
+  duplicate_listing: "Multiple records refer to a merged listing",
+};
+const label = (key: string) => labels[key] ?? key;
+const title = (item: Pick<Job, "title" | "company">) => [item.title ?? "Untitled listing", item.company].filter(Boolean).join(" · ");
+const field = (form: FormData, name: string) => String(form.get(name) ?? "").trim();
+
+function answerText(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (Array.isArray(value)) return value.map(answerText).join("\n");
+  if (typeof value === "object") return Object.entries(value).map(([key, item]) =>
+    key.replaceAll("_", " ") + " · " + (Array.isArray(item) ? item.join(", ") : String(item))).join("\n");
+  return String(value);
+}
+
+export default function ApplicationSection({ backendUrl }: { backendUrl: string }) {
+  const [token, setToken] = useState("");
+  const [workspace, setWorkspace] = useState<Workspace | null>(null);
+  const [offset, setOffset] = useState(0);
+  const [selectedJob, setSelectedJob] = useState<Job | null>(null);
+  const [detail, setDetail] = useState<Application | null>(null);
+  const [queue, setQueue] = useState<{ items: Application[]; more: boolean } | null>(null);
+  const [queueOffset, setQueueOffset] = useState(0);
+  const [answers, setAnswers] = useState<Answer[] | null>(null);
+  const [editor, setEditor] = useState<Editor>(blank);
+  const [history, setHistory] = useState<Answer[] | null>(null);
+  const [question, setQuestion] = useState<Question | null>(null);
+  const [workflowId, setWorkflowId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const runKey = useRef<{ scope: string; id: string } | null>(null);
+
+  useEffect(() => {
+    function select(event: Event) {
+      const item = (event as CustomEvent<Job>).detail;
+      if (item?.id) setSelectedJob(item);
+    }
+    window.addEventListener("friday:prepare-application", select);
+    return () => window.removeEventListener("friday:prepare-application", select);
+  }, []);
+
+  async function request<T>(path = "", method = "GET", body?: object): Promise<T> {
+    const response = await fetch(backendUrl + "/api/applications" + path, {
+      method, cache: "no-store", headers: { Authorization: "Bearer " + token.trim(),
+        ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined,
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : "Application request failed.");
+    return payload;
+  }
+
+  async function act(action: () => Promise<void>) {
+    setBusy(true); setMessage("");
+    try { await action(); }
+    catch (error) { setMessage(error instanceof Error ? error.message : "Application request failed."); }
+    finally { setBusy(false); }
+  }
+
+  async function refresh(page = offset) {
+    setWorkspace(await request<Workspace>("?offset=" + page));
+    setOffset(page);
+  }
+
+  async function open(identifier: string) {
+    setDetail(await request<Application>("/" + identifier + "?options=true"));
+    setQuestion(null);
+    if (detail?.id !== identifier) setWorkflowId("");
+  }
+
+  async function mutate(path: string, method: string, body: object) {
+    const result = await request<Application>(path, method, body);
+    await open(result.id);
+  }
+
+  async function loadQueue(page = queueOffset) {
+    setQueue(await request("/review?offset=" + page));
+    setQueueOffset(page);
+  }
+
+  async function refreshBank() { setAnswers(await request<Answer[]>("/answers")); }
+
+  function editAnswer(answer: Answer) {
+    setHistory(null);
+    setEditor({ id: answer.id, version: answer.version, question: answer.question, answer: answer.answer,
+      scope: answer.scope, evidence: answer.evidence_ids.join(", "), valid: answer.valid_until ?? "" });
+  }
+
+  function submitAnswer(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void act(async () => {
+      const saved = await request<Answer>("/answers" + (editor.id ? "/" + editor.id : ""), editor.id ? "PUT" : "POST", {
+        question: editor.question, answer: editor.answer, scope: editor.scope,
+        evidence_ids: editor.evidence.split(",").map((value) => value.trim()).filter(Boolean),
+        valid_until: editor.valid || null, ...(editor.id ? { expected_version: editor.version } : {}),
+      });
+      editAnswer(saved);
+      await refreshBank();
+      if (detail) await open(detail.id);
+      setMessage("Answer draft saved. Review and confirm it before reuse.");
+    });
+  }
+
+  function reviewAnswer(answer: Answer, confirmed: boolean) {
+    void act(async () => {
+      const saved = await request<Answer>("/answers/" + answer.id + "/confirmation?confirmed=" + confirmed,
+        "POST", { expected_version: answer.version });
+      if (editor.id === saved.id) editAnswer(saved);
+      await refreshBank();
+      if (detail) await open(detail.id);
+      setMessage(confirmed ? "Answer revision confirmed." : "Answer confirmation withdrawn.");
+    });
+  }
+
+  const path = detail ? "/" + detail.id : "";
+  const answerScope = (scope: Scope) => [scope.country, scope.employer, scope.role,
+    workspace?.careers.find((career) => career.id === scope.career_id)?.name].filter(Boolean).join(" · ") || "Any context";
+
+  return <section id="applications" className="info-panel mt-5 rounded-2xl border p-6 md:p-8">
+    <h2 className="text-2xl font-medium">Applications</h2>
+    {!workspace ? <form className="mt-3 space-y-2" onSubmit={(event) => { event.preventDefault(); void act(() => refresh(0)); }}>
+      <label className="block max-w-lg">Local authorization token
+        <input className={input} type="password" value={token} onChange={(event) => setToken(event.target.value)}
+          required disabled={busy} autoComplete="off" />
+      </label>
+      <button className={button} type="submit" disabled={busy}>Open applications</button>
+    </form> : <div className="mt-4 space-y-5">
+      <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
+        event.preventDefault();
+        const form = new FormData(event.currentTarget);
+        void act(async () => {
+          const created = await request<Application>("", "POST", { job_id: field(form, "job"), career_id: field(form, "career") || null });
+          await open(created.id);
+          await refresh(0);
+        });
+      }}>
+        <label className="block min-w-56 flex-1">Target job
+          <select className={input} key={selectedJob?.id ?? ""} defaultValue={selectedJob?.id ?? ""} name="job" required disabled={busy}>
+            <option value="">Choose a shortlisted job</option>
+            {selectedJob && !workspace.jobs.some((job) => job.id === selectedJob.id) &&
+              <option value={selectedJob.id}>{title(selectedJob)}</option>}
+            {workspace.jobs.map((job) => <option value={job.id} key={job.id}>{title(job)}</option>)}
+          </select>
+        </label>
+        <label className="block min-w-48">Career profile
+          <select className={input} name="career" disabled={busy}>
+            <option value="">Match from configured profiles</option>
+            {workspace.careers.map((career) => <option value={career.id} key={career.id}>{career.name}</option>)}
+          </select>
+        </label>
+        <button className={button} type="submit" disabled={busy}>Open or create application</button>
+      </form>
+      <label className="block max-w-xl">Application record
+        <select className={input} value={detail?.id ?? ""} disabled={busy} onChange={(event) => {
+          const id = event.target.value;
+          if (id) void act(() => open(id)); else setDetail(null);
+        }}>
+          <option value="">Choose a record</option>
+          {detail && !workspace.applications.some((item) => item.id === detail.id) && <option value={detail.id}>{title(detail)}</option>}
+          {workspace.applications.map((item) => <option value={item.id} key={item.id}>{title(item)}</option>)}
+        </select>
+      </label>
+      {(offset > 0 || workspace.more) && <div className="flex gap-2">
+        <button className={button} type="button" disabled={busy || offset === 0} onClick={() => void act(() => refresh(offset - 20))}>Newer applications</button>
+        <button className={button} type="button" disabled={busy || !workspace.more} onClick={() => void act(() => refresh(offset + 20))}>Older applications</button>
+      </div>}
+      {detail && <article className="space-y-4 rounded-lg border p-4">
+        <h3 className="font-medium">{title(detail)}</h3>
+        <p>{detail.ready ? "Ready for your review" : "Preparation needs attention"} · {detail.unanswered} required questions unresolved</p>
+        {detail.prepared && <p>Last supervisor preparation · {new Date(detail.prepared).toLocaleString()}</p>}
+        {detail.concerns.length > 0 && <ul className="list-disc pl-5">{detail.concerns.map((issue) => <li key={issue}>{label(issue)}</li>)}</ul>}
+        {detail.eligibility_checks.length > 0 && <details><summary>Eligibility checks</summary>
+          {detail.eligibility_checks.map((check, index) => <p key={index}>{check.criterion} · {check.explanation}</p>)}
+        </details>}
+        {detail.missing_qualifications.length > 0 && <p>Missing qualifications · {detail.missing_qualifications.join(", ")}</p>}
+        <div className="flex flex-wrap gap-2">
+          <button className={button} type="button" disabled={busy} onClick={() => void act(() => open(detail.id))}>Refresh readiness</button>
+          <button className={button} type="button" disabled={busy} onClick={() => void act(async () => {
+            const scope = detail.id + ":" + detail.version;
+            if (runKey.current?.scope !== scope) runKey.current = { scope, id: crypto.randomUUID() };
+            const run = await request<{ id: string }>(path + "/prepare", "POST",
+              { expected_version: detail.version, request_id: runKey.current.id });
+            runKey.current = null;
+            setWorkflowId(run.id);
+            setMessage("Review the Application Agent preview in Workflows.");
+          })}>Plan application preparation</button>
+          {workflowId && <a className="underline self-center" href="#workflows"
+            onClick={() => window.dispatchEvent(new CustomEvent("friday:open-workflow", { detail: workflowId }))}>Review application workflow</a>}
+        </div>
+        <details>
+          <summary>Application context and standard fields</summary>
+          <form className="mt-2 space-y-2" key={detail.id + detail.version} onSubmit={(event) => {
+            event.preventDefault();
+            const form = new FormData(event.currentTarget);
+            void act(() => mutate(path, "PUT", { expected_version: detail.version, career_id: field(form, "career") || null,
+              country: field(form, "country") || null, fields: form.getAll("field") }));
+          }}>
+            <label className="block max-w-sm">Application career profile<select name="career" className={input} defaultValue={detail.career_id ?? ""}>
+              <option value="">Choose during preparation</option>
+              {workspace.careers.map((career) => <option value={career.id} key={career.id}>{career.name}</option>)}
+            </select></label>
+            <label className="block max-w-sm">Application country
+              <input className={input} name="country" maxLength={100} defaultValue={detail.country_override ?? ""}
+                placeholder={detail.context.country ?? "Choose if the listing is ambiguous"} />
+            </label>
+            <fieldset className="grid gap-2 sm:grid-cols-2">
+              <legend className="font-medium">Required standard fields</legend>
+              {Object.entries(workspace.fields).map(([name, caption]) => <label key={name} className="profile-check">
+                <input type="checkbox" name="field" value={name} defaultChecked={detail.standard_fields.includes(name)} />{caption}
+              </label>)}
+            </fieldset>
+            <button className={button} type="submit" disabled={busy}>Save application context</button>
+          </form>
+        </details>
+        <form className="space-y-2" key={detail.id + ":" + detail.version + ":documents"} onSubmit={(event) => {
+          event.preventDefault();
+          const form = new FormData(event.currentTarget);
+          void act(() => mutate(path + "/documents", "PUT", {
+            expected_version: detail.version,
+            resume: detail.document_options?.resume.find((item) => item.render_id === form.get("resume")) ?? null,
+            letter: detail.document_options?.letter.find((item) => item.render_id === form.get("letter")) ?? null,
+          }));
+        }}>
+          <h4 className="font-medium">Approved documents</h4>
+          <div className="grid gap-2 sm:grid-cols-2">{(["resume", "letter"] as const).map((kind) => {
+            const selected = detail.documents[kind];
+            const options = detail.document_options?.[kind] ?? [];
+            return <label key={kind}>{kind === "resume" ? "Resume" : "Cover letter"} · {label(selected.status)}
+              <select className={input} name={kind} defaultValue={options.some((item) => item.render_id === selected.scope?.render_id)
+                ? selected.scope?.render_id : ""} disabled={busy}>
+                <option value="">Choose an approved PDF</option>
+                {options.map((entry) => <option key={entry.render_id} value={entry.render_id}>
+                  Draft {entry.draft_id.slice(0, 8)} · v{entry.version} · PDF {entry.render_id.slice(0, 8)}
+                </option>)}
+              </select>
+            </label>;
+          })}</div>
+          <button className={button} type="submit" disabled={busy}>Save document selection</button>
+        </form>
+        <div className="space-y-2">
+          <h4 className="font-medium">Application questions</h4>
+          <ul className="space-y-2">{detail.questions.map((item) => <li className="rounded-lg border p-3" key={item.id}>
+            <p>{item.text} · {label(item.status)}{!item.required && " · Optional"}</p>
+            {item.value !== undefined && item.value !== null && <p className="whitespace-pre-wrap">{answerText(item.value)}</p>}
+            {item.evidence?.length ? <p className="supporting-text">Evidence · {item.evidence.join(", ")}</p> : null}
+            {item.suggestions?.length ? <ul className="list-disc pl-5">{item.suggestions.map((fact, index) =>
+              <li key={index}>{fact.text} · Knowledge entry {fact.entry_id}</li>)}</ul> : null}
+            {!item.standard && <div className="flex gap-3">
+              <button type="button" className="underline" disabled={busy} onClick={() => setQuestion(item)}>Edit question</button>
+              {item.status !== "manual" && <button type="button" className="underline" disabled={busy} onClick={() => {
+                setEditor({ ...blank, question: item.text, scope: detail.context,
+                  answer: item.suggestions?.map((fact) => fact.text).join("\n") ?? "",
+                  evidence: [...new Set(item.suggestions?.map((fact) => fact.entry_id))].join(", ") });
+                setHistory(null);
+                document.getElementById("application-answer-bank")?.scrollIntoView();
+              }}>Draft an answer to review</button>}
+            </div>}
+          </li>)}</ul>
+          <form className="space-y-2" key={detail.id + detail.version + (question?.id ?? "")} onSubmit={(event) => {
+            event.preventDefault();
+            const form = new FormData(event.currentTarget);
+            void act(() => mutate(path + "/questions" + (question ? "/" + question.id : ""), question ? "PUT" : "POST", {
+              expected_version: detail.version, text: field(form, "text"), kind: field(form, "kind"),
+              evidence_term: field(form, "term") || null, required: form.get("required") === "on",
+            }));
+          }}>
+            <label className="block">Screening question<input name="text" className={input} maxLength={500} required defaultValue={question?.text ?? ""} /></label>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <label>Question type<select name="kind" className={input} defaultValue={question?.kind ?? "screening"}>
+                <option value="screening">Screening</option><option value="manual">Manual review or declaration</option>
+              </select></label>
+              <label>Professional evidence term<input name="term" className={input} maxLength={80} defaultValue={question?.evidence_term ?? ""} /></label>
+            </div>
+            <label className="profile-check"><input type="checkbox" name="required" defaultChecked={question?.required ?? true} />Required question</label>
+            <button className={button} type="submit" disabled={busy}>{question ? "Save question" : "Add screening question"}</button>
+            {question && <button className={button} type="button" onClick={() => setQuestion(null)}>Cancel question edit</button>}
+          </form>
+        </div>
+      </article>}
+      <div className="space-y-2 border-t pt-3">
+        <h3 className="font-medium">Application review queue</h3>
+        <button className={button} type="button" disabled={busy} onClick={() => void act(() => loadQueue(0))}>Refresh review queue</button>
+        {queue && <>
+          {queue.items.length === 0 && <p>No unresolved items on this page.</p>}
+          <ul className="space-y-2">{queue.items.map((item) => <li className="rounded-lg border p-3" key={item.id}>
+            <button type="button" className="underline" disabled={busy} onClick={() => void act(() => open(item.id))}>{title(item)}</button>
+            <p>{item.unanswered} required questions unresolved · Resume {label(item.documents.resume.status)} · Cover letter {label(item.documents.letter.status)}</p>
+            {item.questions.map((entry) => <p key={entry.id}>{entry.text} · {label(entry.status)}</p>)}
+          </li>)}</ul>
+          {queueOffset > 0 && <button className={button} type="button" disabled={busy} onClick={() => void act(() => loadQueue(queueOffset - 20))}>Previous review page</button>}
+          {queue.more && <button className={button} type="button" disabled={busy} onClick={() => void act(() => loadQueue(queueOffset + 20))}>Next review page</button>}
+        </>}
+      </div>
+      <div id="application-answer-bank" className="space-y-3 border-t pt-3">
+        <h3 className="font-medium">Answer bank</h3>
+        <form className="space-y-2" onSubmit={submitAnswer}>
+          <label className="block">Reusable question<input className={input} required maxLength={500} value={editor.question}
+            onChange={(event) => setEditor({ ...editor, question: event.target.value })} /></label>
+          <label className="block">Reusable answer<textarea className={input} required maxLength={4000} rows={4} value={editor.answer}
+            onChange={(event) => setEditor({ ...editor, answer: event.target.value })} /></label>
+          <fieldset className="grid gap-2 sm:grid-cols-2">
+            <legend>Apply only in matching contexts</legend>
+            {(["country", "employer", "role"] as const).map((key) => <label className="capitalize" key={key}>{key}
+              <input className={input} maxLength={key === "country" ? 100 : 200} value={editor.scope[key] ?? ""}
+                onChange={(event) => setEditor({ ...editor, scope: { ...editor.scope, [key]: event.target.value || null } })} />
+            </label>)}
+            <label>Answer career profile<select className={input} value={editor.scope.career_id ?? ""}
+              onChange={(event) => setEditor({ ...editor, scope: { ...editor.scope, career_id: event.target.value || null } })}>
+              <option value="">Any career profile</option>{workspace.careers.map((career) => <option key={career.id} value={career.id}>{career.name}</option>)}
+            </select></label>
+          </fieldset>
+          <label className="block">Evidence IDs, separated by commas<input className={input} value={editor.evidence}
+            onChange={(event) => setEditor({ ...editor, evidence: event.target.value })} /></label>
+          <label className="block max-w-sm">Valid through<input type="date" className={input} value={editor.valid}
+            onChange={(event) => setEditor({ ...editor, valid: event.target.value })} /></label>
+          <div className="flex flex-wrap gap-2">
+            <button className={button} type="submit" disabled={busy}>Save answer draft</button>
+            {editor.id && <button className={button} type="button" disabled={busy} onClick={() => { setEditor(blank); setHistory(null); }}>New answer</button>}
+            <button className={button} type="button" disabled={busy} onClick={() => void act(refreshBank)}>Load answer bank</button>
+          </div>
+        </form>
+        {answers && <ul className="space-y-2">{answers.map((answer) => <li key={answer.id} className="space-y-1 rounded-lg border p-3">
+          <p>{answer.question} · v{answer.version} · {answer.status}</p>
+          <p className="whitespace-pre-wrap">{answer.answer}</p>
+          <p className="supporting-text">{answerScope(answer.scope)}</p>
+          <div className="flex flex-wrap gap-2">
+            <button className={button} type="button" disabled={busy} onClick={() => editAnswer(answer)}>Edit answer</button>
+            {answer.status !== "confirmed" && <button className={button} type="button" disabled={busy}
+              onClick={() => reviewAnswer(answer, true)}>Confirm answer revision</button>}
+            {answer.status !== "withdrawn" && <button className={button} type="button" disabled={busy}
+              onClick={() => reviewAnswer(answer, false)}>Withdraw from reuse</button>}
+            <button className={button} type="button" disabled={busy} onClick={() => void act(async () =>
+              setHistory(await request<Answer[]>("/answers/" + answer.id)))}>View answer history</button>
+          </div>
+        </li>)}</ul>}
+        {history && <div className="space-y-2">
+          <h4 className="font-medium">Answer history</h4>
+          {history.map((revision) => <div key={revision.version} className="border-t pt-2">
+            <p>Version {revision.version} · {revision.confirmed ? "Confirmed at this revision" : revision.status} · {new Date(revision.created).toLocaleString()}</p>
+            <p>{revision.question} · {answerScope(revision.scope)}{revision.valid_until && " · Through " + revision.valid_until}</p>
+            <p className="whitespace-pre-wrap">{revision.answer}</p>
+            {revision.evidence_ids.length > 0 && <p>Evidence · {revision.evidence_ids.join(", ")}</p>}
+          </div>)}
+        </div>}
+      </div>
+      <button className={button} type="button" disabled={busy} onClick={() => {
+        setWorkspace(null); setToken(""); setDetail(null); setQueue(null); setAnswers(null);
+        setEditor(blank); setHistory(null); setQuestion(null); setMessage(""); setWorkflowId("");
+        runKey.current = null;
+      }}>Lock applications</button>
+    </div>}
+    <p className="profile-message mt-3" role="status">{busy ? "Working…" : message}</p>
+  </section>;
+}

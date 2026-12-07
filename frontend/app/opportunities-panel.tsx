@@ -330,6 +330,8 @@ export default function OpportunitiesPanel<T>({
             {item.disposition !== "new" && ` · ${item.disposition}`}{item.locations.length ? ` · ${item.locations.join(", ")}` : ""}</p>
           <a className="underline" href="#workflows"
             onClick={() => window.dispatchEvent(new CustomEvent("friday:queue-preparation", { detail: [item] }))}>Prepare documents</a>
+          {" · "}<a className="underline" href="#applications"
+            onClick={() => window.dispatchEvent(new CustomEvent("friday:prepare-application", { detail: item }))}>Prepare application</a>
         </div>
       </li>)}
     </ul>

@@ -426,18 +426,18 @@ class TemplateStore:
         return {"source": compose_snapshot(snapshot, options), "page_limit": snapshot.page_limit}
 
 
-async def _body(request: Request, model: type[_T]) -> _T:
+async def _body(request: Request, model: type[_T], *, label: str = "template") -> _T:
     if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
-        raise TemplateError(415, "Send template data as JSON.")
+        raise TemplateError(415, f"Send {label} data as JSON.")
     data = bytearray()
     async for chunk in request.stream():
         if len(data) + len(chunk) > _MAX_BODY:
-            raise TemplateError(413, "The template request is too large.")
+            raise TemplateError(413, f"The {label} request is too large.")
         data.extend(chunk)
     try:
         return model.model_validate_json(data)
     except ValidationError:
-        raise TemplateError(422, "Check the template fields, source size, and content limits.") from None
+        raise TemplateError(422, f"Check the {label} fields and content limits.") from None
 
 
 def template_router(store: TemplateStore, authorize: Callable) -> APIRouter:

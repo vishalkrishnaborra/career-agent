@@ -32,6 +32,7 @@ export type Approval = {
     input_digest?: string;
     resume?: { draft_id: string; version: number };
     preparation?: { job_id: string; career_id: string | null; template_version: number | null; issue: string | null }[];
+    application?: { application_id: string; version: number };
     discovery?: { source_ids: string[]; search: { query: string; location: string; company: string } };
   };
 };
@@ -91,6 +92,8 @@ function ApprovalPreview({ approval, busy, decide, reviewScope }: {
       {preview.agents.length > 0 && <p>{preview.agents.map(readable).join(", ")} will use {preview.tools.map(readable).join(", ")}.</p>}
       {preview.preparation && <p>Allow local document preparation for {preview.preparation.length} selected jobs.
         Generated documents await separate review. <a className="underline" href="#workflows">See the preparation report for scope.</a></p>}
+      {preview.application && <p>Allow a local readiness check and attachment of current approved documents for application{" "}
+        {preview.application.application_id.slice(0, 8)} v{preview.application.version}.</p>}
       {preview.discovery && <p>Review the search filters and selected sources in <a className="underline" href="#ranked-matches">Job discovery</a>.</p>}
       {preview.values.length > 0 && <p>Compute the {preview.objective} of [{preview.values.join(", ")}].{preview.provider && " Return the numeric value."}</p>}
       {preview.provider && <p>Destination {preview.provider} · Model {preview.model} · One zero-cost request. {resume

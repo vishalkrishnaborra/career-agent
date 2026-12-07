@@ -26,6 +26,7 @@
 | M4.3 — LaTeX compilation and PDF generation | Completed |
 | M4.4 — Resume validation, comparison and version management | Completed |
 | M4.5 — Resume tailoring agent and workflow integration | Completed |
+| M5.1 — Application preparation and intelligent answer bank | Completed |
 
 ## M0.5 verified results
 
@@ -199,5 +200,13 @@
 - All 167 backend tests passed with real compilation enabled in the existing Debian WSL 2 and Docker environment. A real batch isolated an overflowing resume and continued preparing the next job. Tests verified repeat-run reuse, pause and restart recovery, cancellation, approval rollback, stale and mismatched document rejection, and rejection of unsupported cover letter wording.
 - Frontend type checking, production build, and `pip check` passed. The npm production dependency audit reported zero vulnerabilities. Production Chrome verified a natural-language batch, scoped execution approval, both PDF previews, resume approval, two-letter batch approval, report refresh, and regeneration invalidation. Live HTTP verified authorization, no-store responses, encrypted artifact storage, and exact PDF retrieval.
 - Preparation and cover letter generation use no model requests. Optional resume wording review continues through the separately approved local Ollama workflow. No dependencies were added. Validation servers were stopped and the previously launched inspection servers stayed running.
+
+## M5.1 verified results
+
+- Added stable job-specific application records and duplicate prevention for repeated creation and known listing aliases. Preparation uses the selected career profile, revalidates exact resume and cover letter approvals, and attaches the current PDFs when each choice is unique. Readiness identifies missing documents, unresolved questions, and eligibility concerns.
+- Added encrypted application questions and an encrypted answer bank with explicit confirmation, withdrawal, evidence references, contextual scopes, validity dates, and revision history. Confirmed standard fields are read from the existing vault and knowledge base. Conflicts, expired authorization, stale evidence, and legal or consent questions surface in the review queue. Evidence suggestions require human review.
+- The dashboard supports application creation, document selection, questions, answer revisions, readiness, and the consolidated review queue. The supervisor delegates authorized preparation to the Application Agent using the existing permission, approval, and redacted audit controls. Preparation is deterministic. No dependencies were added.
+- All 172 backend tests passed with real compilation enabled. Frontend type checking, production build, and `pip check` passed. The npm production dependency audit reported zero vulnerabilities. Chrome exercised confirmed fields, scoped supervisor approval, exact PDF attachment, evidence suggestions, answer confirmation and history, manual consent review, and locking. Live HTTP verified authorization, no-store responses, CORS, encrypted answer contents, and queue and audit redaction.
+- The Debian inspection backend was restarted with its existing token and data directory. The Windows inspection frontend stayed running.
 
 This file records milestone status only; it does not define requirements for pending work.

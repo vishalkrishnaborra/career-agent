@@ -20,6 +20,7 @@ from backend.jobs import JobDiscovery
 from backend.job_workspace import JobWorkspace
 from backend.resume_tailoring import RewriteResult, TailoringStore
 from backend.resume_preparation import Preparation, PreparationProgress
+from backend.applications import Applications
 from backend.resume_templates import TemplateError
 from backend.routing import ModelRouter, RoutePermit, RoutingPaused
 from backend.specialist_tools import ToolRegistry
@@ -80,6 +81,7 @@ class WorkflowEngine:
         self._workspace = workspace
         self._tailoring = tailoring
         self.preparation = Preparation(tailoring) if tailoring is not None else None
+        self.applications = Applications(tailoring, self.preparation.letters) if self.preparation is not None else None
         self._tasks: dict[str, asyncio.Task[None]] = {}
 
         graph = StateGraph(_GraphState, context_schema=_Run)
@@ -127,19 +129,20 @@ class WorkflowEngine:
         if not self.store.needs_review(policy, state) or self.store.approval(state.id):
             return None
         model, configuration = self._provider_configuration(state.model_provider) if state.model_provider else (None, None)
-        kind = ("local_preparation" if state.preparation else "model_generation" if state.model_provider else
+        kind = ("local_preparation" if state.preparation or state.application else "model_generation" if state.model_provider else
                 "local_compute" if state.context else "workspace_read")
         agents = state.plan.delegates if state.plan else []
         return self._checkpoint(state, owner, preview=ActionPreview(
             kind=kind, objective=state.objective, agents=agents,
             tools=planned_tools(agents, bool(state.plan and state.plan.job_catalogue), bool(state.plan and state.plan.job_matching),
                                 discovery_refresh=bool(state.discovery.source_ids) if state.discovery is not None else None,
-                                preparation=state.preparation is not None),
+                                preparation=state.preparation is not None, application=state.application is not None),
             values=state.context, provider=state.model_provider, model=model,
             job_id=state.job_id, input_digest=state.input_digest,
             discovery=state.discovery,
             resume=state.resume,
             preparation=state.preparation_targets if state.preparation else None,
+            application=state.application,
         ), configuration=configuration)
 
     async def _plan(self, data: _GraphState, runtime: Runtime[_Run]) -> _GraphState:
@@ -161,6 +164,10 @@ class WorkflowEngine:
             if not self.preparation:
                 raise WorkflowError(409, "Document preparation is unavailable.")
             state.preparation_targets = self.preparation.plan(state.preparation)
+        if state.application is not None:
+            if not self.applications:
+                raise WorkflowError(409, "Application preparation is unavailable.")
+            state.input_digest = self.applications.plan(state.application)
         state.plan = WorkflowPlan(
             operation=state.objective, item_count=len(state.preparation_targets) if state.preparation else len(state.context),
             delegates=delegates, job_catalogue="job_discovery" in delegates,
@@ -189,6 +196,22 @@ class WorkflowEngine:
             return review
         self.store.authorize(state.id, owner)
         policy, _ = self.store.policy()
+        if state.application is not None:
+            if not state.attempts:
+                state.attempts = 1
+                self._checkpoint(state, owner)
+            if not self.applications:
+                raise WorkflowError(409, "Application preparation is unavailable.")
+            event = AuditEvent(event="tool_started", workflow_id=state.id, agent="application", tool="prepare_application_record")
+            self.store.authorize(state.id, owner, event=event, preparation_key="prepare_application_record")
+            await asyncio.to_thread(self.applications.prepare, state.application, state.input_digest,
+                                    lambda: self.store.authorize(state.id, owner))
+            self.store.authorize(state.id, owner)
+            self.store.append_event(AuditEvent(event="tool_finished", workflow_id=state.id, agent="application",
+                                               tool="prepare_application_record", tool_status="succeeded"))
+            state.application_prepared = True
+            self._advance(state, "validation")
+            return self._checkpoint(state, owner)
         if state.preparation is not None:
             if not state.attempts:
                 state.attempts = 1
@@ -475,7 +498,9 @@ class WorkflowEngine:
     async def _validate(self, data: _GraphState, runtime: Runtime[_Run]) -> _GraphState:
         state = WorkflowState.model_validate(data["workflow"])
         assigned = select_specialists(state.objective)
-        if state.preparation is not None:
+        if state.application is not None:
+            valid = state.application_prepared is True
+        elif state.preparation is not None:
             valid = ([item.job_id for item in state.preparation_progress] == state.preparation.job_ids and
                      all(item.phase == "complete" for item in state.preparation_progress))
         elif state.discovery is not None:
@@ -560,7 +585,7 @@ class WorkflowEngine:
             self._settle(state.id, owner, "interrupted", "interrupted")
             raise
         except TimeoutError:
-            self._settle(state.id, owner, "interrupted" if state.preparation is not None else "timed_out", "deadline")
+            self._settle(state.id, owner, "interrupted" if state.preparation or state.application else "timed_out", "deadline")
         except (WorkflowError, JobError, TemplateError):
             self._settle(state.id, owner, "failed", "permission_denied")
         except Exception:

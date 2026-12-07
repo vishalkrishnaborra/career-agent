@@ -18,7 +18,7 @@ Agent = Literal[
 ]
 ToolName = Literal[
     "preferences", "professional_evidence", "document_inventory", "job_catalogue", "job_matching",
-    "refresh_job_source", "rank_opportunities", "evaluate_preparation_job", "prepare_job_documents",
+    "refresh_job_source", "rank_opportunities", "evaluate_preparation_job", "prepare_job_documents", "prepare_application_record",
 ]
 ToolStatus = Literal["succeeded", "denied", "invalid_input", "invalid_output", "failed", "timed_out"]
 

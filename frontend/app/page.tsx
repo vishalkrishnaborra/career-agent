@@ -10,6 +10,7 @@ import WorkflowsSection from "./workflows-section";
 import JobDiscoverySection from "./job-discovery-section";
 import ResumeTemplateSection from "./resume-template-section";
 import ResumeTailoringSection from "./resume-tailoring-section";
+import ApplicationSection from "./application-section";
 
 type Branding = {
   display_name: string;
@@ -111,6 +112,7 @@ export default function Home() {
             <a className="profile-link rounded-lg border px-4 py-2" href="#resume-tailoring">
               Resume preparation
             </a>
+            <a className="profile-link rounded-lg border px-4 py-2" href="#applications">Applications</a>
             <a className="profile-link rounded-lg border px-4 py-2" href="#workflows">
               Workflows
             </a>
@@ -179,6 +181,7 @@ export default function Home() {
         <JobDiscoverySection backendUrl={backendUrl} />
         <ResumeTemplateSection backendUrl={backendUrl} />
         <ResumeTailoringSection backendUrl={backendUrl} />
+        <ApplicationSection backendUrl={backendUrl} />
         <WorkflowsSection backendUrl={backendUrl} />
         <AISettingsSection backendUrl={backendUrl} />
         <OnboardingSection backendUrl={backendUrl} />

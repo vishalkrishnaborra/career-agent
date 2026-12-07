@@ -104,6 +104,10 @@ class JobStore:
                         id TEXT PRIMARY KEY, status TEXT NOT NULL, expires_at REAL,
                         last_seen REAL NOT NULL, data TEXT NOT NULL
                     );
+                    CREATE TABLE IF NOT EXISTS job_aliases (
+                        id TEXT PRIMARY KEY, job_id TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS job_aliases_target ON job_aliases(job_id);
                     CREATE TABLE IF NOT EXISTS job_observations (
                         reference TEXT PRIMARY KEY, job_id TEXT NOT NULL REFERENCES jobs(id),
                         source_id TEXT NOT NULL, provider TEXT NOT NULL, external_id TEXT NOT NULL,
@@ -320,6 +324,8 @@ class JobStore:
                     ON CONFLICT(job_id) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at
                     WHERE excluded.updated_at >= job_dispositions.updated_at
                 """, (job_id, duplicate))
+                db.execute("UPDATE job_aliases SET job_id = ? WHERE job_id = ?", (job_id, duplicate))
+                db.execute("INSERT INTO job_aliases VALUES (?, ?)", (duplicate, job_id))
                 db.execute("DELETE FROM jobs WHERE id = ?", (duplicate,))
         data = job.model_dump_json()
         changed = existing is None or existing["data"] != data or not existing["active"]
@@ -452,6 +458,15 @@ class JobStore:
     def get(self, job_id: str) -> JobView:
         with self._connection() as db:
             return self._job(db, job_id, time.time())
+
+    def identity(self, job_id: str) -> tuple[JobView, list[str]]:
+        """Resolve a listing and its previously merged identifiers in one read."""
+        with self._connection() as db:
+            db.execute("BEGIN")
+            alias = db.execute("SELECT job_id FROM job_aliases WHERE id = ?", (job_id,)).fetchone()
+            job = self._job(db, alias["job_id"] if alias else job_id, time.time())
+            aliases = [row["id"] for row in db.execute("SELECT id FROM job_aliases WHERE job_id = ?", (job.id,))]
+            return job, aliases
 
     def browse(self, limit: int, offset: int, status: JobStatus | None) -> list[JobSummary]:
         with self._connection() as db:

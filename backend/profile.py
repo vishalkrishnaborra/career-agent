@@ -815,8 +815,36 @@ class ProfileStore:
                           if key in entry and confirmed(key)}
                 if entry.get("expires_on") and not confirmed("expires_on"):
                     values.pop("authorized", None)
+                    values.pop("sponsorship_required", None)
                 records.append(WorkAuthorization.model_validate(values))
             return records
+
+    def confirmed_application_values(self, paths: tuple[str, ...], *, authorized: bool = False) -> dict[str, Any]:
+        """Read confirmed personal fields and their values from the same vault snapshot."""
+        if not authorized:
+            raise PermissionError("Sensitive profile access is not authorized.")
+        with self._connection() as connection:
+            row = self._read_row(connection)
+            if row is None or row["sensitive_ciphertext"] is None:
+                return {}
+            confirmed = self._confirmed_fields(row)
+            data = self._decrypt_sensitive(row["sensitive_ciphertext"])
+            values = {}
+            for path in paths:
+                if not path.startswith("personal."):
+                    raise ProfileDataError("Request a confirmed personal field.")
+                value = _lookup_path(data, path)
+                if not _is_present(value):
+                    continue
+                if isinstance(value, list):
+                    whole = path in confirmed
+                    items = [item for index, item in enumerate(value)
+                             if (whole or f"{path}.{index}" in confirmed) and _is_present(item)]
+                    if items:
+                        values[path] = items
+                elif path in confirmed or any(path.startswith(field + ".") for field in confirmed):
+                    values[path] = value
+            return values
 
     def save_work_authorization(self, record: WorkAuthorization, country_key, *, authorized: bool = False) -> None:
         if not authorized:
