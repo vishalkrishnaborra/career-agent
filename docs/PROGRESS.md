@@ -18,6 +18,7 @@
 | M2.4 — Model routing and quota management | Completed |
 | M2.5 — Human approval and execution recovery | Completed |
 | M3.1 — Job discovery infrastructure | Completed |
+| M3.2 — Expanded employer and platform coverage | Completed |
 
 ## M0.5 verified results
 
@@ -123,5 +124,13 @@
 - Added protected source and browsing controls and a local catalogue tool for the Job Discovery Agent. The agent reads catalogue counts and uses the existing approval policy for workspace reads. Board refreshes are user-triggered. Pasted URLs are stored without being requested by the backend.
 - All 129 backend tests passed. Frontend type checking, production build, `pip check`, and production browser and HTTP checks passed. A single read per provider normalized live Greenhouse and Ashby listings. Lever's documented example returned an empty board, and populated Lever pagination was covered by mocks.
 - No dependencies were added. npm audit found zero vulnerabilities, and OSV returned no advisories for 56 installed Python distributions.
+
+## M3.2 verified results
+
+- Added a configurable directory with 29 employers across the USA, India, and other markets. It includes early- and growth-stage startups, mid-sized companies, unicorns, MAANG, semiconductor and aerospace companies, research organizations, and non-tech enterprises. Local custom entries and enable/disable settings persist in SQLite.
+- Added public SmartRecruiters boards, a compatible structured GitHub internship adapter, and the Duke University Libraries careers feed. Retained Greenhouse, Lever, and Ashby. The dashboard supports source search and filters, health and cooldown details, and assisted discovery with manual imports for LinkedIn, Indeed, Glassdoor, Wellfound, Handshake, Naukri, and other sites. SimplifyJobs starts in assisted mode and automated use requires explicit permission.
+- Live refreshes read 247 Zoox jobs through Lever, 60 CERN and 111 Freshworks jobs through SmartRecruiters, 317 Canonical jobs through Greenhouse, 30 Linear and 185 Ramp jobs through Ashby, six Duke University Libraries entries, and 2,625 active, visible internship entries from the Vansh repository through the GitHub Contents API. Counts reflect the feeds at verification time.
+- Backend tests cover authorization, persisted employer settings, safe URLs, conditional GitHub updates, cooldown, deduplication, assisted import provenance, and rejection of redirects and XML declarations that introduce entities. No dependencies were added.
+- All 132 backend tests passed. Frontend type checking, the production build, and `pip check` passed. Production HTTP checks covered the dashboard, protected employer endpoints, custom employer creation and disabling, assisted import, and CORS. npm audit and OSV reported zero advisories. Security review confirmed read-only requests to fixed hosts, response limits, and local storage of pasted links without fetching them.
 
 This file records milestone status only; it does not define requirements for pending work.

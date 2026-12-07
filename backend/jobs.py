@@ -15,16 +15,27 @@ from uuid import uuid4
 import httpx
 
 from backend.job_models import (
+    EmployerInput, EmployerView,
     JobData, JobError, JobStatus, JobSummary, JobView, ManualJob, Observation,
     RefreshResult, RefreshStatus, SourceInput, SourceUpdate, SourceView, canonical_job_url,
 )
-from backend.job_sources import REQUEST_TIMEOUT, SOURCES, SourceFailure
+from backend.job_sources import CAREER_FEEDS, REQUEST_TIMEOUT, SOURCES, SourceFailure
 
 _REFRESH_TIMEOUT = 25
 _REFRESH_INTERVAL = 60
 _HOST_INTERVAL = 1
 _MANUAL_SOURCE = "manual"
 _STATUS_SQL = "CASE WHEN expires_at <= ? THEN 'expired' ELSE status END"
+_DIRECTORY = Path(__file__).resolve().parents[1] / "config" / "employers.json"
+_HEALTH_MESSAGES = {
+    "partial": "Some listings could not be verified. Previously seen jobs were kept. Check the source and retry after cooldown.",
+    "rate_limited": "The provider asked FRIDAY to slow down. Wait until the next refresh time.",
+    "unavailable": "Check that the board identifier and region are current, then retry. Use manual import if the feed has moved.",
+    "restricted": "The provider denied access. Confirm permission or use manual import.",
+    "invalid": "The source format was unexpected. Check the board or repository identifier and use manual import if the format changed.",
+    "timeout": "The source did not respond in time. Retry after cooldown.",
+    "paused": "Enable the source and its employer, and clear the emergency stop before retrying.",
+}
 
 
 def _time(value: float | None) -> datetime | None:
@@ -60,6 +71,9 @@ def _same_role(first: JobData, second: JobData) -> bool:
 class JobStore:
     def __init__(self, data_dir: Path) -> None:
         self.path = data_dir / "jobs.sqlite3"
+        self.directory = {
+            entry.id: entry for entry in map(EmployerView.model_validate, json.loads(_DIRECTORY.read_text(encoding="utf-8")))
+        }
 
     @contextmanager
     def _connection(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
@@ -79,6 +93,9 @@ class JobStore:
                     );
                     CREATE TABLE IF NOT EXISTS discovery_hosts (
                         host TEXT PRIMARY KEY, next_allowed REAL NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS discovery_employers (
+                        id TEXT PRIMARY KEY, enabled INTEGER NOT NULL, data TEXT
                     );
                     CREATE TABLE IF NOT EXISTS jobs (
                         id TEXT PRIMARY KEY, status TEXT NOT NULL, expires_at REAL,
@@ -127,9 +144,55 @@ class JobStore:
             **{key: row[key] for key in ("id", "provider", "board", "company", "employer_group", "region")},
             enabled=bool(row["enabled"]), status=status, last_checked=_time(row["last_checked"]),
             last_complete=_time(row["last_complete"]), next_allowed=_time(row["next_allowed"]),
+            message=_HEALTH_MESSAGES.get(status),
         )
 
+    def _employers(self, db) -> dict[str, EmployerView]:
+        entries = self.directory.copy()
+        for row in db.execute("SELECT id, enabled, data FROM discovery_employers"):
+            entry = EmployerView.model_validate_json(row["data"]) if row["data"] else entries.get(row["id"])
+            if entry:
+                entries[entry.id] = entry.model_copy(update={"enabled": bool(row["enabled"])})
+        return entries
+
+    def employers(self) -> list[EmployerView]:
+        with self._connection() as db:
+            return sorted(self._employers(db).values(), key=lambda entry: entry.name.casefold())
+
+    def add_employer(self, employer: EmployerInput) -> EmployerView:
+        entry = EmployerView(id=uuid4().hex, **employer.model_dump())
+        with self._connection(write=True) as db:
+            entries = self._employers(db)
+            if any(_normalized(item.name) == _normalized(entry.name) for item in entries.values()):
+                raise JobError(409, "An employer with that name is already in the directory.")
+            db.execute("INSERT INTO discovery_employers VALUES (?, 1, ?)", (entry.id, entry.model_dump_json()))
+        return entry
+
+    def set_employer_enabled(self, employer_id: str, enabled: bool) -> EmployerView:
+        with self._connection(write=True) as db:
+            employer = self._employers(db).get(employer_id)
+            if employer is None:
+                raise JobError(404, "Employer not found.")
+            db.execute("""
+                INSERT INTO discovery_employers VALUES (?, ?, NULL)
+                ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled
+            """, (employer_id, enabled))
+            return employer.model_copy(update={"enabled": enabled})
+
+    def _employer_enabled(self, db, row) -> bool:
+        for employer in self._employers(db).values():
+            if employer.enabled:
+                continue
+            if _normalized(employer.name) == _normalized(row["company"]) or any(
+                board.provider == row["provider"] and board.region == row["region"]
+                and board.board.casefold() == row["board"].casefold() for board in employer.boards
+            ):
+                return False
+        return True
+
     def add_source(self, source: SourceInput) -> SourceView:
+        if source.provider == "career_rss" and source.board not in CAREER_FEEDS:
+            raise JobError(422, "Choose a supported employer feed from the directory.")
         source_id = str(uuid4())
         with self._connection(write=True) as db:
             existing = db.execute(
@@ -169,6 +232,8 @@ class JobStore:
             now = time.time()
             if not row["enabled"]:
                 raise JobError(409, "Enable this source before refreshing it.")
+            if not self._employer_enabled(db, row):
+                raise JobError(409, "Enable the employer before refreshing this source.")
             if row["lease_until"] is not None and row["lease_until"] > now:
                 raise JobError(409, "This source is already refreshing.")
             if row["next_allowed"] is not None and row["next_allowed"] > now:
@@ -191,7 +256,7 @@ class JobStore:
         with self._connection(write=True) as db:
             row = self._source(db, source_id)
             now = time.time()
-            if not row["enabled"] or row["owner"] != owner or row["lease_until"] <= now:
+            if not row["enabled"] or row["owner"] != owner or row["lease_until"] <= now or not self._employer_enabled(db, row):
                 raise SourceFailure("paused")
             host_row = db.execute("SELECT next_allowed FROM discovery_hosts WHERE host = ?", (host,)).fetchone()
             if host_row and host_row["next_allowed"] > now:
@@ -254,7 +319,8 @@ class JobStore:
     def _rebuild(db, job_id: str, now: float) -> None:
         rows = db.execute("""
             SELECT * FROM job_observations WHERE job_id = ?
-            ORDER BY CASE WHEN provider = 'manual' THEN 1 WHEN active = 1 THEN 0 ELSE 2 END,
+            ORDER BY CASE WHEN active = 0 THEN 3 WHEN provider = 'manual' THEN 2
+                WHEN provider IN ('github', 'career_rss') THEN 1 ELSE 0 END,
                 last_changed DESC, reference
         """, (job_id,)).fetchall()
         if not rows:
@@ -265,7 +331,7 @@ class JobStore:
         for row in rows:
             details = JobData.model_validate_json(row["data"])
             deadline = details.deadline.timestamp() if details.deadline else None
-            if row["provider"] == "manual":
+            if row["provider"] in ("manual", "career_rss"):
                 manual_deadlines.append(deadline)
             else:
                 ats = True
@@ -294,12 +360,13 @@ class JobStore:
         ))
 
     def manual(self, job: ManualJob) -> JobView:
-        normalized = JobData.model_validate(job.model_dump())
+        normalized = JobData.model_validate(job.model_dump(exclude={"platform"}))
         url = canonical_job_url(job.posting_url) or canonical_job_url(job.application_url)
         key = sha256((url or normalized.model_dump_json()).encode()).hexdigest()
         now = time.time()
         with self._connection(write=True) as db:
-            job_id, _, _ = self._upsert(db, _MANUAL_SOURCE, "manual", key, normalized, now, uuid4().hex)
+            source = f"{_MANUAL_SOURCE}:{job.platform}" if job.platform else _MANUAL_SOURCE
+            job_id, _, _ = self._upsert(db, source, "manual", key, normalized, now, uuid4().hex)
             self._rebuild(db, job_id, now)
             return self._job(db, job_id, now)
 
@@ -310,7 +377,7 @@ class JobStore:
             now = time.time()
             if row["owner"] != owner or row["lease_until"] <= now:
                 return RefreshResult(source=self._source_view(row))
-            if not row["enabled"] or row["company"] != source.company:
+            if not row["enabled"] or row["company"] != source.company or not self._employer_enabled(db, row):
                 status, posts = "paused", []
             if retry_after:
                 host = SOURCES[source.provider].host(source)
@@ -325,7 +392,7 @@ class JobStore:
                 affected.add(group)
                 added += int(new)
                 updated += int(change)
-            if status == "complete":
+            if status == "complete" and source.provider != "career_rss":
                 missing = db.execute("""
                     UPDATE job_observations SET active = 0, last_changed = ?
                     WHERE source_id = ? AND active = 1 AND scan <> ? RETURNING job_id
@@ -340,7 +407,8 @@ class JobStore:
                     last_complete = CASE WHEN ? THEN ? ELSE last_complete END,
                     etag = ?, modified = ? WHERE id = ?
             """, (
-                status, now, now + max(_REFRESH_INTERVAL, retry_after), status in ("complete", "unchanged"), now,
+                status, now, now + max(86400 if source.provider == "github" else _REFRESH_INTERVAL, retry_after),
+                status in ("complete", "unchanged"), now,
                 row["etag"] if status == "unchanged" else etag if status == "complete" else None,
                 row["modified"] if status == "unchanged" else modified if status == "complete" else None,
                 source.id,

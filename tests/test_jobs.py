@@ -273,3 +273,124 @@ def test_protected_http_and_catalogue_agent(tmp_path, unpaced):
             assert (await client.post(path)).status_code == 409
 
     asyncio.run(exercise())
+
+
+def test_employer_controls_and_assisted_import(tmp_path, unpaced):
+    async def exercise():
+        app = create_app(profile_store=ProfileStore(tmp_path), local_auth_token=TOKEN)
+        calls = []
+
+        async def respond(request):
+            calls.append(request)
+            return httpx.Response(403)
+
+        app.state.job_discovery.transport = httpx.MockTransport(respond)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            assert (await client.get("/api/jobs/employers")).status_code == 401
+            client.headers["Authorization"] = f"Bearer {TOKEN}"
+            directory = (await client.get("/api/jobs/employers")).json()
+            assert {"USA", "India", "Switzerland"} <= {market for entry in directory for market in entry["markets"]}
+            data = {"name": "Example employer", "career_url": "https://example.com/careers",
+                    "industries": ["Agriculture"], "markets": ["Kenya"], "categories": ["non_tech"]}
+            new = await client.post("/api/jobs/employers", json=data)
+            assert new.status_code == 201
+            path = "/api/jobs/employers/" + new.json()["id"]
+            assert (await client.post("/api/jobs/employers", json=data)).status_code == 409
+            source = add(app.state.job_discovery.store)
+            refresh = f"/api/jobs/sources/{source.id}/refresh"
+            await client.patch(path, json={"enabled": False})
+            assert not next(entry for entry in JobStore(tmp_path).employers() if entry.id == new.json()["id"]).enabled
+            assert (await client.post(refresh)).status_code == 409
+            manual_url = "https://www.linkedin.com/jobs/view/123"
+            imported = (await client.post("/api/jobs/manual", json={"posting_url": manual_url, "platform": "linkedin"})).json()
+            assert imported["observations"][0]["source_id"] == "manual:linkedin" and not calls
+            await client.patch(path, json={"enabled": True})
+            health = (await client.post(refresh)).json()["source"]
+            assert health["status"] == "restricted" and "manual import" in health["message"]
+            assert health["last_complete"] is None and len(calls) == 1
+
+    asyncio.run(exercise())
+
+
+def test_internship_snapshot_deduplicates_and_respects_cooldown(tmp_path, unpaced):
+    async def exercise():
+        store = JobStore(tmp_path)
+        internship = {
+            "company_name": "Example employer", "title": "Engineer", "id": "one",
+            "url": "https://jobs.lever.co/fixture/one?utm_source=repo",
+            "active": True, "is_visible": True, "locations": ["Toronto"],
+        }
+        github = add(store, "github", "owner/repository/dev")
+        lever_source = add(store, "lever")
+        calls = []
+
+        async def respond(request):
+            calls.append(request)
+            if request.url.host == "api.lever.co":
+                return httpx.Response(200, json=[lever("one")])
+            assert request.url.host == "api.github.com"
+            assert request.url.path == "/repos/owner/repository/contents/.github/scripts/listings.json"
+            assert request.url.params["ref"] == "dev"
+            assert request.headers["accept"] == "application/vnd.github.raw+json"
+            if "If-None-Match" in request.headers:
+                return httpx.Response(304)
+            return httpx.Response(200, headers={"etag": '"one"'}, json=[
+                internship, {**internship, "id": "hidden", "is_visible": False},
+                {**internship, "id": "closed", "active": False},
+            ])
+
+        discovery = JobDiscovery(store, stopped=lambda: False, transport=httpx.MockTransport(respond))
+        assert (await discovery.refresh(github.id)).added == 1
+        assert (await discovery.refresh(lever_source.id)).added == 0
+        listing, = store.browse(10, 0, None)
+        assert listing.observation_count == 2
+        with pytest.raises(JobError, match="cooling down"):
+            await discovery.refresh(github.id)
+        with store._connection(write=True) as db:
+            db.execute("UPDATE discovery_sources SET next_allowed = 0 WHERE id = ?", (github.id,))
+        assert (await discovery.refresh(github.id)).source.status == "unchanged"
+        assert len(calls) == 3
+
+    asyncio.run(exercise())
+
+
+def test_smartrecruiters_and_direct_feed_safety(tmp_path, unpaced):
+    async def exercise():
+        store = JobStore(tmp_path)
+        smart = add(store, "smartrecruiters")
+        rss = add(store, "career_rss", "duke-libraries")
+        with pytest.raises(JobError, match="supported employer feed"):
+            add(store, "career_rss", "example.com")
+        with pytest.raises(ValueError):
+            add(store, "github", "owner/../dev")
+        existing = store.manual(ManualJob(posting_url="https://jobs.smartrecruiters.com/Fixture/123-test-role"))
+        responses = iter([
+            httpx.Response(200, json={"offset": 0, "totalFound": 1, "content": [
+                {"id": "123", "name": "Engineer", "company": {"identifier": "fixture"},
+                 "visibility": "PUBLIC", "ref": "https://169.254.169.254/"},
+            ]}),
+            httpx.Response(200, text='<rss><channel><title>Job Feed</title><link>https://library.duke.edu/</link>'
+                           '<item><title>Analyst</title><link>https://library.duke.edu/job/1</link>'
+                           '<description>&lt;p&gt;Research&lt;/p&gt;</description></item></channel></rss>'),
+            httpx.Response(200, content=b'<!DOCTYPE rss [<!ENTITY injected SYSTEM "file:///local.xml">]><rss/>'),
+            httpx.Response(302, headers={"Location": "http://127.0.0.1/"}),
+        ])
+        calls = []
+
+        async def respond(request):
+            calls.append((request.method, request.url.host))
+            return next(responses)
+
+        discovery = JobDiscovery(store, stopped=lambda: False, transport=httpx.MockTransport(respond))
+        result = await discovery.refresh(smart.id)
+        assert result.source.status == "complete" and result.received == 1 and result.added == 0
+        assert len(store.get(existing.id).observations) == 2
+        result = await discovery.refresh(rss.id)
+        assert result.source.status == "complete" and result.added == 1
+        assert [job.title for job in store.browse(20, 0, "unknown")] == ["Analyst"]
+        invalid = await discovery.refresh(rss.id)
+        assert invalid.source.status == "invalid" and invalid.source.last_complete == result.source.last_complete
+        assert (await discovery.refresh(rss.id)).source.status == "unavailable"
+        assert calls == [("GET", "api.smartrecruiters.com"), *[("GET", "library.duke.edu")] * 3]
+
+    asyncio.run(exercise())

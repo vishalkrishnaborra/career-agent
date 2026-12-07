@@ -35,6 +35,7 @@ from backend.knowledge import (
 )
 from backend.gemini import GeminiProvider
 from backend.job_models import (
+    BoardToken, EmployerInput, EmployerUpdate, EmployerView,
     JobError, JobStatus, JobSummary, JobView, ManualJob, RefreshResult, SourceInput, SourceUpdate, SourceView,
 )
 from backend.jobs import JobDiscovery, JobStore
@@ -646,6 +647,18 @@ def create_app(
     app.include_router(workflow)
 
     job_api = APIRouter(prefix="/api/jobs", dependencies=[Depends(authorize_sensitive_operation)])
+
+    @job_api.get("/employers")
+    def list_employers() -> list[EmployerView]:
+        return jobs.employers()
+
+    @job_api.post("/employers", status_code=201)
+    def add_employer(employer: EmployerInput) -> EmployerView:
+        return jobs.add_employer(employer)
+
+    @job_api.patch("/employers/{employer_id}")
+    def update_employer(employer_id: BoardToken, changes: EmployerUpdate) -> EmployerView:
+        return jobs.set_employer_enabled(employer_id, changes.enabled)
 
     @job_api.get("/sources")
     def job_sources() -> list[SourceView]:

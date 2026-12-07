@@ -8,15 +8,17 @@ from typing import Annotated, Literal
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, StringConstraints, field_validator, model_validator
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-Provider = Literal["greenhouse", "lever", "ashby"]
+Provider = Literal["greenhouse", "lever", "ashby", "smartrecruiters", "github", "career_rss"]
 SourceKind = Provider | Literal["manual"]
+ManualPlatform = Literal["linkedin", "indeed", "glassdoor", "wellfound", "handshake", "naukri", "career_page", "github", "other"]
 EmployerGroup = Literal[
     "early_stage", "growth_stage", "mid_sized", "unicorn", "maang", "enterprise",
-    "research", "non_tech", "other",
+    "research", "non_tech", "semiconductor", "aerospace", "other",
 ]
 JobStatus = Literal["open", "expired", "unknown"]
 RefreshStatus = Literal["never", "running", "complete", "unchanged", "partial", "rate_limited", "unavailable", "restricted", "invalid", "timeout", "paused"]
 BoardToken = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")]
+SourceKey = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=242)]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=240)]
 ShortText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=600)]
 
@@ -74,6 +76,10 @@ def canonical_job_url(value: str | None) -> str | None:
     url = urlsplit(value)
     host = "job-boards.greenhouse.io" if url.hostname == "boards.greenhouse.io" else url.hostname
     path = url.path.rstrip("/") or "/"
+    if host == "jobs.smartrecruiters.com":
+        match = re.fullmatch(r"/([A-Za-z0-9_.-]+)/([0-9]+)(?:-[^/]+)?(?:/apply)?", path)
+        if match:
+            return f"https://{host}/{match[1].lower()}/{match[2]}"
     if host in {"job-boards.greenhouse.io", "jobs.lever.co", "jobs.eu.lever.co", "jobs.ashbyhq.com"} and path.endswith("/apply"):
         path = path[:-6] or "/"
     return urlunsplit(("https", host or "", path, urlencode(sorted(parse_qsl(url.query, keep_blank_values=True))), ""))
@@ -130,6 +136,8 @@ class JobData(JobModel):
 
 
 class ManualJob(JobData):
+    platform: ManualPlatform | None = None
+
     @model_validator(mode="after")
     def validate_content(self) -> ManualJob:
         if self.description is not None:
@@ -139,21 +147,33 @@ class ManualJob(JobData):
         return self
 
 
-class SourceInput(JobModel):
+class BoardReference(JobModel):
     provider: Provider
-    board: BoardToken
-    company: Name
-    employer_group: EmployerGroup = "other"
+    board: SourceKey
     region: Literal["global", "eu"] = "global"
-    permission_confirmed: StrictBool
 
     @model_validator(mode="after")
-    def european_lever(self) -> SourceInput:
-        if not self.permission_confirmed:
-            raise ValueError("Confirm that your use of the board is permitted.")
+    def validate_board(self) -> BoardReference:
         if self.region == "eu" and self.provider != "lever":
             raise ValueError("The EU option is only available for Lever sites.")
+        segment = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}"
+        pattern = f"{segment}/{segment}/{segment}" if self.provider == "github" else segment
+        if not re.fullmatch(pattern, self.board):
+            raise ValueError("Enter owner/repository/ref for GitHub or a single board identifier for other sources.")
         return self
+
+
+class SourceInput(BoardReference):
+    company: Name
+    employer_group: EmployerGroup = "other"
+    permission_confirmed: StrictBool
+
+    @field_validator("permission_confirmed")
+    @classmethod
+    def confirm_permission(cls, value: bool) -> bool:
+        if not value:
+            raise ValueError("Confirm that your use of the source is permitted.")
+        return value
 
 
 class SourceUpdate(JobModel):
@@ -162,10 +182,36 @@ class SourceUpdate(JobModel):
     employer_group: EmployerGroup | None = None
 
 
+class EmployerInput(JobModel):
+    name: Name
+    career_url: str
+    industries: list[Name] = Field(min_length=1, max_length=10)
+    markets: list[Name] = Field(min_length=1, max_length=20)
+    categories: list[EmployerGroup] = Field(min_length=1, max_length=10)
+    boards: list[BoardReference] = Field(default_factory=list, max_length=10)
+
+    @field_validator("career_url")
+    @classmethod
+    def validate_career_url(cls, value: str) -> str:
+        url = safe_job_url(value)
+        if url is None:
+            raise ValueError("Enter a public HTTPS careers link.")
+        return url
+
+
+class EmployerView(EmployerInput):
+    id: BoardToken
+    enabled: StrictBool = True
+
+
+class EmployerUpdate(JobModel):
+    enabled: StrictBool
+
+
 class SourceView(JobModel):
     id: str
     provider: Provider
-    board: BoardToken
+    board: SourceKey
     company: Name
     employer_group: EmployerGroup
     region: Literal["global", "eu"]
@@ -174,6 +220,7 @@ class SourceView(JobModel):
     last_checked: AwareDatetime | None
     last_complete: AwareDatetime | None
     next_allowed: AwareDatetime | None
+    message: str | None = None
 
 
 class Observation(JobModel):

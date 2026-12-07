@@ -152,18 +152,18 @@ export default function Home() {
         >
           <article className="info-panel rounded-2xl border p-6 md:p-8">
             <p className="eyebrow">Development phase</p>
-            <h2 className="mt-5 text-xl font-medium">M3.1 · Job discovery</h2>
+            <h2 className="mt-5 text-xl font-medium">M3.2 · Employer and platform coverage</h2>
             <p className="supporting-text mt-3">
-              Manage public job boards and review discovered listings.
+              Browse employers, refresh permitted sources, and review discovered listings.
             </p>
           </article>
           <article className="info-panel rounded-2xl border p-6 md:p-8">
             <p className="eyebrow">System scope</p>
             <h2 className="mt-5 text-xl font-medium">
-              Career automation is not implemented
+              Job discovery and manual import
             </h2>
             <p className="supporting-text mt-3">
-              Job discovery uses public board feeds and manual imports.
+              Search restricted job platforms in your browser and save listings you want to review.
             </p>
           </article>
         </section>

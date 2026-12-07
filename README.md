@@ -6,7 +6,7 @@ FRIDAY (`career-agent`) is a personal-first project for career research and appl
 
 ## Status
 
-**M3.1 — Job discovery and public board integrations.**
+**M3.2 — Expanded employer and job platform coverage.**
 
 The local app supports encrypted profile details, document review, a professional knowledge base, and guided onboarding. The dashboard includes public job-board discovery, manual listings, specialist workflows, provider settings, approvals, and execution history. Model generation is off by default.
 
@@ -67,13 +67,22 @@ npm.cmd --prefix frontend run build
 
 ## Job discovery
 
-Open **Jobs** with your local profile token. Add a provider, its public board name, the employer name and group, and the Lever region where relevant. Add boards only where the platform and employer permit your use. Select **Refresh board** to read the documented feed. Disabling a source stops further refreshes and preserves its listing history. [Greenhouse Job Board API](https://docs.greenhouse.io/job-board.html) [Lever Postings API](https://github.com/lever/postings-api) [Ashby Job Postings API](https://developers.ashbyhq.com/docs/public-job-posting-api)
+Open **Jobs** with your local profile token. Search the employer directory by name or industry and filter by market, category, or enabled status. The starter directory includes 29 employers across the USA, India and other markets. Markets and company categories are directory tags. Check each listing for its location, eligibility, and work authorization requirements.
 
-Greenhouse and Ashby use board snapshots and send conditional requests when the provider supplies validators. Lever uses offset pagination. Refreshes have time, page, and response limits. FRIDAY paces requests by host and honors provider cooldowns. Only a complete board read can mark a missing posting expired. An explicit deadline can expire a listing independently. An unavailable board leaves previous listings in their last known state.
+Use **Add an employer** for local entries, or maintain the shared defaults in [config/employers.json](config/employers.json). Each entry has a stable ID, company name, careers link, industries, markets, categories, and optional board references. The directory always offers assisted visits to careers pages for enabled employers. For automated discovery, select a supported board on an employer card or add a source directly with its public identifier and, for Lever, its region. Confirm that the publisher permits automated reads for your use before adding a source. Disabling an employer blocks refreshes for matching boards or company names. Existing listings and source settings are retained.
 
-Paste a public HTTPS job link, description, or both to import a listing manually. FRIDAY stores that entry locally and leaves unreported fields unknown. It does not fetch pasted URLs. Duplicate source postings update in place. Across sources, matching links or the same employer, title, location, and substantive description can link records while preserving source observations. Similar titles alone never determine a match. Salary, sponsorship, work authorization, and dates reflect explicit fields where available.
+| Source | Discovery method |
+|---|---|
+| [Greenhouse](https://docs.greenhouse.io/job-board.html), [Ashby](https://developers.ashbyhq.com/docs/public-job-posting-api) | Public board snapshots with conditional requests where supported |
+| [Lever](https://github.com/lever/postings-api), [SmartRecruiters](https://developers.smartrecruiters.com/docs/posting-api) | Public postings with bounded pagination. SmartRecruiters imports list fields and links to the original posting |
+| [Vansh’s internship repository](https://github.com/vanshb03/Summer2027-Internships) | Public, MIT-licensed structured list. Configure a compatible repository as `owner/repository/ref`, using a simple branch, tag, or commit identifier. FRIDAY reads `.github/scripts/listings.json` through the [GitHub Contents API](https://docs.github.com/en/rest/repos/contents#get-repository-content) and imports active, visible entries |
+| [SimplifyJobs internship repository](https://github.com/SimplifyJobs/Summer2027-Internships) | Assisted browsing by default. With explicit permission to automate the repository feed, configure `SimplifyJobs/Summer2027-Internships/dev` through the GitHub adapter. The adapter reads through GitHub. [Simplify terms](https://simplify.jobs/terms) |
+| [Duke University Libraries](https://library.duke.edu/about/jobs) | Employer-published RSS feed. RSS entries have unknown posting status and missing items do not mark jobs expired |
+| LinkedIn, Indeed, Glassdoor, Wellfound, Handshake, Naukri, other sites | Open a platform in your browser and sign in there if required. Choose the origin and paste a job link or details you are permitted to save. FRIDAY stores the entry locally and never fetches the pasted URL |
 
-The Job Discovery Agent can read counts from the local catalogue, including open, expired, and unknown entries. Board refreshes require a direct action in Jobs. FRIDAY renders description text without executing site markup and opens posting links only on request. Discovery makes read-only requests to configured public ATS endpoints. Application submission and scheduled discovery remain outside this milestone.
+Search configured sources by name, provider, or board ID and filter by provider or status. Select **Refresh source** to check a feed. The dashboard shows the last check, last successful refresh, next eligible refresh, and recovery guidance for failures. FRIDAY paces requests by host and honors provider cooldowns. GitHub refresh attempts are limited to one per repository source per day. Partial and failed refreshes preserve previously seen listings. Complete snapshots can mark missing postings expired and explicit deadlines can expire jobs independently.
+
+Matching links or the same employer, title, location, and substantive description can merge listings while preserving source observations. Descriptions are rendered as text. The Job Discovery Agent reads local catalogue counts. Refreshes require a direct action in Jobs, and application submission and scheduled discovery remain outside this milestone.
 
 ## Workflows
 
