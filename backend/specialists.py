@@ -15,7 +15,7 @@ from backend.specialist_tools import (
     ToolRegistry,
 )
 
-SpecialistObjective = Agent | Literal["career_review"]
+SpecialistObjective = Agent | Literal["career_review", "discover_opportunities"]
 DeferredAction = Literal[
     "job_search", "job_fit", "resume_generation", "application_submission", "scheduled_discovery",
     "external_communication", "career_recommendations",
@@ -64,6 +64,8 @@ class SpecialistSummary(ToolModel):
 
 
 def select_specialists(objective: str) -> list[Agent]:
+    if objective == "discover_opportunities":
+        return ["job_discovery", "job_evaluation"]
     if objective == "career_review":
         return list(_ASSIGNMENTS)
     return [agent for agent in _ASSIGNMENTS if agent == objective]
@@ -77,7 +79,10 @@ def _assignments(agent: Agent, include_catalogue: bool, include_matching: bool) 
     return _ASSIGNMENTS[agent]
 
 
-def planned_tools(agents: list[Agent], include_catalogue: bool = False, include_matching: bool = False) -> list[ToolName]:
+def planned_tools(agents: list[Agent], include_catalogue: bool = False, include_matching: bool = False, *,
+                  discovery_refresh: bool | None = None) -> list[ToolName]:
+    if discovery_refresh is not None:
+        return ["refresh_job_source", "rank_opportunities"] if discovery_refresh else ["rank_opportunities"]
     return list(dict.fromkeys(name for agent in agents for name, _ in _assignments(agent, include_catalogue, include_matching)))
 
 

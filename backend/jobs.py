@@ -15,7 +15,7 @@ from uuid import uuid4
 import httpx
 
 from backend.job_models import (
-    EmployerInput, EmployerView,
+    Disposition, EmployerInput, EmployerView, OpportunitySearch,
     JobData, JobError, JobStatus, JobSummary, JobView, ManualJob, Observation,
     RefreshResult, RefreshStatus, SourceInput, SourceUpdate, SourceView, canonical_job_url,
 )
@@ -116,6 +116,18 @@ class JobStore:
                     CREATE INDEX IF NOT EXISTS job_observations_apply ON job_observations(apply_key);
                     CREATE INDEX IF NOT EXISTS job_observations_match ON job_observations(fingerprint);
                     CREATE INDEX IF NOT EXISTS jobs_recent ON jobs(last_seen DESC, id);
+                    CREATE INDEX IF NOT EXISTS job_observations_source_job ON job_observations(source_id, job_id);
+                    CREATE TABLE IF NOT EXISTS job_dispositions (
+                        job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+                        state TEXT NOT NULL CHECK(state IN ('shortlisted','dismissed')),
+                        updated_at REAL NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS job_saved_searches (
+                        id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE, data TEXT NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS job_view_preferences (
+                        id INTEGER PRIMARY KEY CHECK(id = 1), data TEXT NOT NULL
+                    );
                 """)
                 if write:
                     db.execute("BEGIN IMMEDIATE")
@@ -302,6 +314,12 @@ class JobStore:
         for duplicate in matches:
             if duplicate != job_id:
                 db.execute("UPDATE job_observations SET job_id = ? WHERE job_id = ?", (job_id, duplicate))
+                db.execute("""
+                    INSERT INTO job_dispositions(job_id, state, updated_at)
+                    SELECT ?, state, updated_at FROM job_dispositions WHERE job_id = ?
+                    ON CONFLICT(job_id) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at
+                    WHERE excluded.updated_at >= job_dispositions.updated_at
+                """, (job_id, duplicate))
                 db.execute("DELETE FROM jobs WHERE id = ?", (duplicate,))
         data = job.model_dump_json()
         changed = existing is None or existing["data"] != data or not existing["active"]
@@ -476,6 +494,114 @@ class JobStore:
                 ORDER BY last_seen DESC, id LIMIT ?
             """, (timestamp, include_expired, timestamp, recent_limit))
 
+    def opportunity_candidates(self, timestamp: float, search: OpportunitySearch, *,
+                               ids: tuple[str, ...] = (), window: tuple[int, int] | None = None):
+        predicates, parameters = [], [timestamp]
+        def within(clause, *values):
+            predicates.append(clause)
+            parameters.extend(values)
+
+        if ids:
+            within(f"j.id IN ({','.join('?' for _ in ids)})", *ids)
+        if search.status:
+            within(f"({_STATUS_SQL}) = ?", timestamp, search.status)
+        if search.view == "active":
+            within("d.state IS NOT 'dismissed'")
+            if search.status is None and search.eligibility != "ineligible":
+                within(f"({_STATUS_SQL}) <> 'expired'", timestamp)
+        elif search.view != "all":
+            within("d.state = ?", search.view)
+        if search.source_id:
+            within("EXISTS (SELECT 1 FROM job_observations o WHERE o.job_id = j.id AND o.source_id = ?)", str(search.source_id))
+        if search.location:
+            location = _normalized(search.location)
+            within("""(instr(normalize(json_extract(j.data, '$.details.locations')), ?) > 0
+                OR instr(normalize(json_extract(j.data, '$.details.requirements.countries')), ?) > 0)""", location, location)
+        for field, value in (("company", search.company), ("employment_type", search.employment_type)):
+            if value:
+                within(f"instr(normalize(json_extract(j.data, '$.details.{field}')), ?) > 0", _normalized(value))
+        if search.workplace:
+            within("json_extract(j.data, '$.details.workplace_type') = ?", search.workplace)
+        document = " || ' ' || ".join(
+            f"coalesce(json_extract(j.data, '$.details.{field}'), '')"
+            for field in ("title", "company", "locations", "description")
+        )
+        words = tuple(dict.fromkeys(_normalized(search.query).split()))
+        if words:
+            within(f"has_keywords({document})")
+        where = " AND ".join(predicates) or "1"
+        with self._connection() as db:
+            db.create_function("normalize", 1, lambda value: _normalized(value or ""), deterministic=True)
+            def has_keywords(value: str) -> bool:
+                normalized = _normalized(value)
+                return all(word in normalized for word in words)
+            db.create_function("has_keywords", 1, has_keywords, deterministic=True)
+            if window is not None:
+                limit, offset = window
+                # Rank-independent sorts page job IDs in SQLite before loading match inputs.
+                order = "normalize(json_extract(j.data, '$.details.title')), j.id" if search.sort == "title" else "j.last_seen DESC, j.id"
+                db.execute("BEGIN")
+                total = db.execute(
+                    f"SELECT count(*) FROM jobs j LEFT JOIN job_dispositions d ON d.job_id = j.id WHERE {where}",
+                    parameters[1:],
+                ).fetchone()[0]
+                rows = db.execute(f"""
+                    SELECT j.id, json_extract(j.data, '$.details') AS details, {_STATUS_SQL} AS effective,
+                           j.last_seen, coalesce(d.state, 'new') AS disposition
+                    FROM jobs j LEFT JOIN job_dispositions d ON d.job_id = j.id
+                    WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?
+                """, [*parameters, limit, offset])
+                yield total
+                yield from rows
+                return
+            rows = db.execute(f"""
+                SELECT j.id, json_extract(j.data, '$.details') AS details, {_STATUS_SQL} AS effective,
+                       j.last_seen, coalesce(d.state, 'new') AS disposition
+                FROM jobs j LEFT JOIN job_dispositions d ON d.job_id = j.id
+                WHERE {where}
+            """, parameters)
+            yield from rows
+
+    def dispositions(self, ids: list[str], state: Disposition) -> int:
+        with self._connection(write=True) as db:
+            placeholders = ",".join("?" for _ in ids)
+            existing = [row[0] for row in db.execute(f"SELECT id FROM jobs WHERE id IN ({placeholders})", ids)]
+            if state == "new":
+                db.executemany("DELETE FROM job_dispositions WHERE job_id = ?", [(job_id,) for job_id in existing])
+            else:
+                now = time.time()
+                db.executemany("""
+                    INSERT INTO job_dispositions VALUES (?, ?, ?)
+                    ON CONFLICT(job_id) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at
+                """, [(job_id, state, now) for job_id in existing])
+            return len(existing)
+
+    def opportunity_preferences(self, search: OpportunitySearch | None = None) -> OpportunitySearch:
+        with self._connection(write=search is not None) as db:
+            if search is not None:
+                db.execute("INSERT OR REPLACE INTO job_view_preferences VALUES (1, ?)", (search.model_dump_json(),))
+                return search
+            row = db.execute("SELECT data FROM job_view_preferences WHERE id = 1").fetchone()
+            return OpportunitySearch.model_validate_json(row["data"]) if row else OpportunitySearch()
+
+    def saved_searches(self) -> list[dict]:
+        with self._connection() as db:
+            return [{"id": row["id"], "name": row["name"], "search": OpportunitySearch.model_validate_json(row["data"])}
+                    for row in db.execute("SELECT * FROM job_saved_searches ORDER BY name, id")]
+
+    def save_search(self, name: str, search: OpportunitySearch) -> dict:
+        with self._connection(write=True) as db:
+            row = db.execute("SELECT id FROM job_saved_searches WHERE name = ?", (name,)).fetchone()
+            if row is None and db.execute("SELECT count(*) FROM job_saved_searches").fetchone()[0] >= 50:
+                raise JobError(409, "Remove a saved search before adding another.")
+            search_id = row["id"] if row else str(uuid4())
+            db.execute("INSERT OR REPLACE INTO job_saved_searches VALUES (?, ?, ?)", (search_id, name, search.model_dump_json()))
+            return {"id": search_id, "name": name, "search": search}
+
+    def delete_search(self, search_id: str) -> bool:
+        with self._connection(write=True) as db:
+            return db.execute("DELETE FROM job_saved_searches WHERE id = ?", (search_id,)).rowcount == 1
+
 
 class JobDiscovery:
     def __init__(self, store: JobStore, *, stopped: Callable[[], bool], transport: httpx.AsyncBaseTransport | None = None) -> None:
@@ -483,7 +609,7 @@ class JobDiscovery:
         self.stopped = stopped
         self.transport = transport
 
-    async def refresh(self, source_id: str) -> RefreshResult:
+    async def refresh(self, source_id: str, *, guard: Callable[[], None] | None = None) -> RefreshResult:
         if self.stopped():
             raise JobError(409, "Emergency stop is engaged.")
         source, owner, validators = self.store.claim(source_id)
@@ -500,6 +626,8 @@ class JobDiscovery:
                     raise SourceFailure("paused")
                 wait = self.store.pace(source.id, owner, host)
                 if not wait:
+                    if guard:
+                        guard()
                     return
                 await asyncio.sleep(wait)
 
@@ -521,6 +649,9 @@ class JobDiscovery:
         except TimeoutError:
             status = "partial" if posts else "timeout"
         except asyncio.CancelledError:
+            self.store.finish(source, owner, [], status="paused", skipped=0)
+            raise
+        except Exception:
             self.store.finish(source, owner, [], status="paused", skipped=0)
             raise
         if self.stopped():

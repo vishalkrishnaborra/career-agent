@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import type { FormEvent } from "react";
-import JobMatchingPanel from "./job-matching-panel";
+import OpportunitiesPanel from "./opportunities-panel";
 
 const groups = {
   early_stage: "Early-stage startup", growth_stage: "Growth-stage company", mid_sized: "Mid-sized business",
@@ -38,26 +38,23 @@ type Source = Board & {
   company: string; employer_group: keyof typeof groups; enabled: boolean; status: keyof typeof statuses;
   last_checked: string | null; last_complete: string | null; next_allowed: string | null; message: string | null;
 };
-type Summary = {
-  id: string; title: string | null; company: string | null; locations: string[];
-  status: "open" | "expired" | "unknown"; last_seen: string; observation_count: number;
-};
 type Posting = {
+  id: string; field_sources: Record<string, string>;
   details: {
     title: string | null; company: string | null; locations: string[]; description: string | null;
     employment_type: string | null; workplace_type: string | null; eligibility: string | null;
     work_authorization: string | null; sponsorship: string | null; posting_date: string | null;
+    requirements: Record<string, string | number | boolean | string[] | null> | null;
     deadline: string | null; application_url: string | null; posting_url: string | null;
     compensation: { summary: string | null; minimum: number | null; maximum: number | null; currency: string | null; interval: string | null } | null;
   };
-  status: Summary["status"];
+  status: "open" | "expired" | "unknown";
   observations: {
     reference: string; provider: keyof typeof providers | "manual"; source_id: string; last_seen: string; active: boolean;
     posting_url: string | null; application_url: string | null;
   }[];
 };
 type Refresh = { source: Source; received: number; added: number; updated: number; closed: number; skipped: number };
-const PAGE_SIZE = 20;
 const button = "retry-button rounded-lg border px-4 py-2";
 const input = "profile-input mt-1 w-full rounded-lg border p-2";
 const displayDate = (value: string | null) => value ? new Date(value).toLocaleString() : "Unknown";
@@ -67,7 +64,7 @@ const matchesText = (query: string, ...values: string[]) => values.join(" ").toL
 const sameBoard = (left: Board, right: Board) =>
   left.provider === right.provider && left.region === right.region && left.board.toLowerCase() === right.board.toLowerCase();
 
-function Listing({ job }: { job: Posting }) {
+function Listing({ job, sources }: { job: Posting; sources: Record<string, string> }) {
   const details = job.details;
   const pay = details.compensation;
   const amount = pay && [pay.minimum, pay.maximum].filter((value) => value !== null).join(" to ");
@@ -85,6 +82,11 @@ function Listing({ job }: { job: Posting }) {
       <dl className="grid gap-2 md:grid-cols-2">
         {values.map(([label, value]) => <div key={label}><dt className="font-medium">{label}</dt><dd className="supporting-text">{value || "Unknown"}</dd></div>)}
       </dl>
+      {details.requirements && <dl className="grid gap-2 md:grid-cols-2">
+        {Object.entries(details.requirements).filter(([, value]) => value !== null && (!Array.isArray(value) || value.length)).map(([name, value]) =>
+          <div key={name}><dt className="capitalize font-medium">{name.replaceAll("_", " ")}</dt><dd>{Array.isArray(value) ? value.join(", ") : typeof value === "boolean" ? value ? "Yes" : "No" : value}</dd></div>
+        )}
+      </dl>}
       <p className="supporting-text whitespace-pre-wrap">{details.description || "No description provided."}</p>
       <div className="flex flex-wrap gap-4">
         {details.posting_url && <a className="underline" href={details.posting_url} target="_blank" rel="noreferrer">View original posting</a>}
@@ -113,16 +115,14 @@ export default function JobDiscoverySection({ backendUrl }: { backendUrl: string
   const [sourceState, setSourceState] = useState("");
   const [sourceDraft, setSourceDraft] = useState<(Board & { company: string; group: keyof typeof groups }) | null>(null);
   const [manualPlatform, setManualPlatform] = useState("");
-  const [listings, setListings] = useState<Summary[]>([]);
-  const [selected, setSelected] = useState<Posting | null>(null);
+  const [revision, setRevision] = useState(0);
+  const [imported, setImported] = useState<string | null>(null);
   const [provider, setProvider] = useState<keyof typeof providers>("greenhouse");
-  const [filter, setFilter] = useState("");
-  const [offset, setOffset] = useState(0);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
 
-  async function request<T>(path = "", method = "GET", body?: object): Promise<T> {
-    const response = await fetch(`${backendUrl}/api/jobs${path}`, {
+  const send = useCallback(async <T,>(prefix: string, path: string, method = "GET", body?: object): Promise<T> => {
+    const response = await fetch(`${backendUrl}/api/${prefix}${path}`, {
       method, cache: "no-store",
       headers: { Authorization: `Bearer ${token.trim()}`, ...(body ? { "Content-Type": "application/json" } : {}) },
       body: body ? JSON.stringify(body) : undefined,
@@ -132,31 +132,21 @@ export default function JobDiscoverySection({ backendUrl }: { backendUrl: string
       throw new Error(typeof error.detail === "string" ? error.detail : "The discovery request failed.");
     }
     return response.json();
-  }
+  }, [backendUrl, token]);
+
+  const request = useCallback(<T,>(path: string, method?: string, body?: object) => send<T>("jobs", path, method, body), [send]);
+  const workflow = useCallback(<T,>(path: string, method?: string, body?: object) => send<T>("workflows", path, method, body), [send]);
+  const reloadSources = useCallback(async () => setSources(await request<Source[]>("/sources")), [request]);
 
   async function startReview(jobId: string, requestId: string) {
-    const response = await fetch(`${backendUrl}/api/workflows`, {
-      method: "POST", cache: "no-store",
-      headers: { Authorization: `Bearer ${token.trim()}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ objective: "job_semantics", job_id: jobId, model_provider: "ollama", request_id: requestId }),
+    const result = await workflow<{ id: string }>("", "POST", {
+      objective: "job_semantics", job_id: jobId, model_provider: "ollama", request_id: requestId,
     });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "The review could not be started.");
-    return result.id as string;
-  }
-
-  async function browse(nextFilter = filter, nextOffset = offset) {
-    const query = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(nextOffset) });
-    if (nextFilter) query.set("status", nextFilter);
-    setListings(await request<Summary[]>(`?${query}`));
-    setFilter(nextFilter);
-    setOffset(nextOffset);
-    setSelected(null);
+    return result.id;
   }
 
   async function refresh() {
     const [entries, directory] = await Promise.all([request<Source[]>("/sources"), request<Employer[]>("/employers")]);
-    await browse();
     setEmployers(directory);
     setSources(entries);
   }
@@ -258,8 +248,8 @@ export default function JobDiscoverySection({ backendUrl }: { backendUrl: string
     if (Object.keys(requirements).length) payload.requirements = requirements;
     void run(async () => {
       const job = await request<Posting>("/manual", "POST", payload);
-      await browse("", 0);
-      setSelected(job);
+      setRevision((value) => value + 1);
+      setImported(job.id);
       form.reset();
       setMessage("Listing saved.");
     });
@@ -278,6 +268,11 @@ export default function JobDiscoverySection({ backendUrl }: { backendUrl: string
         </form>
       ) : (
         <div className="mt-4 space-y-5">
+          <OpportunitiesPanel<Posting> request={request} workflow={workflow} startReview={startReview}
+            sources={sources} revision={revision} imported={imported} reloadSources={reloadSources}
+            renderJob={(job, names) => <Listing job={job} sources={names} />} />
+          <details className="space-y-4">
+            <summary className="font-medium">Employers, sources, and manual import</summary>
           <details>
             <summary className="font-medium">Employer directory ({employers.length})</summary>
             <div className="mt-3 grid gap-3 md:grid-cols-4">
@@ -398,7 +393,7 @@ export default function JobDiscoverySection({ backendUrl }: { backendUrl: string
                   <button className={button} disabled={busy || !source.enabled || employerDisabled} onClick={() => void run(async () => {
                     const result = await request<Refresh>(`/sources/${source.id}/refresh`, "POST");
                     setSources((current) => current?.map((item) => item.id === source.id ? result.source : item) ?? []);
-                    await browse(filter, 0);
+                    setRevision((value) => value + 1);
                     setMessage(`${statuses[result.source.status]} · Added ${result.added}, updated ${result.updated}, removed from source ${result.closed}, unreadable ${result.skipped}.`);
                   })} type="button">Refresh source</button>
                   <button className={button} disabled={busy} onClick={() => void run(async () => {
@@ -453,40 +448,11 @@ export default function JobDiscoverySection({ backendUrl }: { backendUrl: string
             </form>
           </details>
 
-          <JobMatchingPanel request={request} startReview={startReview} openListing={(id) => void run(async () => {
-            setSelected(await request<Posting>(`/${id}`));
-            requestAnimationFrame(() => document.getElementById("listing-details")?.scrollIntoView({ block: "nearest" }));
-          })} />
-
-          <div className="space-y-3 border-t pt-4">
-            <h3 className="font-medium">Discovered jobs</h3>
-            <label>Status
-              <select className="profile-input ml-2 rounded-lg border p-2" disabled={busy} value={filter} onChange={(event) => {
-                const next = event.target.value;
-                void run(() => browse(next, 0));
-              }}>
-                <option value="">All listings</option><option value="open">Open</option><option value="unknown">Unknown</option><option value="expired">Expired</option>
-              </select>
-            </label>
-            {listings.length === 0 && <p className="supporting-text">No listings on this page.</p>}
-            <ul className="divide-y">
-              {listings.map((job) => <li className="py-2" key={job.id}>
-                <button className="text-left font-medium underline" disabled={busy} onClick={() => void run(async () => { setSelected(await request<Posting>(`/${job.id}`)); })} type="button">
-                  {job.title ?? "Untitled listing"} · {job.company ?? "Unknown company"}
-                </button>
-                <p className="supporting-text capitalize">{job.status} · {job.locations.join(", ") || "Location unknown"}</p>
-              </li>)}
-            </ul>
-            <div className="flex gap-2">
-              <button className={button} disabled={busy || offset === 0} onClick={() => void run(() => browse(filter, Math.max(0, offset - PAGE_SIZE)))} type="button">Previous jobs</button>
-              <button className={button} disabled={busy || listings.length < PAGE_SIZE} onClick={() => void run(() => browse(filter, offset + PAGE_SIZE))} type="button">Next jobs</button>
-            </div>
-            {selected && <div id="listing-details"><Listing job={selected} /></div>}
-            <button className={button} disabled={busy} type="button" onClick={() => {
-              setToken(""); setSources(null); setEmployers([]); setSourceDraft(null); setManualPlatform("");
-              setListings([]); setSelected(null); setMessage(""); setFilter(""); setOffset(0);
-            }}>Lock job discovery</button>
-          </div>
+          </details>
+          <button className={button} disabled={busy} type="button" onClick={() => {
+            setToken(""); setSources(null); setEmployers([]); setSourceDraft(null); setManualPlatform("");
+            setImported(null); setMessage("");
+          }}>Lock job discovery</button>
         </div>
       )}
       <p className="profile-message mt-3" role="status">{busy ? "Working…" : message}</p>

@@ -5,14 +5,13 @@ import type { FormEvent } from "react";
 
 type Eligibility = "eligible" | "ineligible" | "uncertain";
 type Check = { criterion: string; outcome: "met" | "unmet" | "unknown"; explanation: string };
-type Match = {
+export type Match = {
   job_id: string; title: string | null; company: string | null; locations: string[];
   eligibility: Eligibility; score: number;
   breakdown: { factor: keyof typeof weightLabels; points: number; available: number; reason: string }[];
   checks: Check[]; filters: Check[];
   matched_qualifications: string[]; missing_requirements: string[]; skill_gaps: string[];
 };
-type Ranked = { items: Match[]; total: number };
 type Settings = {
   weights: Record<keyof typeof weightLabels, number>;
   country_weights: Record<string, number>; preferred_roles: string[]; excluded_companies: string[];
@@ -21,8 +20,7 @@ type Settings = {
   minimum_score: number; eligible_only: boolean;
 };
 type SemanticInput = { requirements: string[]; confirmed_skills: string[] };
-type Request = <T>(path: string, method?: string, body?: object) => Promise<T>;
-const PAGE_SIZE = 20;
+export type Request = <T>(path: string, method?: string, body?: object) => Promise<T>;
 const button = "retry-button rounded-lg border px-4 py-2";
 const input = "profile-input mt-1 w-full rounded-lg border p-2";
 const weightLabels = { qualifications: "Qualifications", role: "Role", geography: "Geography", preferences: "Work preferences" };
@@ -87,26 +85,10 @@ function SemanticReview({ jobId, request, startReview }: {
   </details>;
 }
 
-export default function JobMatchingPanel({ request, startReview, openListing }: {
-  request: Request; startReview: (jobId: string, requestId: string) => Promise<string>;
-  openListing: (jobId: string) => void;
-}) {
+export default function JobMatchingPanel({ request, updated }: { request: Request; updated: () => Promise<void> }) {
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [ranked, setRanked] = useState<Ranked>({ items: [], total: 0 });
-  const [eligibility, setEligibility] = useState("");
-  const [seeFiltered, setSeeFiltered] = useState(false);
-  const [offset, setOffset] = useState(0);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-
-  async function rank(status = eligibility, show = seeFiltered, start = offset) {
-    const query = new URLSearchParams({ show_filtered: String(show), limit: String(PAGE_SIZE), offset: String(start) });
-    if (status) query.set("eligibility", status);
-    setRanked(await request<Ranked>(`/matching/ranked?${query}`));
-    setEligibility(status);
-    setSeeFiltered(show);
-    setOffset(start);
-  }
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -136,15 +118,15 @@ export default function JobMatchingPanel({ request, startReview, openListing }: 
       const amount = String(fields.get("minimum_pay") ?? "").trim();
       const pay = amount ? { amount: Number(amount), currency: String(fields.get("currency")).trim().toUpperCase(), interval: fields.get("interval") } : null;
       if (pay && !/^[A-Z]{3}$/.test(pay.currency)) throw new Error("Enter a three-letter currency code for the minimum pay.");
-      const updated = await request<Settings>("/matching/settings", "PUT", {
+      const saved = await request<Settings>("/matching/settings", "PUT", {
         weights, country_weights: Object.fromEntries(countries), preferred_roles: lines(fields.get("preferred_roles")),
         excluded_companies: lines(fields.get("excluded_companies")), allowed_countries: lines(fields.get("allowed_countries")),
         allowed_locations: lines(fields.get("allowed_locations")),
         allowed_employment_types: lines(fields.get("allowed_employment_types")), allowed_work_modes: fields.getAll("work_modes"),
         minimum_compensation: pay, minimum_score: Number(fields.get("minimum_score")), eligible_only: fields.has("eligible_only"),
       });
-      setSettings(updated);
-      await rank(eligibility, seeFiltered, 0);
+      setSettings(saved);
+      await updated();
       setMessage("Matching settings saved.");
     });
   }
@@ -163,19 +145,15 @@ export default function JobMatchingPanel({ request, startReview, openListing }: 
         sponsorship_required: flag("sponsorship_required"), expires_on: fields.get("expires_on") || null,
       });
       form.reset();
-      await rank(eligibility, seeFiltered, 0);
+      await updated();
       setMessage("Confirmed work authorization saved to the private vault.");
     });
   }
 
-  return <div id="ranked-matches" className="space-y-3 border-t pt-4">
-    <h3 className="font-medium">Ranked opportunities</h3>
-    <p className="supporting-text">Local fit points describe how a listing matches your evidence and preferences. Eligibility depends on supported listing requirements.</p>
+  return <div className="space-y-3">
     {settings === null ? <button className={button} type="button" disabled={busy} onClick={() => void run(async () => {
-      const saved = await request<Settings>("/matching/settings");
-      await rank();
-      setSettings(saved);
-    })}>Evaluate job matches</button> : <>
+      setSettings(await request<Settings>("/matching/settings"));
+    })}>Open matching preferences</button> : <>
       <details>
         <summary>Matching settings</summary>
         <form className="mt-3 space-y-3" onSubmit={saveSettings} key={JSON.stringify(settings)}>
@@ -227,39 +205,24 @@ export default function JobMatchingPanel({ request, startReview, openListing }: 
           <button className={button} type="submit" disabled={busy}>Confirm and save</button>
         </form>
       </details>
-      <div className="flex flex-wrap items-end gap-3">
-        <label>Eligibility<select className={input} disabled={busy} value={eligibility} onChange={(event) => {
-          const choice = event.target.value;
-          void run(() => rank(choice, seeFiltered, 0));
-        }}>
-          <option value="">Use saved default</option><option value="eligible">Eligible</option><option value="uncertain">Uncertain</option><option value="ineligible">Ineligible</option>
-        </select></label>
-        <label className="profile-check"><input type="checkbox" disabled={busy} checked={seeFiltered} onChange={(event) => {
-          const choice = event.target.checked;
-          void run(() => rank(eligibility, choice, 0));
-        }} />Include filtered and expired listings</label>
-        <button className={button} disabled={busy} type="button" onClick={() => void run(() => rank())}>Reevaluate listings</button>
-      </div>
-      <p>{ranked.total} opportunities</p>
-      {ranked.items.map((job) => <details key={job.job_id} className="space-y-2 rounded-lg border p-3">
-        <summary className="font-medium">{job.title ?? "Untitled listing"} · {job.company ?? "Unknown company"} · <span className="capitalize">{job.eligibility}</span> · Fit {job.score}/100</summary>
-        {job.locations.length > 0 && <p className="supporting-text">{job.locations.join(", ")}</p>}
-        <button className={button} type="button" onClick={() => openListing(job.job_id)}>View original listing details</button>
-        <ul className="list-disc pl-5">
-          {job.breakdown.map((part) => <li key={part.factor}>{weightLabels[part.factor]} · {part.points}/{part.available} points · {part.reason}</li>)}
-        </ul>
-        <p>Matched qualifications · {job.matched_qualifications.join(", ") || "None confirmed"}</p>
-        <p>Missing or unconfirmed requirements · {job.missing_requirements.join(", ") || "None identified"}</p>
-        <p>Skill gaps to review · {job.skill_gaps.join(", ") || "None identified"}</p>
-        <Checks items={job.checks} />
-        {job.filters.length > 0 && <><h4 className="font-medium">Your hard filters</h4><Checks items={job.filters} /></>}
-        <SemanticReview jobId={job.job_id} request={request} startReview={startReview} />
-      </details>)}
-      <div className="flex gap-2">
-        <button className={button} disabled={busy || !offset} type="button" onClick={() => void run(() => rank(eligibility, seeFiltered, offset - PAGE_SIZE))}>Previous matches</button>
-        <button className={button} disabled={busy || offset + PAGE_SIZE >= ranked.total} type="button" onClick={() => void run(() => rank(eligibility, seeFiltered, offset + PAGE_SIZE))}>Next matches</button>
-      </div>
     </>}
     <p className="profile-message" role="status">{busy ? "Evaluating…" : message}</p>
+  </div>;
+}
+
+export function MatchDetails({ job, request, startReview }: {
+  job: Match; request: Request; startReview: (jobId: string, requestId: string) => Promise<string>;
+}) {
+  return <div className="space-y-3">
+    <h4 className="font-medium capitalize">{job.eligibility} ? Local fit {job.score}/100</h4>
+    <ul className="list-disc pl-5">
+      {job.breakdown.map((part) => <li key={part.factor}>{weightLabels[part.factor]} ? {part.points}/{part.available} points ? {part.reason}</li>)}
+    </ul>
+    <p>Matched qualifications ? {job.matched_qualifications.join(", ") || "None confirmed"}</p>
+    <p>Missing or unconfirmed requirements ? {job.missing_requirements.join(", ") || "None identified"}</p>
+    <p>Skill gaps to review ? {job.skill_gaps.join(", ") || "None identified"}</p>
+    <Checks items={job.checks} />
+    {job.filters.length > 0 && <><h4 className="font-medium">Your hard filters</h4><Checks items={job.filters} /></>}
+    <SemanticReview key={job.job_id} jobId={job.job_id} request={request} startReview={startReview} />
   </div>;
 }

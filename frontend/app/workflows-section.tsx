@@ -47,7 +47,7 @@ const agentLabels = {
   career_intelligence: "Career Intelligence Agent",
 };
 type Agent = keyof typeof agentLabels;
-const objectiveLabels = { career_review: "Career review", ...agentLabels, sum: "Sum", maximum: "Maximum", job_semantics: "Job skill review" };
+const objectiveLabels = { career_review: "Career review", ...agentLabels, sum: "Sum", maximum: "Maximum", job_semantics: "Job skill review", discover_opportunities: "Opportunity discovery" };
 const deferredLabels = {
   job_search: "Finding live job listings",
   scheduled_discovery: "Refreshing boards on a schedule",
@@ -63,6 +63,8 @@ const toolLabels = {
   document_inventory: "Document inventory",
   job_catalogue: "Local job listings",
   job_matching: "Local job matching",
+  refresh_job_source: "Refresh job source",
+  rank_opportunities: "Rank opportunities",
 };
 const toolStatuses = {
   succeeded: "Completed",

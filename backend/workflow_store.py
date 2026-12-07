@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, 
 from backend.specialist_tools import Agent
 from backend.specialists import SpecialistReport, SpecialistSummary, planned_tools
 from backend.job_matching import SemanticPairs
+from backend.job_models import DiscoveryScope, OpportunityRunResult, SourceOutcome
 
 from backend.execution import (
     ActionPreview, Approval, ApprovalDecision, AuditEvent, Destination, ErrorCode,
@@ -31,9 +32,16 @@ class WorkflowStart(BaseModel):
     model_provider: Destination | None = None
     request_id: UUID | None = None
     job_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    discovery: DiscoveryScope | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def validate_context(self) -> WorkflowStart:
+        if self.objective == "discover_opportunities":
+            if self.values or self.model_provider or self.job_id or self.discovery is None or self.request_id is None:
+                raise ValueError("Discovery requires a search scope and request ID.")
+            return self
+        if self.discovery is not None:
+            raise ValueError("Only opportunity discovery accepts a discovery scope.")
         if self.objective == "job_semantics":
             if self.values or self.model_provider != "ollama" or self.job_id is None or self.request_id is None:
                 raise ValueError("Semantic review requires a job, a request ID, and a local Ollama model.")
@@ -78,6 +86,10 @@ class WorkflowState(BaseModel):
     job_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     input_digest: str | None = Field(default=None, exclude_if=lambda value: value is None)
     semantic_result: SemanticPairs | None = Field(default=None, exclude_if=lambda value: value is None)
+    discovery: DiscoveryScope | None = Field(default=None, exclude_if=lambda value: value is None)
+    active_source: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    source_outcomes: list[SourceOutcome] = Field(default_factory=list, max_length=4, exclude_if=lambda value: not value)
+    opportunities: OpportunityRunResult | None = Field(default=None, exclude_if=lambda value: value is None)
     result: int | None = None
     specialist_reports: list[SpecialistReport] = Field(default_factory=list, max_length=6)
     specialist_summary: SpecialistSummary | None = None
@@ -163,6 +175,12 @@ class WorkflowStore:
         log(db, AuditEvent(event="approval", workflow_id=approval.workflow_id, approval=event or status))
 
     def _interrupt(self, db, state: WorkflowState, *, reason: ErrorCode, cancel: bool = False) -> None:
+        if state.active_source is not None:
+            state.source_outcomes.append(SourceOutcome(
+                source_id=state.active_source, status="interrupted",
+                message="The refresh was interrupted. Check source health or refresh it separately.",
+            ))
+            state.active_source = None
         entry = approval_row(db, state.id)
         if entry and entry[0].status == "dispatching":
             self._approval_change(db, *entry, "uncertain")
@@ -270,7 +288,8 @@ class WorkflowStore:
             or (policy.mode == "assisted" and not state.context)
         )
 
-    def claim(self, workflow: WorkflowStart | str, lease_seconds: float) -> tuple[WorkflowState, str | None]:
+    def claim(self, workflow: WorkflowStart | str, lease_seconds: float, *,
+              discovery_lease_seconds: float | None = None) -> tuple[WorkflowState, str | None]:
         self.recover()
         with self._connection(write=True) as db:
             policy, stopped = read_policy(db)
@@ -295,6 +314,7 @@ class WorkflowStore:
                     id=str(uuid4()), objective=workflow.objective, context=workflow.values,
                     pause_after_plan=workflow.pause_after_plan, model_provider=workflow.model_provider,
                     job_id=str(workflow.job_id) if workflow.job_id else None,
+                    discovery=workflow.discovery,
                 )
             if stopped:
                 raise WorkflowError(409, "Emergency stop is engaged.")
@@ -305,7 +325,8 @@ class WorkflowStore:
             state.status = "running"
             state.retry_after = None
             owner = uuid4().hex
-            self._save(db, state, owner, timestamp + lease_seconds)
+            lease = discovery_lease_seconds if state.discovery is not None and discovery_lease_seconds else lease_seconds
+            self._save(db, state, owner, timestamp + lease)
             if isinstance(workflow, WorkflowStart) and workflow.request_id:
                 db.execute("INSERT INTO workflow_requests VALUES (?, ?, ?)",
                            (str(workflow.request_id), fingerprint, state.id))
@@ -413,9 +434,11 @@ class WorkflowStore:
                     preview.objective != state.objective or preview.values != state.context
                     or preview.provider != state.model_provider
                     or preview.job_id != state.job_id or preview.input_digest != state.input_digest
+                    or preview.discovery != state.discovery
                     or preview.agents != (state.plan.delegates if state.plan else [])
                     or preview.tools != planned_tools(
                         preview.agents, bool(state.plan and state.plan.job_catalogue), bool(state.plan and state.plan.job_matching),
+                        discovery_refresh=bool(state.discovery.source_ids) if state.discovery is not None else None,
                     )
                 ):
                     raise WorkflowError(409, "The workflow differs from its approved preview.")

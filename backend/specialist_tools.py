@@ -16,7 +16,10 @@ Agent = Literal[
     "job_discovery", "job_evaluation", "resume_tailoring",
     "application", "communication", "career_intelligence",
 ]
-ToolName = Literal["preferences", "professional_evidence", "document_inventory", "job_catalogue", "job_matching"]
+ToolName = Literal[
+    "preferences", "professional_evidence", "document_inventory", "job_catalogue", "job_matching",
+    "refresh_job_source", "rank_opportunities",
+]
 ToolStatus = Literal["succeeded", "denied", "invalid_input", "invalid_output", "failed", "timed_out"]
 
 

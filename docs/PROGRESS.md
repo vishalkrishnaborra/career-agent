@@ -20,6 +20,7 @@
 | M3.1 — Job discovery infrastructure | Completed |
 | M3.2 — Expanded employer and platform coverage | Completed |
 | M3.3 — Eligibility filtering and job matching | Completed |
+| M3.4 — Discovery dashboard and agent integration | Completed |
 
 ## M0.5 verified results
 
@@ -140,5 +141,12 @@
 - Added authenticated matching controls and encrypted country-specific authorization updates. Incremental batch evaluation reuses results across unchanged reads. The Job Evaluation Agent uses the same engine for a bounded summary of recent listings without reading the private vault.
 - Optional Ollama review uses the existing approval and routing gateway. Mocked tests verified exact input scope, approval, rejection of stale scope and out-of-range results, and isolation from raw job descriptions and vault data. Model suggestions never change deterministic results.
 - All 138 backend tests passed. Frontend type checking, production build, and `pip check` passed. Production Chrome and HTTP checks covered authentication, ranking, explanations, listing navigation, filter settings, and CORS. Security review confirmed private authorization storage, scoped model dispatch, and inert job text. npm audit and OSV reported zero advisories. No dependencies were added. Six existing generated log paths were ignored without removing the files.
+
+## M3.4 verified results
+
+- Consolidated search, filters, sorting, pagination, eligibility and fit, listing details, and source provenance in Jobs. Added persistent searches, a default view, a shortlist preparation queue, dismissal, restoration, and bulk reevaluation. Dispositions survive deduplication.
+- Added a deterministic discovery request interpreter and a supervisor run that coordinates source refreshes, deduplication, and ranking. Runs refresh up to four selected sources or use the local catalogue. Existing workspace approvals, source pacing, cooldowns, and emergency controls apply. Tests verified source failure isolation and cancellation that preserves completed refreshes.
+- On 4,000 synthetic listings across five employer and role groups, a cold recency page took 117 ms and evaluated 20 jobs. Cold fit ranking took 2.37 s. The next ranked page took 168 ms and a filtered page took 157 ms, both with zero new evaluations. Reevaluating 20 selected jobs took 25 ms. These were local backend measurements.
+- All 143 backend tests passed, as did frontend type checking, the production build, and `pip check`. Production Chrome and HTTP checks with mocked public feeds verified the scoped approval, a partial source failure, listing provenance, and bulk queue actions. Security review covered fixed outbound targets, source scope, local authorization, CORS, and plain-text rendering. npm audit and OSV reported zero advisories. No dependencies were added.
 
 This file records milestone status only; it does not define requirements for pending work.

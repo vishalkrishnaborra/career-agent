@@ -30,6 +30,7 @@ export type Approval = {
     model: string | null;
     job_id?: string;
     input_digest?: string;
+    discovery?: { source_ids: string[]; search: { query: string; location: string; company: string } };
   };
 };
 
@@ -85,6 +86,7 @@ function ApprovalPreview({ approval, busy, decide, reviewScope }: {
       <h4 className="font-medium capitalize">{readable(preview.kind)} · {approval.status}</h4>
       <p className="supporting-text">Workflow {approval.workflow_id.slice(0, 8)} · Revision {approval.revision} · Expires {new Date(approval.expires_at).toLocaleString()}</p>
       {preview.agents.length > 0 && <p>{preview.agents.map(readable).join(", ")} can read {preview.tools.map(readable).join(", ")}.</p>}
+      {preview.discovery && <p>Review the search filters and selected sources in <a className="underline" href="#ranked-matches">Job discovery</a>.</p>}
       {preview.values.length > 0 && <p>Compute the {preview.objective} of [{preview.values.join(", ")}].{preview.provider && " Return the numeric value."}</p>}
       {preview.provider && <p>Destination {preview.provider} · Model {preview.model} · One zero-cost request. {preview.job_id
         ? `Review the explicit requirements and confirmed skill labels for job ${preview.job_id.slice(0, 8)} on loopback Ollama.`
@@ -114,7 +116,7 @@ function ApprovalPreview({ approval, busy, decide, reviewScope }: {
             {scopeMessage && <p role="status">{scopeMessage}</p>}
           </>}
           <div className="flex flex-wrap gap-2">
-            <button className="profile-save rounded-lg border px-4 py-2" type="button" disabled={busy || Boolean(jobId && !scope)} onClick={() => decide(approval.workflow_id, { revision: approval.revision, decision: "approve" })}>Approve preview</button>
+            {!preview.discovery && <button className="profile-save rounded-lg border px-4 py-2" type="button" disabled={busy || Boolean(jobId && !scope)} onClick={() => decide(approval.workflow_id, { revision: approval.revision, decision: "approve" })}>Approve preview</button>}
             <button className={button} type="button" disabled={busy} onClick={() => decide(approval.workflow_id, { revision: approval.revision, decision: "reject" })}>Reject preview</button>
           </div>
         </>

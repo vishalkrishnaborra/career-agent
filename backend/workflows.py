@@ -4,6 +4,7 @@ import asyncio
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Event
 from typing import Literal, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -14,7 +15,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend.ai import ModelGateway, ProviderError
 from backend.execution import ActionPreview, ApprovalDecision, AuditEvent, Destination
 from backend.job_matching import JobMatching, SemanticPairs
-from backend.job_models import JobError
+from backend.job_models import JobError, OpportunityRunResult, SourceOutcome
+from backend.jobs import JobDiscovery
+from backend.job_workspace import JobWorkspace
 from backend.routing import ModelRouter, RoutePermit, RoutingPaused
 from backend.specialist_tools import ToolRegistry
 from backend.specialists import delegate, planned_tools, select_specialists, summarize
@@ -33,6 +36,7 @@ from backend.workflow_store import (
 
 _EXECUTION_SECONDS = 10
 _ATTEMPT_SECONDS = 2
+_DISCOVERY_SECONDS = 115
 
 
 class _Result(BaseModel):
@@ -60,12 +64,15 @@ class WorkflowEngine:
     def __init__(
         self, data_dir: Path, *, model_gateway: ModelGateway | ModelRouter | None = None,
         tools: ToolRegistry | None = None, approved_router: ModelRouter | None = None, matching: JobMatching | None = None,
+        discovery: JobDiscovery | None = None, workspace: JobWorkspace | None = None,
     ) -> None:
         self.store = WorkflowStore(data_dir)
         self._model_gateway = model_gateway
         self._approved_router = approved_router
         self._tools = tools
         self._matching = matching
+        self._discovery = discovery
+        self._workspace = workspace
         self._tasks: dict[str, asyncio.Task[None]] = {}
 
         graph = StateGraph(_GraphState, context_schema=_Run)
@@ -117,14 +124,20 @@ class WorkflowEngine:
         agents = state.plan.delegates if state.plan else []
         return self._checkpoint(state, owner, preview=ActionPreview(
             kind=kind, objective=state.objective, agents=agents,
-            tools=planned_tools(agents, bool(state.plan and state.plan.job_catalogue), bool(state.plan and state.plan.job_matching)),
+            tools=planned_tools(agents, bool(state.plan and state.plan.job_catalogue), bool(state.plan and state.plan.job_matching),
+                                discovery_refresh=bool(state.discovery.source_ids) if state.discovery is not None else None),
             values=state.context, provider=state.model_provider, model=model,
             job_id=state.job_id, input_digest=state.input_digest,
+            discovery=state.discovery,
         ), configuration=configuration)
 
     async def _plan(self, data: _GraphState, runtime: Runtime[_Run]) -> _GraphState:
         state = WorkflowState.model_validate(data["workflow"])
         delegates = select_specialists(state.objective)
+        if state.discovery is not None:
+            if self._workspace is None:
+                raise WorkflowError(409, "Opportunity discovery is unavailable.")
+            self._workspace.check_sources(state.discovery.source_ids)
         if state.objective == "job_semantics":
             if not self._matching or not state.job_id:
                 raise WorkflowError(409, "Select a job for semantic review.")
@@ -163,6 +176,8 @@ class WorkflowEngine:
 
         state.attempts += 1
         self._checkpoint(state, owner)
+        if state.discovery is not None:
+            return await self._execute_discovery(state, owner)
         if plan.delegates:
             return await self._execute_specialists(state, owner)
         if state.model_provider is not None:
@@ -299,6 +314,57 @@ class WorkflowEngine:
         self._advance(state, "validation")
         return self._checkpoint(state, owner)
 
+    async def _execute_discovery(self, state: WorkflowState, owner: str) -> _GraphState:
+        scope = state.discovery
+        if scope is None or self._workspace is None or self._discovery is None:
+            raise WorkflowError(409, "Opportunity discovery is unavailable.")
+        completed = {outcome.source_id for outcome in state.source_outcomes}
+        if state.active_source is not None:
+            completed.add(state.active_source)
+            state.source_outcomes.append(SourceOutcome(
+                source_id=state.active_source, status="interrupted", message="The prior refresh did not report a result.",
+            ))
+            state.active_source = None
+            self._checkpoint(state, owner)
+        for source_id in scope.source_ids:
+            if source_id in completed:
+                continue
+            self.store.authorize(state.id, owner, event=AuditEvent(
+                event="tool_started", workflow_id=state.id, agent="job_discovery", tool="refresh_job_source",
+            ))
+            state.active_source = source_id
+            self._checkpoint(state, owner)
+            try:
+                result = await self._discovery.refresh(str(source_id), guard=lambda: self.store.authorize(state.id, owner))
+                outcome = SourceOutcome(
+                    source_id=source_id, status=result.source.status, message=result.source.message,
+                    received=result.received, added=result.added, updated=result.updated,
+                )
+            except JobError as error:
+                outcome = SourceOutcome(source_id=source_id, status="skipped", message=str(error))
+            state.active_source = None
+            state.source_outcomes.append(outcome)
+            self._checkpoint(state, owner)
+            self.store.append_event(AuditEvent(
+                event="tool_finished", workflow_id=state.id, agent="job_discovery", tool="refresh_job_source",
+                tool_status="succeeded" if outcome.status in ("complete", "unchanged", "partial") else "failed",
+            ))
+        self.store.authorize(state.id, owner, event=AuditEvent(
+            event="tool_started", workflow_id=state.id, agent="job_evaluation", tool="rank_opportunities",
+        ))
+        cancel_ranking = Event()
+        try:
+            page = await asyncio.to_thread(self._workspace.search, scope.search, 20, 0, private=False, cancelled=cancel_ranking)
+        finally:
+            cancel_ranking.set()
+        self.store.authorize(state.id, owner)
+        self.store.append_event(AuditEvent(
+            event="tool_finished", workflow_id=state.id, agent="job_evaluation", tool="rank_opportunities", tool_status="succeeded",
+        ))
+        state.opportunities = OpportunityRunResult(total=page.total, job_ids=[item.id for item in page.items])
+        self._advance(state, "validation")
+        return self._checkpoint(state, owner)
+
     @staticmethod
     def _retry_or_finish(state: WorkflowState, code: ErrorCode, max_attempts: int) -> None:
         state.add_issue(code)
@@ -308,7 +374,9 @@ class WorkflowEngine:
     async def _validate(self, data: _GraphState, runtime: Runtime[_Run]) -> _GraphState:
         state = WorkflowState.model_validate(data["workflow"])
         assigned = select_specialists(state.objective)
-        if state.objective == "job_semantics":
+        if state.discovery is not None:
+            valid = state.opportunities is not None and {item.source_id for item in state.source_outcomes} == set(state.discovery.source_ids)
+        elif state.objective == "job_semantics":
             valid = state.semantic_result is not None
         elif assigned:
             state.specialist_summary = summarize(
@@ -332,7 +400,7 @@ class WorkflowEngine:
         return self._checkpoint(state, runtime.context.owner)
 
     def start(self, workflow: WorkflowStart | str) -> WorkflowState:
-        state, owner = self.store.claim(workflow, _EXECUTION_SECONDS + 2)
+        state, owner = self.store.claim(workflow, _EXECUTION_SECONDS + 2, discovery_lease_seconds=_DISCOVERY_SECONDS + 2)
         if owner is None:
             return state
         task = asyncio.create_task(self._run(state, owner))
@@ -372,7 +440,7 @@ class WorkflowEngine:
     async def _run(self, state: WorkflowState, owner: str) -> None:
         try:
             with tracing_context(enabled=False):
-                async with asyncio.timeout(_EXECUTION_SECONDS):
+                async with asyncio.timeout(_DISCOVERY_SECONDS if state.discovery is not None else _EXECUTION_SECONDS):
                     await self._graph.ainvoke(
                         {"workflow": state.model_dump(mode="json")},
                         config={"recursion_limit": 12, "callbacks": []},
@@ -394,6 +462,11 @@ class WorkflowEngine:
         try:
             current = self.store.get(workflow_id)
             if current.status == "running":
+                if current.active_source is not None:
+                    current.source_outcomes.append(SourceOutcome(
+                        source_id=current.active_source, status="interrupted", message="The active refresh did not finish.",
+                    ))
+                    current.active_source = None
                 current.add_issue(code)
                 if status == "interrupted":
                     current.status = status

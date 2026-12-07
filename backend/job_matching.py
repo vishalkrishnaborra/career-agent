@@ -713,12 +713,12 @@ class JobMatching:
             raise JobError(409, "Semantic review needs an unmatched explicit requirement and at least one confirmed skill label.")
         return SemanticInput(requirements=unmatched, confirmed_skills=confirmed)
 
-    def _evaluate(self, job_id, details, status, moment, context, fingerprint):
+    def _evaluate(self, job_id, details, status, moment, context, fingerprint, *, force=False):
         revision = sha256(details.encode()).digest()
         key = (job_id, revision, status, fingerprint)
         with self._lock:
             cached = self._cache.get(key)
-            if cached and (cached[0] is None or cached[0] > moment):
+            if not force and cached and (cached[0] is None or cached[0] > moment):
                 self._cache.move_to_end(key)
                 return cached[1]
         job = JobData.model_validate_json(details)
@@ -730,6 +730,11 @@ class JobMatching:
             if len(self._cache) > 12_000:
                 self._cache.popitem(last=False)
         return result
+
+    def evaluate_rows(self, rows, moment: datetime, context: MatchContext, *, force: bool = False):
+        fingerprint = context.fingerprint()
+        for row in rows:
+            yield row, self._evaluate(row["id"], row["details"], row["effective"], moment, context, fingerprint, force=force)
 
     def ranked(self, *, limit: int, offset: int, eligibility: Eligibility | None = None,
                show_filtered: bool = False) -> RankedMatches:

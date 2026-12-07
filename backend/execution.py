@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt
 from backend.routing import ProviderID
 from backend.specialist_tools import Agent, ToolName, ToolStatus
 from backend.specialists import SpecialistObjective
+from backend.job_models import DiscoveryScope
 
 Stage = Literal["planning", "execution", "validation", "completion"]
 Status = Literal["running", "interrupted", "awaiting_approval", "completed", "cancelled", "failed", "timed_out"]
@@ -57,6 +58,7 @@ class ActionPreview(BaseModel):
     model: str | None = None
     job_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     input_digest: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    discovery: DiscoveryScope | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class Approval(BaseModel):

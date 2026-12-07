@@ -40,6 +40,8 @@ from backend.job_models import (
 )
 from backend.jobs import JobDiscovery, JobStore
 from backend.job_matching import AuthorizationInput, Eligibility, JobMatch, JobMatching, MatchSettings, RankedMatches, SemanticInput
+from backend.job_models import OpportunitySearch
+from backend.job_workspace import BulkJobs, JobWorkspace, NaturalSearch, OpportunityDetail, OpportunityPage, SavedSearch, SavedSearchInput, interpret_search
 from backend.execution import Approval, ApprovalDecision, AuditEvent, EmergencySwitch, ExecutionPolicy
 from backend.onboarding import (
     FinalConfirmation,
@@ -119,6 +121,7 @@ def create_app(
     knowledge = KnowledgeBase(profiles, documents)
     jobs = JobStore(profiles.data_dir)
     matching = JobMatching(jobs, profiles, knowledge)
+    workspace = JobWorkspace(jobs, matching)
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         try:
@@ -142,11 +145,11 @@ def create_app(
     }
     credentials = CredentialStore(app.state.profile_store.data_dir)
     router = ModelRouter(providers, credentials, generation_enabled=True, require_approval=True)
+    discovery = JobDiscovery(jobs, stopped=lambda: workflows.store.policy()[1])
     workflows = WorkflowEngine(
         profiles.data_dir, tools=ToolRegistry(profiles, knowledge, documents, jobs, matching=matching), approved_router=router,
-        matching=matching,
+        matching=matching, discovery=discovery, workspace=workspace,
     )
-    discovery = JobDiscovery(jobs, stopped=lambda: workflows.store.policy()[1])
     app.state.job_discovery = discovery
     app.state.model_gateway = router
     app.state.workflows = workflows
@@ -650,6 +653,47 @@ def create_app(
     app.include_router(workflow)
 
     job_api = APIRouter(prefix="/api/jobs", dependencies=[Depends(authorize_sensitive_operation)])
+
+    @job_api.post("/opportunities/search")
+    def search_opportunities(
+        search: OpportunitySearch, limit: int = Query(default=20, ge=1, le=50),
+        offset: int = Query(default=0, ge=0, le=20_000),
+    ) -> OpportunityPage:
+        return workspace.search(search, limit, offset)
+
+    @job_api.post("/opportunities/interpret")
+    def parse_discovery_request(request: NaturalSearch) -> OpportunitySearch:
+        return interpret_search(request.text)
+
+    @job_api.get("/opportunities/preferences")
+    def opportunity_preferences() -> OpportunitySearch:
+        return jobs.opportunity_preferences()
+
+    @job_api.put("/opportunities/preferences")
+    def save_opportunity_preferences(search: OpportunitySearch) -> OpportunitySearch:
+        return jobs.opportunity_preferences(search)
+
+    @job_api.get("/opportunities/saved")
+    def saved_opportunity_searches() -> list[SavedSearch]:
+        return jobs.saved_searches()
+
+    @job_api.post("/opportunities/saved", status_code=201)
+    def save_opportunity_search(payload: SavedSearchInput) -> SavedSearch:
+        return jobs.save_search(payload.name, payload.search)
+
+    @job_api.delete("/opportunities/saved/{search_id}")
+    def delete_opportunity_search(search_id: UUID) -> dict[str, bool]:
+        if not jobs.delete_search(str(search_id)):
+            raise JobError(404, "Saved search not found.")
+        return {"deleted": True}
+
+    @job_api.post("/opportunities/bulk")
+    def bulk_opportunities(command: BulkJobs) -> dict[str, int]:
+        return {"processed": workspace.bulk(command)}
+
+    @job_api.get("/opportunities/{job_id}")
+    def opportunity_details(job_id: UUID) -> OpportunityDetail:
+        return workspace.detail(str(job_id))
 
     @job_api.get("/matching/settings")
     def matching_settings() -> MatchSettings:

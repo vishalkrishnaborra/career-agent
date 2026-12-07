@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, StringConstraints, field_validator, model_validator
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from uuid import UUID
 
 Provider = Literal["greenhouse", "lever", "ashby", "smartrecruiters", "github", "career_rss"]
 SourceKind = Provider | Literal["manual"]
@@ -16,6 +17,8 @@ EmployerGroup = Literal[
     "research", "non_tech", "semiconductor", "aerospace", "other",
 ]
 JobStatus = Literal["open", "expired", "unknown"]
+Disposition = Literal["new", "shortlisted", "dismissed"]
+Eligibility = Literal["eligible", "ineligible", "uncertain"]
 RefreshStatus = Literal["never", "running", "complete", "unchanged", "partial", "rate_limited", "unavailable", "restricted", "invalid", "timeout", "paused"]
 BoardToken = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")]
 SourceKey = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=242)]
@@ -283,3 +286,43 @@ class RefreshResult(JobModel):
     updated: int = 0
     closed: int = 0
     skipped: int = 0
+
+
+class OpportunitySearch(JobModel):
+    query: Annotated[str, StringConstraints(strip_whitespace=True, max_length=240)] = ""
+    location: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = ""
+    company: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = ""
+    employment_type: Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)] = ""
+    workplace: Literal["remote", "hybrid", "on_site"] | None = None
+    status: JobStatus | None = None
+    eligibility: Eligibility | None = None
+    source_id: UUID | None = None
+    view: Literal["active", "shortlisted", "dismissed", "all"] = "active"
+    sort: Literal["fit", "recent", "title"] = "fit"
+    show_filtered: StrictBool = False
+
+
+class DiscoveryScope(JobModel):
+    search: OpportunitySearch = Field(default_factory=OpportunitySearch)
+    source_ids: list[UUID] = Field(default_factory=list, max_length=4)
+
+    @field_validator("source_ids")
+    @classmethod
+    def unique_sources(cls, values: list[UUID]) -> list[UUID]:
+        if len(set(values)) != len(values):
+            raise ValueError("Select each source once.")
+        return values
+
+
+class SourceOutcome(JobModel):
+    source_id: UUID
+    status: RefreshStatus | Literal["skipped", "interrupted"]
+    received: int = 0
+    added: int = 0
+    updated: int = 0
+    message: str | None = None
+
+
+class OpportunityRunResult(JobModel):
+    total: int
+    job_ids: list[UUID] = Field(max_length=20)
