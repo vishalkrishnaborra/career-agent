@@ -106,3 +106,21 @@ def validate_pdf(pdf: bytes) -> int:
         return pages
     except Exception:
         raise TemplateError(422, "The generated PDF could not be validated or contains unsupported PDF features.") from None
+
+
+def pdf_text(pdf: bytes) -> str:
+    """Extract text from a PDF that has already passed validate_pdf."""
+    try:
+        reader = PdfReader(BytesIO(pdf), strict=True)
+        parts = []
+        remaining = 256_000
+        for page in reader.pages:
+            stream = page.get_contents()
+            if stream and len(stream.get_data()) > remaining:
+                return ""
+            if stream:
+                remaining -= len(stream.get_data())
+            parts.append(page.extract_text() or "")
+        return "\n".join(parts)
+    except Exception:
+        return ""

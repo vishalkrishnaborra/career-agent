@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import unicodedata
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -13,12 +14,12 @@ from uuid import UUID, uuid4
 from pydantic import Field, ValidationError
 
 from backend.config import CONFIG_DIR, PROJECT_ROOT
-from backend.job_matching import JobMatching, evaluate, listing_requirements
-from backend.job_models import JobData, OpportunitySearch
+from backend.job_matching import JobMatching, confirmed_skill_labels, evaluate, listing_requirements
+from backend.job_models import JobData, JobError, OpportunitySearch
 from backend.job_workspace import JobWorkspace
 from backend.knowledge import KnowledgeBase
 from backend.profile import CareerPreferences
-from backend.resume_compiler import compile_latex, validate_pdf
+from backend.resume_compiler import compile_latex, pdf_text, validate_pdf
 from backend.resume_templates import (
     Identifier, Name, Presentation, SlotValues, TemplateError, TemplateModel, TemplateStore, VersionGuard, compose_snapshot,
 )
@@ -70,7 +71,7 @@ class StartDraft(TemplateModel):
     career_id: UUID
 
 
-class EditDraft(SlotValues, VersionGuard):
+class EditDraft(Presentation, VersionGuard):
     pass
 
 
@@ -81,6 +82,23 @@ class DraftScope(TemplateModel):
 
 class RenderScope(VersionGuard):
     render_id: UUID
+
+
+class RenderDecision(DraftScope):
+    render_id: UUID
+
+
+class RenderReview(TemplateModel):
+    drafts: list[RenderDecision] = Field(min_length=1, max_length=20)
+    decision: Literal["approve", "reject"]
+
+
+class VersionOperation(VersionGuard):
+    version: int = Field(ge=1, le=2_000_000_000, strict=True)
+
+
+class DeleteVersion(VersionOperation):
+    confirm: Literal[True]
 
 
 class ReviewRequest(TemplateModel):
@@ -112,7 +130,10 @@ class DraftContent(TemplateModel):
     missing: list[str]
     concerns: list[str]
     visible_slots: list[str]
-    origin: Literal["generated", "edited", "regenerated", "local_model"] = "generated"
+    job_digest: str | None = None
+    section_order: list[str] | None = None
+    included_sections: list[str] | None = None
+    origin: Literal["generated", "edited", "regenerated", "local_model", "duplicated", "restored"] = "generated"
 
 
 class RewriteChoice(TemplateModel):
@@ -153,6 +174,10 @@ def _section(key: str) -> str:
     whole = key.replace("_", "-")
     stem = re.sub(r"-[0-9]+$", "", whole)
     return _ALIASES.get(stem, stem if stem in get_args(Section) else "keep")
+
+
+def _job_digest(job: JobData) -> str:
+    return sha256(job.model_dump_json().encode()).hexdigest()
 
 
 def _qualified_facts(knowledge: KnowledgeBase, profile) -> list[tuple[str, Wording]]:
@@ -248,26 +273,72 @@ def _generate(job: JobData, career: CareerView, template, matching: JobMatching,
     return DraftContent(
         job_title=job.title or "Untitled listing", company=job.company, career_name=career.name, before=before,
         values=values, choices=choices, keywords=keywords, missing=match.missing_requirements, concerns=concerns,
-        visible_slots=visible,
+        visible_slots=visible, job_digest=_job_digest(job),
     )
 
 
-def _changes(content: DraftContent) -> list[dict]:
+def _changes(content: DraftContent, baseline: DraftContent | None = None) -> list[dict]:
     result = []
-    for key, original in content.before.items():
+    for key, original in (baseline.values if baseline else content.before).items():
         current = content.values[key]
         evidence = next((item.evidence for item in content.choices.get(key, []) if item.text == current), [])
         if evidence:
             note = "Uses confirmed professional evidence prioritized for this listing."
-        elif current == original:
+        elif current == content.before[key]:
             note = "Original template content retained. Review existing claims before approval."
         elif not current:
             note = "Cleared this slot instead of asserting a qualification."
         else:
             note = "Manual wording differs from the confirmed options and needs evidence review."
-        result.append(dict(slot=key, before=original, after=current, explanation=note, evidence=evidence,
-                           unsupported=bool(current and current != original and not evidence)))
+        kind = ("unchanged" if current == original else "added" if not original else
+                "removed" if not current else "modified")
+        result.append(dict(slot=key, before=original, after=current, kind=kind, explanation=note, evidence=evidence,
+                           unsupported=bool(current and current != content.before[key] and not evidence)))
     return result
+
+
+def _presentation(snapshot, content: DraftContent, *, original=False) -> Presentation:
+    return Presentation(
+        values=content.before if original else content.values,
+        section_order=snapshot.section_order if original or content.section_order is None else content.section_order,
+        included_sections=snapshot.included_sections if original or content.included_sections is None else content.included_sections,
+    )
+
+
+def _layout(snapshot, presentation):
+    analysis = inspect_source(snapshot.source)
+    natural = [section.key for section in analysis.sections]
+    included = set(natural if presentation.included_sections is None else presentation.included_sections)
+    visible = [slot.key for slot in analysis.slots if not any(
+        section.key not in included and section.start <= slot.start < section.end for section in analysis.sections
+    )]
+    order = natural if presentation.section_order is None else presentation.section_order
+    return visible, order, [name for name in order if name in included]
+
+
+def _words(text: str) -> str:
+    text = re.sub(r"(?<=[^\W\d_])-\s*\n\s*(?=[^\W\d_])", "", text)
+    text = unicodedata.normalize("NFKC", text).casefold()
+    text = text.translate(str.maketrans("‘’“”−", "''\"\"-"))
+    return "".join(text.split())
+
+
+def _checks(content, pdf, pages, page_limit):
+    extracted = pdf_text(pdf)
+    normalized = _words(extracted)
+    missing_slots = [
+        key for key in content.visible_slots if (expected := _words(content.values[key])) and expected not in normalized
+    ]
+    return {
+        "text_extractable": any(char.isalnum() for char in normalized),
+        "missing_text_slots": missing_slots,
+        "page_limit_met": pages <= page_limit,
+        "keywords_found": [term for term in content.keywords if _phrase(term, _clean(extracted).casefold())],
+    }
+
+
+def _evidence_key(ref: Evidence) -> tuple[str, str, str, str, tuple[str, ...]]:
+    return ref.entry_id, ref.category, ref.field, ref.quote, tuple(sorted(ref.sources))
 
 
 class TailoringStore:
@@ -278,13 +349,13 @@ class TailoringStore:
         self.path = root / "tailoring.sqlite3"
         self.vault = Vault(root / "private" / "tailoring.key")
 
-    def _current_evidence(self) -> set[tuple[str, str, str]]:
+    def _current_evidence(self) -> set[tuple[str, str, str, str, tuple[str, ...]]]:
         profile = self.knowledge.profile_store.get_profile(include_evidence=True)
-        return {(ref.entry_id, ref.field, ref.quote) for _, wording in _qualified_facts(self.knowledge, profile) for ref in wording.evidence}
+        return {_evidence_key(ref) for _, wording in _qualified_facts(self.knowledge, profile) for ref in wording.evidence}
 
     @staticmethod
     def _check_evidence(references, current):
-        if any((ref.entry_id, ref.field, ref.quote) not in current for ref in references):
+        if any(_evidence_key(ref) not in current for ref in references):
             raise TemplateError(409, "Confirmed evidence changed. Regenerate the draft before review.")
 
     @contextmanager
@@ -318,6 +389,11 @@ class TailoringStore:
                         pages INTEGER NOT NULL, page_limit INTEGER NOT NULL, approved INTEGER NOT NULL,
                         data BLOB NOT NULL, PRIMARY KEY(draft_id, version),
                         FOREIGN KEY(draft_id, version) REFERENCES draft_versions(draft_id, version)
+                    );
+                    CREATE TABLE IF NOT EXISTS render_approvals (
+                        draft_id TEXT NOT NULL, version INTEGER NOT NULL, digest TEXT NOT NULL,
+                        approved_at TEXT NOT NULL, PRIMARY KEY(draft_id, version),
+                        FOREIGN KEY(draft_id, version) REFERENCES draft_renders(draft_id, version) ON DELETE CASCADE
                     );
                 """)
                 db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
@@ -421,40 +497,96 @@ class TailoringStore:
                 "career_name": content.career_name, "status": ("preliminary_approved" if decision["decision"] == "approve"
                 else "rejected") if decision else "pending", "review": dict(decision) if decision else None}
 
-    def detail(self, identifier, version=None):
+    def detail(self, identifier, version=None, against=None):
         with self._db() as db:
             row = self._draft(db, identifier)
             version = row["version"] if version is None else version
             content = self._content(db, row, version)
+            baseline = None if against is None else self._content(db, row, against)
             summary = self._summary(db, row, content, version)
             render = db.execute(
-                "SELECT id, pages, page_limit, approved FROM draft_renders WHERE draft_id = ? AND version = ?",
+                "SELECT * FROM draft_renders WHERE draft_id = ? AND version = ?",
                 (row["id"], version),
             ).fetchone()
+            approval = self._approval(db, row, version) if render else None
+            pdf = self._render_parts(db, row, render)[1] if render else None
             history = [dict(item) for item in db.execute(
                 "SELECT version, created FROM draft_versions WHERE draft_id = ? ORDER BY version DESC", (row["id"],),
             )]
-        changes = _changes(content)
+            career = self._career(db, row["career_id"])
+        template = self.templates.get(UUID(row["template_id"]), row["template_version"])
+        snapshot = template.snapshot
+        before = _presentation(snapshot, baseline or content, original=baseline is None)
+        after = _presentation(snapshot, content)
+        before_visible, _, before_order = _layout(snapshot, before)
+        after_visible, order, after_order = _layout(snapshot, after)
+        before_values = {key: before.values[key] for key in before_visible}
+        after_values = {key: after.values[key] for key in after_visible}
+        changes = _changes(content, baseline)
+        comparison = [
+            {**change, "before": old, "after": new,
+             "kind": ("unchanged" if old == new else "added" if not old else "removed" if not new else "modified"),
+             "explanation": ("This slot is in a hidden optional section." if change["slot"] not in after_values
+                             else change["explanation"])}
+            for change in changes
+            for old, new in [(before_values.get(change["slot"], ""), after_values.get(change["slot"], ""))]
+        ]
         def coverage(values):
-            visible = [values[key].casefold() for key in content.visible_slots]
-            return sum(any(_phrase(term, text) for text in visible) for term in content.keywords)
+            return sum(any(_phrase(term, text.casefold()) for text in values.values()) for term in content.keywords)
+        job = self._job(row)
+        scores = self._scores(row, job, career, before_values, after_values)
+        evidence = self._current_evidence()
+        unsupported = [item["slot"] for item in changes if item["unsupported"]]
+        stale = [item["slot"] for item in changes if any(_evidence_key(ref) not in evidence for ref in item["evidence"])]
         rendered = None
         if render is not None:
             current_template = self.templates.get(UUID(row["template_id"]))
-            current = version == row["version"] and current_template.version == row["template_version"]
-            rendered = {**dict(render), "current": current, "approved": bool(render["approved"] and current)}
+            current = (version == row["version"] and current_template.version == row["template_version"]
+                       and current_template.locked and job is not None and content.job_digest == _job_digest(job.details))
+            approved = bool(approval and current and not stale and not unsupported and job and
+                            approval["digest"] == self._approval_digest(row, content, render, pdf, job))
+            rendered = {**{key: render[key] for key in ("id", "pages", "page_limit")}, "current": current,
+                        "approved": approved, "checks": _checks(content, pdf, render["pages"], render["page_limit"])}
         return {**summary, "current_version": row["version"], "changes": changes, "history": history, "render": rendered,
                 "options": {key: [item.text for item in values] for key, values in content.choices.items()},
                 "keywords": content.keywords, "missing": content.missing, "concerns": content.concerns,
-                "origin": content.origin, "fit_before": coverage(content.before), "fit_after": coverage(content.values)}
+                "origin": content.origin, "fit_before": coverage(before_values), "fit_after": coverage(after_values),
+                "scores": scores, "unsupported_slots": unsupported, "stale_evidence_slots": stale,
+                "comparison": comparison, "against": against,
+                "layout": {"before": before_order, "after": after_order, "order": order,
+                           "allow_reorder": snapshot.allow_reorder, "optional": snapshot.optional_sections}}
 
-    def bootstrap(self):
+    def _job(self, row):
+        try:
+            return self.workspace.jobs.get(row["job_id"])
+        except JobError as error:
+            if error.status == 404:
+                return None
+            raise
+
+    def _scores(self, row, job, career, before, after):
+        if job is None:
+            return None
+        moment = datetime.now(UTC)
+        context = replace(self.workspace.matching.context(moment.date(), private=False), preferences=career.preferences)
+        labels = confirmed_skill_labels(context.evidence, moment.date())
+
+        def score(values):
+            text = _clean(unicodedata.normalize("NFKC", " ".join(values.values()))).casefold()
+            skills = [{"name": label} for label in labels if _phrase(label, text)]
+            projected = replace(context, evidence={"skill": skills})
+            return evaluate(row["job_id"], job.details, job.status, projected, moment).score
+
+        return {"before": score(before), "after": score(after)}
+
+    def bootstrap(self, draft_offset=0):
         with self._db() as db:
             profiles = [self._career(db, row["id"]) for row in db.execute("SELECT id FROM careers ORDER BY rowid")]
             drafts = [self._summary(db, row, self._content(db, row), row["version"]) for row in db.execute(
-                "SELECT * FROM drafts ORDER BY rowid DESC LIMIT 100")]
+                "SELECT * FROM drafts ORDER BY rowid DESC LIMIT 101 OFFSET ?", (draft_offset,))]
         shortlisted = self.workspace.search(OpportunitySearch(view="shortlisted", sort="recent", show_filtered=True), 50, 0, private=False)
-        return {"careers": profiles, "drafts": drafts, "templates": [item for item in self.templates.list() if item.locked],
+        return {"careers": profiles, "drafts": drafts[:100], "more_drafts": len(drafts) > 100,
+                "templates": [item for item in self.templates.list() if item.locked],
                 "shortlisted": shortlisted.items}
 
     def edit(self, identifier, command: EditDraft):
@@ -467,29 +599,75 @@ class TailoringStore:
                 values = SlotValues(values=current.values | command.values).values
             except ValidationError:
                 raise TemplateError(422, "The combined resume content exceeds the supported limits.") from None
-            self._append(db, identifier, row["version"] + 1, current.model_copy(update={"values": values, "origin": "edited"}))
+            layout = command.model_dump(exclude_unset=True, include={"section_order", "included_sections"})
+            updated = current.model_copy(update={"values": values, "origin": "edited", **layout})
+            snapshot = self.templates.get(UUID(row["template_id"]), row["template_version"]).snapshot
+            presentation = _presentation(snapshot, updated)
+            compose_snapshot(snapshot, presentation)
+            updated.visible_slots = _layout(snapshot, presentation)[0]
+            self._append(db, identifier, row["version"] + 1, updated)
+        return self.detail(identifier)
+
+    def copy_version(self, identifier, scope: VersionOperation, *, duplicate: bool):
+        with self._db(write=True) as db:
+            row = self._draft(db, identifier, scope.expected_version)
+            content = self._content(db, row, scope.version)
+            target, version = identifier, row["version"] + 1
+            if duplicate:
+                target, version = uuid4(), 1
+                db.execute("INSERT INTO drafts VALUES (?, ?, ?, ?, ?, 1)",
+                           (str(target), row["job_id"], row["career_id"], row["template_id"], row["template_version"]))
+            self._append(db, target, version, content.model_copy(
+                update={"origin": "duplicated" if duplicate else "restored"},
+            ))
+        return self.detail(target)
+
+    def delete_version(self, identifier, scope: DeleteVersion):
+        with self._db(write=True) as db:
+            row = self._draft(db, identifier, scope.expected_version)
+            if scope.version == row["version"]:
+                raise TemplateError(409, "Restore another version before deleting the current version.")
+            self._content(db, row, scope.version)
+            for table in ("draft_reviews", "draft_renders", "draft_versions"):
+                db.execute(f"DELETE FROM {table} WHERE draft_id = ? AND version = ?", (row["id"], scope.version))
         return self.detail(identifier)
 
     def regenerate(self, identifier, guard: VersionGuard):
         with self._db() as db:
             row = self._draft(db, identifier, guard.expected_version)
             career = self._career(db, row["career_id"])
+            previous = self._content(db, row)
         template = self.templates.get(UUID(row["template_id"]), row["template_version"])
-        content = self._generated(row["job_id"], career, template).model_copy(update={"origin": "regenerated"})
+        content = self._generated(row["job_id"], career, template).model_copy(update={
+            "origin": "regenerated", "section_order": previous.section_order, "included_sections": previous.included_sections,
+        })
+        content.visible_slots = _layout(template.snapshot, _presentation(template.snapshot, content))[0]
         with self._db(write=True) as db:
             self._draft(db, identifier, guard.expected_version)
             self._append(db, identifier, guard.expected_version + 1, content)
         return self.detail(identifier)
 
-    def preview(self, identifier, version):
+    def preview(self, identifier, version, *, original=False):
         with self._db() as db:
             row = self._draft(db, identifier)
             content = self._content(db, row, version)
         template = self.templates.get(UUID(row["template_id"]), row["template_version"])
         snapshot = template.snapshot
-        return {"source": compose_snapshot(snapshot, Presentation(
-            values=content.values, section_order=snapshot.section_order, included_sections=snapshot.included_sections,
-        )), "page_limit": snapshot.page_limit}
+        return {"source": compose_snapshot(snapshot, _presentation(snapshot, content, original=original)),
+                "page_limit": snapshot.page_limit}
+
+    def comparison_pdf(self, identifier, version, *, original):
+        if not original:
+            with self._db() as db:
+                row = self._draft(db, identifier)
+                output = db.execute("SELECT * FROM draft_renders WHERE draft_id = ? AND version = ?",
+                                    (row["id"], version)).fetchone()
+                if output:
+                    return self._render_parts(db, row, output)[1]
+        preview = self.preview(identifier, version, original=original)
+        pdf = compile_latex(preview["source"].encode("utf-8"))
+        validate_pdf(pdf)
+        return pdf
 
     @staticmethod
     def _render_binding(row, version, render_id, pages, page_limit):
@@ -515,11 +693,12 @@ class TailoringStore:
                           ON CONFLICT(draft_id, version) DO UPDATE SET id=excluded.id, pages=excluded.pages,
                           page_limit=excluded.page_limit, approved=0, data=excluded.data""",
                        (row["id"], guard.expected_version, render_id, pages, preview["page_limit"], data))
+            db.execute("DELETE FROM render_approvals WHERE draft_id = ? AND version = ?", (row["id"], guard.expected_version))
         return self.detail(identifier)
 
     def _require_current_template(self, row):
         current = self.templates.get(UUID(row["template_id"]))
-        if current.version != row["template_version"]:
+        if current.version != row["template_version"] or not current.locked:
             raise TemplateError(409, "The template has changed. Create a new draft from the updated locked template.")
 
     @staticmethod
@@ -539,25 +718,86 @@ class TailoringStore:
         with self._db() as db:
             row = self._draft(db, identifier)
             output = self._render_row(db, row, version, render_id)
-            data = self._render_data(db, row, output)
+            source, pdf = self._render_parts(db, row, output)
+        return source if kind == "tex" else pdf
+
+    def _render_parts(self, db, row, output):
+        data = self._render_data(db, row, output)
         split = 4 + int.from_bytes(data[:4], "big")
-        return data[4:split] if kind == "tex" else data[split:]
+        return data[4:split], data[split:]
 
     def approve_render(self, identifier: UUID, scope: RenderScope):
-        current = self._current_evidence()
-        with self._db(write=True) as db:
-            row = self._draft(db, identifier, scope.expected_version)
-            output = self._render_row(db, row, scope.expected_version, scope.render_id)
-            self._require_current_template(row)
-            if output["pages"] > output["page_limit"]:
-                raise TemplateError(409, "Shorten the resume and render a new version within the page limit.")
-            content = self._content(db, row)
-            if self._summary(db, row, content, scope.expected_version)["status"] != "preliminary_approved":
-                raise TemplateError(409, "Complete content approval before approving the rendered PDF.")
-            self._check_evidence((ref for item in _changes(content) for ref in item["evidence"]), current)
-            self._render_data(db, row, output)
-            db.execute("UPDATE draft_renders SET approved = 1 WHERE id = ?", (output["id"],))
+        self.review_renders(RenderReview(drafts=[RenderDecision(
+            draft_id=identifier, version=scope.expected_version, render_id=scope.render_id,
+        )], decision="approve"))
         return self.detail(identifier)
+
+    @staticmethod
+    def _approval(db, row, version):
+        return db.execute("SELECT * FROM render_approvals WHERE draft_id = ? AND version = ?",
+                          (row["id"], version)).fetchone()
+
+    @staticmethod
+    def _approval_digest(row, content, output, pdf, job):
+        return sha256(b"\x00".join((
+            TailoringStore._render_binding(row, output["version"], output["id"], output["pages"], output["page_limit"]),
+            content.model_dump_json().encode(), sha256(pdf).digest(), job.details.model_dump_json().encode(),
+        ))).hexdigest()
+
+    def _approval_scope(self, db, row, output, evidence):
+        self._require_current_template(row)
+        content = self._content(db, row)
+        changes = _changes(content)
+        if any(item["unsupported"] for item in changes):
+            raise TemplateError(409, "Replace unsupported wording before approving the PDF.")
+        self._check_evidence((ref for item in changes for ref in item["evidence"]), evidence)
+        if self._summary(db, row, content, row["version"])["status"] != "preliminary_approved":
+            raise TemplateError(409, "Complete content approval before approving the rendered PDF.")
+        job = self._job(row)
+        if job is None or content.job_digest != _job_digest(job.details):
+            raise TemplateError(409, "The target listing changed or is unavailable. Regenerate before approval.")
+        source, pdf = self._render_parts(db, row, output)
+        expected = self.templates.get(UUID(row["template_id"]), row["template_version"]).snapshot
+        if source != compose_snapshot(expected, _presentation(expected, content)).encode():
+            raise TemplateError(409, "The render does not match the locked source. Compile it again.")
+        checks = _checks(content, pdf, output["pages"], output["page_limit"])
+        if not checks["page_limit_met"]:
+            raise TemplateError(409, "Shorten the resume and render a new version within the page limit.")
+        if not checks["text_extractable"] or checks["missing_text_slots"]:
+            raise TemplateError(409, "The PDF must contain extractable text for every visible resume value.")
+        return self._approval_digest(row, content, output, pdf, job), pdf
+
+    def review_renders(self, request: RenderReview):
+        if len({scope.draft_id for scope in request.drafts}) != len(request.drafts):
+            raise TemplateError(422, "Select each draft once per batch.")
+        evidence = self._current_evidence() if request.decision == "approve" else set()
+        with self._db(write=True) as db:
+            for scope in request.drafts:
+                row = self._draft(db, scope.draft_id, scope.version)
+                output = self._render_row(db, row, scope.version, scope.render_id)
+                if request.decision == "approve":
+                    digest, _ = self._approval_scope(db, row, output, evidence)
+                    db.execute("""INSERT INTO render_approvals VALUES (?, ?, ?, ?)
+                                  ON CONFLICT(draft_id, version) DO UPDATE SET
+                                  digest=excluded.digest, approved_at=excluded.approved_at""",
+                               (row["id"], scope.version, digest, datetime.now(UTC).isoformat()))
+                else:
+                    db.execute("DELETE FROM render_approvals WHERE draft_id = ? AND version = ?", (row["id"], scope.version))
+        return {"decision": request.decision, "drafts": request.drafts}
+
+    def approved_document(self, job_id: UUID, scope: RenderDecision):
+        """Resolve only the exact approved artifact for the requested job."""
+        evidence = self._current_evidence()
+        with self._db() as db:
+            row = self._draft(db, scope.draft_id, scope.version)
+            approval = self._approval(db, row, scope.version)
+            if row["job_id"] != str(job_id) or not approval:
+                raise TemplateError(409, "No current approved document matches this target job and version.")
+            output = self._render_row(db, row, scope.version, scope.render_id)
+            digest, pdf = self._approval_scope(db, row, output, evidence)
+            if digest != approval["digest"]:
+                raise TemplateError(409, "The approved document scope changed. Review the current PDF again.")
+            return pdf
 
     def review(self, request: ReviewRequest):
         if len({scope.draft_id for scope in request.drafts}) != len(request.drafts):
@@ -581,7 +821,7 @@ class TailoringStore:
                 db.execute("INSERT INTO draft_reviews (draft_id, version, digest, decision, created) VALUES (?, ?, ?, ?, ?)",
                            (row["id"], scope.version, digest, request.decision, datetime.now(UTC).isoformat()))
                 if request.decision == "reject":
-                    db.execute("UPDATE draft_renders SET approved = 0 WHERE draft_id = ? AND version = ?",
+                    db.execute("DELETE FROM render_approvals WHERE draft_id = ? AND version = ?",
                                (row["id"], scope.version))
                 results.append(self._summary(db, row, content, scope.version))
         return results

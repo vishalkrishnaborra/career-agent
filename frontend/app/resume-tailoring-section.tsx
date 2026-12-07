@@ -8,26 +8,34 @@ type Career = {
   preferences: Record<string, unknown>; slots: Record<string, string>;
 };
 type Entry = {
-  id: string; job_id: string; version: number; job_title: string; company: string | null;
+  id: string; job_id: string; career_id: string; version: number; job_title: string; company: string | null;
   career_name: string; status: "pending" | "preliminary_approved" | "rejected";
   template_version: number;
 };
 type Change = {
   slot: string; before: string; after: string; explanation: string; unsupported: boolean;
+  kind: "added" | "removed" | "modified" | "unchanged";
   evidence: { entry_id: string; category: string; field: string; quote: string; sources: string[] }[];
 };
 type Detail = Entry & {
   current_version: number; changes: Change[]; options: Record<string, string[]>;
   history: { version: number; created: string }[]; keywords: string[]; missing: string[]; concerns: string[];
   fit_before: number; fit_after: number;
-  render: { id: string; pages: number; page_limit: number; approved: boolean; current: boolean } | null;
+  against: number | null; comparison: Change[];
+  scores: { before: number; after: number } | null;
+  unsupported_slots: string[]; stale_evidence_slots: string[];
+  layout: { before: string[]; after: string[]; order: string[]; allow_reorder: boolean; optional: string[] };
+  render: { id: string; pages: number; page_limit: number; approved: boolean; current: boolean;
+    checks: { text_extractable: boolean; missing_text_slots: string[]; page_limit_met: boolean; keywords_found: string[] } } | null;
 };
 type Space = {
   careers: Career[]; drafts: Entry[];
+  more_drafts: boolean;
   templates: { id: string; name: string; version: number; is_default: boolean }[];
   shortlisted: { id: string; title: string | null; company: string | null }[];
 };
 type Rewrite = { slots: string[]; wording: string[][]; keywords: string[] };
+type RenderSelection = { draft_id: string; version: number; render_id: string };
 const button = "retry-button rounded-lg border px-4 py-2";
 const input = "profile-input mt-1 w-full rounded-lg border p-2";
 const statusLabel = { pending: "Awaiting content review", preliminary_approved: "Preliminary content approval", rejected: "Rejected" };
@@ -65,14 +73,18 @@ function countryWeights(value: FormDataEntryValue | null) {
 export default function ResumeTailoringSection({ backendUrl }: { backendUrl: string }) {
   const [token, setToken] = useState("");
   const [space, setSpace] = useState<Space | null>(null);
+  const [draftOffset, setDraftOffset] = useState(0);
   const [careerEdit, setCareerEdit] = useState("");
   const [careerPick, setCareerPick] = useState("");
   const [job, setJob] = useState("");
   const [detail, setDetail] = useState<Detail | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
   const [batch, setBatch] = useState<Record<string, number>>({});
+  const [renderBatch, setRenderBatch] = useState<RenderSelection[]>([]);
   const [preview, setPreview] = useState<string | null>(null);
   const [pdfPreview, setPdfPreview] = useState<string | null>(null);
+  const [priorPdf, setPriorPdf] = useState<string | null>(null);
+  const [confirmDeletion, setConfirmDeletion] = useState(false);
   const [rewrite, setRewrite] = useState<Rewrite | null>(null);
   const [workflowId, setWorkflowId] = useState("");
   const [busy, setBusy] = useState(false);
@@ -83,10 +95,19 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
   const dirty = detail?.changes.some((item) => item.after !== values[item.slot]) ?? false;
   const draftPath = detail ? "/drafts/" + detail.id : "";
   const rendered = detail?.render;
+  const draftGroups = new Map<string, Entry[]>();
+  for (const item of space?.drafts ?? []) {
+    const careerName = space?.careers.find((profile) => profile.id === item.career_id)?.name ?? item.career_name;
+    const group = careerName + " · " + (item.company ?? "Unknown employer");
+    draftGroups.set(group, [...(draftGroups.get(group) ?? []), item]);
+  }
 
   useEffect(() => () => {
     if (pdfPreview) URL.revokeObjectURL(pdfPreview);
   }, [pdfPreview]);
+  useEffect(() => () => {
+    if (priorPdf) URL.revokeObjectURL(priorPdf);
+  }, [priorPdf]);
 
   useEffect(() => {
     function picked(event: Event) {
@@ -115,9 +136,10 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
     finally { setBusy(false); }
   }
 
-  async function refresh() {
-    const data = await request<Space>();
+  async function refresh(offset = draftOffset) {
+    const data = await request<Space>(offset ? "?draft_offset=" + offset : "");
     setSpace(data);
+    setDraftOffset(offset);
     setCareerPick((current) => current || data.careers[0]?.id || "");
   }
 
@@ -125,12 +147,12 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
     setDetail(item);
     setValues(Object.fromEntries(item?.changes.map((row) => [row.slot, row.after]) ?? []));
     setPreview(null); setRewrite(null); setWorkflowId(""); rewriteKey.current = null;
-    setPdfPreview(null);
+    setPdfPreview(null); setPriorPdf(null); setConfirmDeletion(false);
   }
 
   async function change(path: string, method = "GET", payload?: object) {
     show(await request<Detail>(path, method, payload));
-    if (method !== "GET") await refresh();
+    if (method !== "GET") await refresh(method === "POST" && (path === "/drafts" || path.endsWith("/duplicate")) ? 0 : draftOffset);
   }
 
   function saveCareer(event: FormEvent<HTMLFormElement>) {
@@ -164,17 +186,36 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
   const versionQuery = detail ? "?version=" + detail.version : "";
   const blocked = !!detail?.changes.some((item) => item.unsupported);
   const overflow = !!rendered && rendered.pages > rendered.page_limit;
+  const textFailed = !!rendered && (!rendered.checks.text_extractable || !!rendered.checks.missing_text_slots.length);
+  const canApproveRender = !!detail && !!rendered?.current && !overflow && !textFailed && !blocked
+    && !detail.stale_evidence_slots.length && !!pdfPreview && detail.status === "preliminary_approved";
 
-  async function renderFile(kind: "pdf" | "tex", download = false) {
-    if (!rendered || !detail) return;
-    const response = await fetch(backendUrl + "/api/tailoring" + draftPath + "/renders/" + rendered.id + "/" + kind + versionQuery, {
+  async function file(path: string) {
+    const response = await fetch(backendUrl + "/api/tailoring" + path, {
       cache: "no-store", headers: { Authorization: "Bearer " + token.trim() },
     });
     if (!response.ok) {
       const result = await response.json().catch(() => ({}));
       throw new Error(result.detail || "The generated file could not be loaded.");
     }
-    const url = URL.createObjectURL(await response.blob());
+    return response.blob();
+  }
+
+  async function comparePdfs() {
+    if (!detail) return;
+    const baseline = await file(draftPath + "/comparison-pdf?version="
+      + (detail.against ?? detail.version) + (detail.against === null ? "&original=true" : ""));
+    const tailored = await file(rendered
+      ? draftPath + "/renders/" + rendered.id + "/pdf" + versionQuery
+      : draftPath + "/comparison-pdf" + versionQuery);
+    setPriorPdf(URL.createObjectURL(baseline));
+    setPdfPreview(URL.createObjectURL(tailored));
+  }
+
+  async function renderFile(kind: "pdf" | "tex", download = false) {
+    if (!rendered || !detail) return;
+    const blob = await file(draftPath + "/renders/" + rendered.id + "/" + kind + versionQuery);
+    const url = URL.createObjectURL(blob);
     if (download) {
       const link = document.createElement("a");
       link.href = url;
@@ -184,6 +225,20 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
     } else {
       setPdfPreview(url);
     }
+  }
+
+  async function reviewRendered(decision: "approve" | "reject", drafts: RenderSelection[]) {
+    await request("/render-review", "POST", { decision, drafts });
+    setRenderBatch((current) => current.filter((item) => !drafts.some((scope) => scope.draft_id === item.draft_id)));
+    if (detail && drafts.some((item) => item.draft_id === detail.id)) await change(draftPath);
+    setMessage(decision === "approve" ? "Approved the selected PDFs." : "Rejected the selected PDFs.");
+  }
+
+  function moveSection(index: number, offset: number) {
+    if (!detail) return;
+    const order = [...detail.layout.order];
+    [order[index], order[index + offset]] = [order[index + offset], order[index]];
+    void act(() => change(draftPath, "PUT", { expected_version: detail.version, values: {}, section_order: order }));
   }
 
   return <section id="resume-tailoring" className="info-panel mt-5 rounded-2xl border p-6 md:p-8">
@@ -240,14 +295,22 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
         <button className={button} type="submit" disabled={busy || dirty || !job || !careerPick}>Generate resume draft</button>
         <button className={button} type="button" disabled={busy} onClick={() => void act(refresh)}>Refresh preparation queue</button>
       </form>
+      {(draftOffset > 0 || space.more_drafts) && <div className="flex gap-2">
+        <button className={button} type="button" disabled={busy || dirty || draftOffset === 0}
+          onClick={() => void act(async () => { await refresh(draftOffset - 100); show(null); })}>Newer drafts</button>
+        <button className={button} type="button" disabled={busy || dirty || !space.more_drafts}
+          onClick={() => void act(async () => { await refresh(draftOffset + 100); show(null); })}>Older drafts</button>
+      </div>}
       <label className="block max-w-xl">Resume draft<select className={input} disabled={busy || dirty} value={detail?.id ?? ""} onChange={(event) => {
         const id = event.target.value;
         if (id) void act(() => change("/drafts/" + id));
         else show(null);
       }}>
-        <option value="">Choose a draft</option>{space.drafts.map((item) => <option value={item.id} key={item.id}>
-          {item.job_title} · {item.career_name} · v{item.version} · {statusLabel[item.status]}
-        </option>)}
+        <option value="">Choose a draft</option>{Array.from(draftGroups, ([label, drafts]) => <optgroup key={label} label={label}>
+          {drafts.map((item) => <option value={item.id} key={item.id}>
+            {item.job_title} · v{item.version} · {statusLabel[item.status]} · Draft {item.id.slice(0, 8)}
+          </option>)}
+        </optgroup>)}
       </select></label>
       {detail && <article className="space-y-4 rounded-lg border p-4">
         <div>
@@ -261,17 +324,73 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
         }}>
           {detail.history.map((item) => <option key={item.version} value={item.version}>Version {item.version} · {new Date(item.created).toLocaleString()}</option>)}
         </select></label>
+        <label>Compare against<select className={input} disabled={busy || dirty} value={detail.against ?? ""} onChange={(event) => {
+          const against = event.target.value;
+          void act(() => change(draftPath + versionQuery + (against ? "&against=" + against : "")));
+        }}>
+          <option value="">Original template content</option>
+          {detail.history.filter((item) => item.version !== detail.version).map((item) =>
+            <option key={item.version} value={item.version}>Version {item.version}</option>)}
+        </select></label>
+        <div className="flex flex-wrap gap-2">
+          <button className={button} type="button" disabled={busy || dirty} onClick={() => void act(() =>
+            change(draftPath + "/duplicate", "POST", { expected_version: detail.current_version, version: detail.version })
+          )}>Duplicate this version as a new draft</button>
+          {historical && <>
+            <button className={button} type="button" disabled={busy} onClick={() => void act(() =>
+              change(draftPath + "/restore", "POST", { expected_version: detail.current_version, version: detail.version })
+            )}>Restore as a new version</button>
+            <label className="profile-check"><input type="checkbox" checked={confirmDeletion} disabled={busy}
+              onChange={(event) => setConfirmDeletion(event.target.checked)} />Confirm deletion of version {detail.version} and its render</label>
+            <button className={button} type="button" disabled={busy || !confirmDeletion} onClick={() => void act(() =>
+              change(draftPath + "/delete-version", "POST", { expected_version: detail.current_version, version: detail.version, confirm: true })
+            )}>Delete historical version</button>
+          </>}
+        </div>
+        {detail.scores && <p>FRIDAY estimated job fit · {detail.scores.before} to {detail.scores.after} out of 100.
+          The estimate uses visible confirmed skills and FRIDAY&apos;s matching rules. Employer ATS scores are unavailable.</p>}
         <p>Estimated keyword coverage moved from {detail.fit_before} to {detail.fit_after} of {detail.keywords.length} identified terms.</p>
         {detail.keywords.length > 0 && <p className="supporting-text">Job terms · {detail.keywords.join(", ")}</p>}
         {detail.missing.length > 0 && <p>Missing or unconfirmed qualifications · {detail.missing.join(", ")}</p>}
         {detail.concerns.length > 0 && <ul className="list-disc pl-5">{detail.concerns.map((item) => <li key={item}>{item}</li>)}</ul>}
+        <p>Factual review · {detail.unsupported_slots.length || detail.stale_evidence_slots.length
+          ? "Resolve unsupported wording or changed evidence before approval."
+          : "Changed claims use confirmed evidence. Review retained original claims separately."}</p>
+        {detail.stale_evidence_slots.length > 0 && <p role="alert">Evidence changed for {detail.stale_evidence_slots.join(", ")}.</p>}
+        {detail.layout.before.join(",") !== detail.layout.after.join(",") &&
+          <div className="rounded-lg border p-3">
+            <p>Section layout changed within the template’s allowed settings.</p>
+            <p>Before · {detail.layout.before.join(" → ") || "No visible sections"}</p>
+            <p>After · {detail.layout.after.join(" → ") || "No visible sections"}</p>
+          </div>}
+        {!historical && detail.layout.allow_reorder && <details><summary>Reorder permitted sections</summary>
+          <ol className="list-decimal pl-5">{detail.layout.order.map((name, index) => <li key={name}>
+            {name}{" "}
+            <button className="underline" type="button" disabled={busy || dirty || index === 0}
+              onClick={() => moveSection(index, -1)} aria-label={`Move ${name} up`}>Move up</button>{" "}
+            <button className="underline" type="button" disabled={busy || dirty || index === detail.layout.order.length - 1}
+              onClick={() => moveSection(index, 1)} aria-label={`Move ${name} down`}>Move down</button>
+          </li>)}</ol>
+        </details>}
+        {detail.against !== null && <details open>
+          <summary>Changes since version {detail.against}</summary>
+          {detail.comparison.filter((item) => item.kind !== "unchanged").map((item) => <div className="border-t py-2" key={item.slot}>
+            <p><strong>{item.kind} · {item.slot}</strong> · {item.explanation}</p>
+            {item.before && <p><del>{item.before}</del></p>}{item.after && <p><ins>{item.after}</ins></p>}
+            {item.evidence.map((entry, index) => <p key={index}>{entry.quote} · Knowledge entry {entry.entry_id}
+              {entry.sources.length > 0 && " · " + entry.sources.join(", ")}</p>)}
+          </div>)}
+          {detail.comparison.every((item) => item.kind === "unchanged") && <p>No visible wording changes.</p>}
+        </details>}
         {detail.changes.map((item) => <div className="space-y-2 border-t pt-3" key={item.slot}>
-          <h4 className="font-medium">{item.slot}</h4>
+          <h4 className="font-medium">{item.slot}{item.kind !== "unchanged" && " · " + item.kind}</h4>
           <div className="grid gap-3 md:grid-cols-2">
-            <p className="supporting-text">Before<br />{item.before || "Empty"}</p>
+            <p className="supporting-text">Before<br />{(item.kind === "removed" || item.kind === "modified")
+              ? <del>{item.before}</del> : item.before || "Empty"}</p>
             <label>After<input className={input} maxLength={4000} disabled={busy || !!historical} value={values[item.slot] ?? ""}
               onChange={(event) => { setValues({ ...values, [item.slot]: event.target.value }); setPreview(null); setPdfPreview(null); }} /></label>
           </div>
+          {(item.kind === "modified" || item.kind === "added") && <p>Saved wording · <ins>{item.after}</ins></p>}
           <p>{item.explanation}</p>
           {item.unsupported && <p role="alert">Unsupported wording must be replaced before approval.</p>}
           {item.evidence.length > 0 && <ul className="list-disc pl-5">{item.evidence.map((entry, index) =>
@@ -307,19 +426,42 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
             rendered.approved ? "Rendered PDF approved" : !rendered.current ? "Earlier draft or template" : "PDF approval pending"
           }</p>}
           {overflow && <p role="alert">This PDF exceeds the page limit. Shorten or omit confirmed content, save a new version, and render it again.</p>}
+          {rendered && <p>Formatting uses the pinned template. PDF text {textFailed ? "needs review" : "is extractable"}.
+            Keywords in PDF · {rendered.checks.keywords_found.join(", ") || "None found"}.</p>}
+          {rendered && detail.keywords.some((term) => !rendered.checks.keywords_found.includes(term)) &&
+            <p>Job terms absent from PDF text · {detail.keywords.filter((term) => !rendered.checks.keywords_found.includes(term)).join(", ")}.</p>}
+          {textFailed && <p role="alert">Review PDF text extraction{rendered?.checks.missing_text_slots.length
+            ? " for " + rendered.checks.missing_text_slots.join(", ") : ""} before approval.</p>}
           <div className="flex flex-wrap gap-2">
+            <button className={button} type="button" disabled={busy || dirty}
+              onClick={() => void act(comparePdfs)}>Compare PDFs side by side</button>
             {!historical && <button className={button} type="button" disabled={busy || dirty}
               onClick={() => void act(() => change(draftPath + "/render", "POST", { expected_version: detail.version }))}>Compile PDF</button>}
             {rendered && <>
               <button className={button} type="button" disabled={busy || dirty} onClick={() => void act(() => renderFile("pdf"))}>Preview PDF</button>
               <button className={button} type="button" disabled={busy || dirty} onClick={() => void act(() => renderFile("pdf", true))}>Download PDF</button>
               <button className={button} type="button" disabled={busy || dirty} onClick={() => void act(() => renderFile("tex", true))}>Download LaTeX</button>
-              <button className={button} type="button" disabled={busy || dirty || overflow || !rendered.current || rendered.approved || !pdfPreview || detail.status !== "preliminary_approved"}
+              <button className={button} type="button" disabled={busy || dirty || !canApproveRender || rendered.approved}
                 onClick={() => void act(() => change(draftPath + "/render/approve", "POST",
                   { expected_version: detail.version, render_id: rendered.id }))}>Approve this rendered PDF</button>
+              <button className={button} type="button" disabled={busy || dirty || !canApproveRender || renderBatch.length >= 20}
+                onClick={() => {
+                  setRenderBatch([...renderBatch.filter((item) => item.draft_id !== detail.id),
+                    { draft_id: detail.id, version: detail.version, render_id: rendered.id }]);
+                  setMessage("The previewed PDF was added to the review batch.");
+                }}>Mark PDF for batch review</button>
+              {rendered.approved && <button className={button} type="button" disabled={busy || dirty}
+                onClick={() => void act(() => reviewRendered("reject", [
+                  { draft_id: detail.id, version: detail.version, render_id: rendered.id },
+                ]))}>Revoke PDF approval</button>}
             </>}
           </div>
-          {pdfPreview && <iframe title="Rendered resume PDF" src={pdfPreview} className="h-[38rem] w-full rounded-lg border" />}
+          {pdfPreview && <div className={priorPdf ? "grid gap-3 md:grid-cols-2" : ""}>
+            {priorPdf && <div><h5>{detail.against === null ? "Original template" : "Version " + detail.against}</h5>
+              <iframe title="Baseline resume PDF" src={priorPdf} className="h-[38rem] w-full rounded-lg border" /></div>}
+            <div>{priorPdf && <h5>Tailored version {detail.version}</h5>}
+              <iframe title="Rendered resume PDF" src={pdfPreview} className="h-[38rem] w-full rounded-lg border" /></div>
+          </div>}
         </div>
         {!historical && <div className="flex flex-wrap gap-2 border-t pt-3">
           <button className={button} type="button" disabled={busy || dirty || blocked}
@@ -362,9 +504,22 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
         <button className={button} disabled={busy || dirty} type="button" onClick={() => void act(() => review("approve", batch))}>Approve selected content versions</button>
         <button className={button} disabled={busy || dirty} type="button" onClick={() => void act(() => review("reject", batch))}>Reject selected versions</button>
       </div>}
+      {renderBatch.length > 0 && <div className="space-y-2">
+        <h3 className="font-medium">Batch PDF review</h3>
+        <ul className="list-disc pl-5">{renderBatch.map((scope) => <li key={scope.draft_id}>
+          {space.drafts.find((item) => item.id === scope.draft_id)?.job_title ?? "Resume"} · v{scope.version}
+          {" · Draft " + scope.draft_id.slice(0, 8) + " · PDF " + scope.render_id.slice(0, 8)}
+          <button type="button" className="ml-2 underline" onClick={() =>
+            setRenderBatch(renderBatch.filter((item) => item.draft_id !== scope.draft_id))}>Remove PDF from batch</button>
+        </li>)}</ul>
+        <button className={button} disabled={busy || dirty} type="button"
+          onClick={() => void act(() => reviewRendered("approve", renderBatch))}>Approve selected PDFs</button>
+        <button className={button} disabled={busy || dirty} type="button"
+          onClick={() => void act(() => reviewRendered("reject", renderBatch))}>Reject selected PDFs</button>
+      </div>}
       <button className={button} disabled={busy || dirty} type="button" onClick={() => {
-        setSpace(null); setDetail(null); setToken(""); setBatch({}); setValues({}); setCareerEdit(""); setCareerPick(""); setJob("");
-        setPreview(null); setPdfPreview(null); setRewrite(null); setWorkflowId(""); setMessage(""); rewriteKey.current = null;
+        setSpace(null); setDraftOffset(0); show(null); setToken(""); setBatch({}); setRenderBatch([]); setCareerEdit(""); setCareerPick(""); setJob("");
+        setMessage("");
       }}>Lock resume preparation</button>
     </div>}
     <p className="profile-message mt-3" role="status">{busy ? "Working…" : message}</p>

@@ -8,18 +8,29 @@ from uuid import uuid4
 import httpx
 import pytest
 from pypdf import PdfReader, PdfWriter
-from pypdf.generic import DictionaryObject, NameObject, TextStringObject
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject, TextStringObject
 
 from backend import resume_compiler, resume_tailoring
+from backend.jobs import JobStore
 from backend.resume_templates import Presentation, Snapshot, TemplateError, compose_snapshot
 from test_resume_tailoring import TOKEN, create, make_app, review, seed, send
 
 
-def sample_pdf(pages=1, *, active=False):
+def sample_pdf(pages=1, *, active=False, text=""):
     stream = io.BytesIO()
     writer = PdfWriter()
     for _ in range(pages):
         writer.add_blank_page(width=612, height=792)
+    if text:
+        page = writer.pages[0]
+        font = DictionaryObject({NameObject("/Subtype"): NameObject("/Type1"), NameObject("/BaseFont"): NameObject("/Helvetica")})
+        page[NameObject("/Resources")] = DictionaryObject({
+            NameObject("/Font"): DictionaryObject({NameObject("/F1"): font}),
+        })
+        contents = DecodedStreamObject()
+        safe_text = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+        contents.set_data(f"BT /F1 10 Tf 30 700 Td ({safe_text}) Tj ET".encode("ascii"))
+        page[NameObject("/Contents")] = contents
     if active:
         writer.root_object[NameObject("/Names")] = DictionaryObject({
             NameObject("/JavaScript"): DictionaryObject(),
@@ -102,6 +113,10 @@ def test_render_version_approval_encryption_and_page_limit(tmp_path, monkeypatch
             assert oversized["pages"] == 3 and oversized["page_limit"] == 2
             await approve(oversized, expected=409)
             rendered_pdf = sample_pdf()
+            blank = await compile_version()
+            assert not blank["checks"]["text_extractable"]
+            await approve(blank, expected=409)
+            rendered_pdf = sample_pdf(text=" ".join(item["after"] for item in draft["changes"]))
             valid = await compile_version()
             await approve(oversized, expected=409)
             assert (await approve(valid))["render"]["approved"]
@@ -168,3 +183,90 @@ def test_real_compiler_preserves_synthetic_formatting():
     overfull = composed.replace(r"\end{document}", r"\hbox to 1pt{Overfull text}\end{document}")
     with pytest.raises(TemplateError, match="Text exceeds a LaTeX box"):
         resume_compiler.compile_latex(overfull.encode())
+
+
+@pytest.mark.skipif(os.getenv("FRIDAY_TEST_COMPILER") != "1", reason="requires the provisioned local Linux compiler image")
+def test_real_resume_comparison_version_management_and_approval(tmp_path, monkeypatch):
+    async def exercise():
+        app, _, _ = make_app(tmp_path)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            client.headers["Authorization"] = f"Bearer {TOKEN}"
+            source, _ = formatting_source()
+            template = await send(client, "/api/templates", {
+                "name": "Comparison fixture", "source": source, "page_limit": 1, "allow_reorder": True,
+                "values": {"name": "Synthetic Candidate", "focus": "Research and engineering",
+                           "project": "Measured 25% less noise."},
+            })
+            await send(client, f"/api/templates/{template['id']}/lock",
+                       {"locked": True, "expected_version": 1}, method="PUT")
+            job, career, _ = await seed(client, template["id"])
+            draft = await create(client, job, career)
+            base = "/api/tailoring/drafts/" + draft["id"]
+            assert draft["scores"]["after"] > draft["scores"]["before"]
+            assert {item["kind"] for item in draft["comparison"]} >= {"added", "modified"}
+            original = await client.get(base + "/comparison-pdf?version=1&original=true")
+            assert original.is_success and original.headers["cache-control"] == "no-store"
+            assert "25% less noise" in resume_compiler.pdf_text(original.content)
+            await send(client, base, {"expected_version": 1, "values": {}, "section_order": ["skills"]},
+                       method="PUT", expected=422)
+            edited = await send(client, base, {
+                "expected_version": 1, "values": {"project": ""}, "section_order": ["skills", "projects"],
+            }, method="PUT")
+            assert edited["layout"]["before"] == ["projects", "skills"]
+            assert edited["layout"]["after"] == ["skills", "projects"]
+            comparison = await send(client, base + "?against=1", method="GET")
+            assert any(item["kind"] == "removed" and item["slot"] == "project" for item in comparison["comparison"])
+            await review(client, edited)
+            duplicate = await send(client, base + "/duplicate", {"version": 2, "expected_version": 2})
+            assert duplicate["id"] != draft["id"] and duplicate["status"] == "pending"
+            await review(client, duplicate)
+            scopes = []
+            for item in (edited, duplicate):
+                path = "/api/tailoring/drafts/" + item["id"]
+                result = await send(client, path + "/render", {"expected_version": item["version"]})
+                render = result["render"]
+                assert render["pages"] == 1
+                assert render["checks"] == {"text_extractable": True, "missing_text_slots": [],
+                                             "page_limit_met": True, "keywords_found": ["Python"]}
+                comparison_pdf = await client.get(path + f"/comparison-pdf?version={item['version']}")
+                text = resume_compiler.pdf_text(comparison_pdf.content)
+                assert text.index("Skills") < text.index("Projects") and "25% less noise" not in text
+                scopes.append({"draft_id": item["id"], "version": item["version"], "render_id": render["id"]})
+            wrong = {**scopes[1], "render_id": str(uuid4())}
+            await send(client, "/api/tailoring/render-review", {"decision": "approve", "drafts": [scopes[0], wrong]}, expected=409)
+            assert not (await send(client, base, method="GET"))["render"]["approved"]
+            await send(client, "/api/tailoring/render-review", {"decision": "approve", "drafts": scopes})
+            document_path = "/api/tailoring/approved-documents/{}/{}/{}/{}"
+            scope = scopes[0]
+            document = document_path.format(job["id"], scope["draft_id"], scope["version"], scope["render_id"])
+            response = await client.get(document)
+            assert response.is_success and response.headers["cache-control"] == "no-store"
+            assert resume_compiler.validate_pdf(response.content) == 1
+            wrong_job = document_path.format(uuid4(), scope["draft_id"], scope["version"], scope["render_id"])
+            assert (await client.get(wrong_job)).status_code == 409
+            get_job = JobStore.get
+
+            def changed_job(store, job_id):
+                current = get_job(store, job_id)
+                if job_id == job["id"]:
+                    return current.model_copy(update={"details": current.details.model_copy(update={"title": "Updated target"})})
+                return current
+
+            with monkeypatch.context() as patch:
+                patch.setattr(JobStore, "get", changed_job)
+                assert (await client.get(document)).status_code == 409
+                assert not (await send(client, base, method="GET"))["render"]["approved"]
+            await send(client, "/api/tailoring/render-review", {"decision": "reject", "drafts": [scopes[1]]})
+            copied = await send(client, "/api/tailoring/drafts/" + duplicate["id"], method="GET")
+            assert not copied["render"]["approved"]
+            restored = await send(client, base + "/restore", {"version": 1, "expected_version": 2})
+            assert restored["version"] == 3 and restored["render"] is None and restored["status"] == "pending"
+            assert restored["layout"]["after"] == ["projects", "skills"]
+            assert (await client.get(document)).status_code == 409
+            await send(client, base + "/delete-version", {"version": 3, "expected_version": 3, "confirm": True}, expected=409)
+            await send(client, base + "/delete-version", {"version": 2, "expected_version": 3, "confirm": False}, expected=422)
+            await send(client, base + "/delete-version", {"version": 2, "expected_version": 3, "confirm": True})
+            await send(client, base + "?version=2", method="GET", expected=404)
+            assert (await client.get(base + "/comparison-pdf?version=1&original=true")).is_success
+
+    asyncio.run(exercise())

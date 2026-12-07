@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 from urllib.parse import unquote
 from uuid import UUID
 
-from fastapi import APIRouter, Body, Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Body, Depends, FastAPI, Header, HTTPException, Path as PathParameter, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -71,7 +71,10 @@ from backend.specialist_tools import ToolRegistry
 from backend.providers import GroqProvider, OllamaProvider, OpenRouterProvider
 from backend.routing import ModelRouter, ProviderID, ProviderView, RoutingPreferences, Usage
 from backend.resume_templates import TemplateError, TemplateStore, VersionGuard, _body, template_router
-from backend.resume_tailoring import CareerConfig, CareerEdit, DraftScope, EditDraft, RenderScope, ReviewRequest, StartDraft, TailoringStore
+from backend.resume_tailoring import (
+    CareerConfig, CareerEdit, DeleteVersion, DraftScope, EditDraft, RenderDecision, RenderReview,
+    RenderScope, ReviewRequest, StartDraft, TailoringStore, VersionOperation,
+)
 
 
 class AISettingsUpdate(BaseModel):
@@ -336,8 +339,8 @@ def create_app(
     preparation = APIRouter(prefix="/api/tailoring", dependencies=[Depends(authorize_sensitive_operation)])
 
     @preparation.get("")
-    def preparation_workspace():
-        return tailoring.bootstrap()
+    def preparation_workspace(draft_offset: int = Query(default=0, ge=0, le=2_000_000_000)):
+        return tailoring.bootstrap(draft_offset)
 
     @preparation.post("/careers", status_code=201)
     async def create_career(request: Request):
@@ -354,8 +357,9 @@ def create_app(
         return await run_in_threadpool(tailoring.create, await _body(request, StartDraft))
 
     @preparation.get("/drafts/{draft_id}")
-    def resume_detail(draft_id: UUID, version: int | None = Query(default=None, ge=1, le=2_000_000_000)):
-        return tailoring.detail(draft_id, version)
+    def resume_detail(draft_id: UUID, version: int | None = Query(default=None, ge=1, le=2_000_000_000),
+                      against: int | None = Query(default=None, ge=1, le=2_000_000_000)):
+        return tailoring.detail(draft_id, version, against)
 
     @preparation.put("/drafts/{draft_id}")
     async def edit_resume_draft(draft_id: UUID, request: Request):
@@ -364,6 +368,18 @@ def create_app(
     @preparation.post("/drafts/{draft_id}/regenerate")
     async def regenerate_resume(draft_id: UUID, request: Request):
         return await run_in_threadpool(tailoring.regenerate, draft_id, await _body(request, VersionGuard))
+
+    @preparation.post("/drafts/{draft_id}/duplicate", status_code=201)
+    async def duplicate_resume(draft_id: UUID, request: Request):
+        return await run_in_threadpool(tailoring.copy_version, draft_id, await _body(request, VersionOperation), duplicate=True)
+
+    @preparation.post("/drafts/{draft_id}/restore")
+    async def restore_resume(draft_id: UUID, request: Request):
+        return await run_in_threadpool(tailoring.copy_version, draft_id, await _body(request, VersionOperation), duplicate=False)
+
+    @preparation.post("/drafts/{draft_id}/delete-version")
+    async def delete_resume_version(draft_id: UUID, request: Request):
+        return await run_in_threadpool(tailoring.delete_version, draft_id, await _body(request, DeleteVersion))
 
     @preparation.get("/drafts/{draft_id}/preview")
     def resume_preview(draft_id: UUID, version: int = Query(ge=1, le=2_000_000_000)):
@@ -376,6 +392,23 @@ def create_app(
     @preparation.post("/drafts/{draft_id}/render/approve")
     async def approve_render(draft_id: UUID, request: Request):
         return await run_in_threadpool(tailoring.approve_render, draft_id, await _body(request, RenderScope))
+
+    @preparation.post("/render-review")
+    async def review_rendered_resumes(request: Request):
+        return await run_in_threadpool(tailoring.review_renders, await _body(request, RenderReview))
+
+    @preparation.get("/drafts/{draft_id}/comparison-pdf")
+    def resume_comparison_pdf(draft_id: UUID, version: int = Query(ge=1, le=2_000_000_000), original: bool = False):
+        return Response(tailoring.comparison_pdf(draft_id, version, original=original), media_type="application/pdf",
+                        headers={"X-Content-Type-Options": "nosniff"})
+
+    @preparation.get("/approved-documents/{job_id}/{draft_id}/{version}/{render_id}")
+    def approved_resume(job_id: UUID, draft_id: UUID, version: Annotated[int, PathParameter(ge=1, le=2_000_000_000)],
+                        render_id: UUID):
+        scope = RenderDecision(draft_id=draft_id, version=version, render_id=render_id)
+        return Response(tailoring.approved_document(job_id, scope), media_type="application/pdf",
+                        headers={"Content-Disposition": 'attachment; filename="approved-resume.pdf"',
+                                 "X-Content-Type-Options": "nosniff"})
 
     @preparation.get("/drafts/{draft_id}/renders/{render_id}/{kind}")
     def resume_file(draft_id: UUID, render_id: UUID, kind: Literal["pdf", "tex"],

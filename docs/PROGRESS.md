@@ -24,6 +24,7 @@
 | M4.1 — Independent resume template management | Completed |
 | M4.2 — Intelligent resume tailoring and approval | Completed |
 | M4.3 — LaTeX compilation and PDF generation | Completed |
+| M4.4 — Resume validation, comparison and version management | Completed |
 
 ## M0.5 verified results
 
@@ -180,5 +181,14 @@
 - All 163 backend tests passed with the live compiler enabled and no skips. Frontend type checking, the production build, and `pip check` passed. Real PDFs had the expected one and two pages. Visual inspection of the rasterized synthetic PDF confirmed the margins, coloured headings, typography, bullet indentation, and percent sign.
 - Live HTTP checks exercised PDF and LaTeX downloads, preliminary content approval, rejection above the page limit, exact rendered approval, and rejection of a replaced render ID. Chrome verified the overflow message and disabled approval, opening the PDF preview, approving the current PDF, invalidating approval on recompilation, and omitting content and compiling a new version. The real compiler rejected a LaTeX box overflow.
 - A live container probe verified seccomp, no-new-privileges, a non-root UID and GID, zero effective capabilities, loopback-only networking, no project mount or Docker socket, a read-only root, a bounded writable tmpfs, and CPU, process, memory, and swap limits. pdfLaTeX could neither execute a shell command nor open the tested absolute file path. Validation used synthetic data.
+
+## M4.4 verified results
+
+- Resume preparation groups drafts by career profile, company, and target job. The review compares the pinned original or a historical version with the selected version, with side-by-side PDFs, marked wording changes, section order, explanations, and evidence references. Duplication and restoration create pending versions. Confirmed deletion removes a historical version and its render while protecting the current version.
+- The dashboard shows before-and-after estimates using the existing matching rules and visible confirmed skills. PDF review checks extracted text, keyword visibility, page limits, and the locked source. Unsupported changes and stale evidence block approval. Retained original claims and static template text require human review.
+- Final PDF review supports individual and atomic batch decisions. A receipt binds the approval to the exact content, template revision, PDF bytes, and target listing. A protected lookup returns a PDF only for a matching current approval. Legacy drafts without a listing snapshot need regeneration and a fresh review.
+- All 164 backend tests passed with real compilation enabled in the existing Debian WSL 2 and Docker environment. Frontend type checking, production build, and `pip check` passed. The npm production dependency audit reported zero vulnerabilities. No dependencies were added.
+- Production Chrome verified both PDF previews, grouped history, the estimated fit label, batch approval, section movement, historical comparison, restoration, and confirmed deletion. Live HTTP and integration tests verified authorization, no-store responses, CORS, rollback of an invalid batch, and rejection of stale or mismatched approved-document requests. The security review covered bounded PDF extraction, encrypted artifacts, and approval scope.
+- The validation servers were stopped and the Debian test data and confirmed standalone test files were removed. Windows policy blocked recursive cleanup of synthetic fixture and temporary browser-profile directories.
 
 This file records milestone status only; it does not define requirements for pending work.
