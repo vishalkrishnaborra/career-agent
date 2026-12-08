@@ -105,6 +105,13 @@ The roadmap gives direction only; milestone-specific instructions and architect 
 - Store redacted status and a matching receipt. Treat incomplete or unverified outcomes as uncertain and prevent another automated attempt. A restart recovers interrupted dispatches as uncertain.
 - Leave gated, restricted, consent-dependent, or unsupported workflows to manual handling. Cancellation and emergency stop can stop a dispatch before data leaves the local system.
 
+### M5.5 batch execution
+
+- Persist encrypted, revisioned per-application reviews. Authorize one review or an explicit selection, then start or resume the authorized queue.
+- Reuse single-application dispatch, approval validation, attempt reservation, receipts, and emergency stop. Bound concurrent requests and share the UTC daily attempt limit across individual and batch dispatches. Isolate failures and require fresh review when inputs change.
+- Preserve terminal attempts during restart and never repeat uncertain or submitted applications. Keep unresolved work paused until a user resumes it.
+- Provide an assisted queue with the original link, current approved documents, prepared answers, and unresolved requirements. Explicitly recorded manual submissions also block duplicate dispatch.
+
 ## Operational limitations
 
 - BYOK does not remove provider quotas or availability limits.

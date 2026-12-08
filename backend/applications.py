@@ -109,6 +109,19 @@ class Applications:
                         destination_key TEXT UNIQUE, job_key TEXT UNIQUE,
                         request_id TEXT UNIQUE, status TEXT NOT NULL, receipt TEXT, updated TEXT NOT NULL
                     );
+                    CREATE TABLE IF NOT EXISTS application_dispatch_days (
+                        request_id TEXT PRIMARY KEY, day TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS application_dispatch_day ON application_dispatch_days(day);
+                    CREATE TABLE IF NOT EXISTS application_batches (
+                        id TEXT PRIMARY KEY, created TEXT NOT NULL, status TEXT NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS application_batch_items (
+                        batch_id TEXT NOT NULL REFERENCES application_batches(id),
+                        application_id TEXT NOT NULL REFERENCES applications(id),
+                        revision INTEGER NOT NULL, status TEXT NOT NULL, reason TEXT, scope BLOB,
+                        PRIMARY KEY(batch_id, application_id)
+                    );
                     CREATE TABLE IF NOT EXISTS answer_versions (
                         id TEXT NOT NULL REFERENCES answers(id), version INTEGER NOT NULL, created TEXT NOT NULL, data BLOB NOT NULL,
                         PRIMARY KEY(id, version)

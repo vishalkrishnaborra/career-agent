@@ -189,6 +189,22 @@ The portal reads the `Idempotency-Key` request header, processes each key once, 
 
 The backend uses verified TLS and does not follow redirects. Other outcomes become uncertain after transmission starts. General Greenhouse, Lever, and Ashby forms continue to use inspection and manual handoff.
 
+### Running application batches
+
+In **Applications**, create or load a batch. For each job, open its filled preview and review the live submission, then choose **Save current submission review**. For an assisted job, choose **Add current application for manual review**. The batch details show the saved destination, answers, approved versions, and unresolved requirements.
+
+Open each saved review and select the exact rows you want to authorize. Authorize those rows, then choose **Start or resume authorized applications**. Authorization applies only to the selected revisions. A changed document, answer, record, or destination requires a new review. An uncertain delivery remains blocked. Paused runs and interrupted processes require an explicit resume. Cancellation stops new sends and cannot recall a request already transmitted.
+
+Set `FRIDAY_APPLICATION_DAILY_LIMIT` to 1–100 attempts per UTC day (default 10) and `FRIDAY_APPLICATION_CONCURRENCY` to 1–4 active dispatches (default 2). Both limits apply across batch and individual submissions in the local backend. A quota pause preserves pending work for a later resume. The assisted queue can open the employer page and download the current approved PDFs. Record a manual submission only after completing it yourself.
+
+| Platform | Application coverage |
+|---|---|
+| Portals implementing the submission contract above | Automated with exact-origin opt-in and per-job approval |
+| Greenhouse | Assisted where the hosted form permits inspection. The submission API requires a Job Board API key. [Greenhouse Job Board API](https://docs.greenhouse.io/job-board.html#submit-an-application) |
+| Lever | Assisted on supported hosted forms. Custom submission requires a site API key. [Lever Postings API](https://github.com/lever/postings-api#apply-to-a-job-posting) |
+| Ashby | Assisted on supported hosted forms. API submission requires credentials with `candidatesWrite`. [Ashby submission API](https://developers.ashbyhq.com/reference/applicationformsubmit) |
+| Restricted, gated, or unsupported employer workflows | Manual handoff |
+
 For a Windows backend with an existing Windows Docker client backed by a Linux engine, use the same local pipe that FRIDAY uses:
 
 ```powershell

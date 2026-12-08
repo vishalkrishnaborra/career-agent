@@ -31,6 +31,7 @@
 | M5.2 — Browser automation and intelligent form recognition | Completed |
 | M5.3 — Intelligent form filling and document uploads | Completed with assisted external transfer |
 | M5.4 — Live application execution and submission authorization | Completed for compatible, permitted portals |
+| M5.5 — Batch application execution and platform coverage | Completed for compatible portals with assisted fallback |
 
 ## M0.5 verified results
 
@@ -246,3 +247,11 @@ This file records milestone status only; it does not define requirements for pen
 - Frontend type checking and production build passed. Windows Chrome exercised final review, authorization, cancellation, and confirmed receipt display against a controlled HTTPS portal. The portal received one network submission during the dashboard check.
 - Security review covered exact-origin opt-in, authenticated no-store review, public-address and verified TLS checks, consent and hidden-state rejection, redirects, and redacted audit and status. `npm audit` found zero vulnerabilities. `pip check` found no broken requirements. No dependencies were added.
 - Live execution supports portals that implement the documented contract and explicitly permit automation. Synthetic portal tests made real network requests. No real employer applications were submitted. General Greenhouse, Lever, Ashby, and other unsupported workflows retain manual handoff.
+
+## M5.5 verified results
+
+- Verified starting checkpoint `98a77a2`. Added persistent encrypted per-job reviews, individual and collective authorization, bounded execution, a shared UTC attempt quota, cancellation, and resumable batches. The assisted queue exposes current approved documents, prepared answers, unresolved requirements, and user-confirmed manual completion.
+- Controlled HTTPS tests exercised mixed confirmed, rejected, uncertain, pending, cancelled, and manual outcomes with synthetic multipart submissions. Tests covered a stale document approval, resumption after a fresh review, a daily-limit pause, recovery of interrupted pending work, emergency stop between dispatches, and duplicate prevention.
+- All 190 backend tests passed with real LaTeX compilation enabled. Frontend type checking and production build passed. Windows Chrome verified individual review, collective authorization, mixed HTTPS outcomes, and the assisted queue against controlled portals.
+- Security review covered authenticated no-store responses, encrypted saved approvals, atomic attempt and quota claims, refreshed approval checks before dispatch, and redacted audit events. `npm audit` found zero vulnerabilities and `pip check` found no broken requirements. No dependencies were added.
+- Greenhouse, Lever, and Ashby remain assisted because their documented submission APIs require employer-side credentials. The live adapter remains the documented opt-in HTTPS portal contract. No real employer applications were submitted.

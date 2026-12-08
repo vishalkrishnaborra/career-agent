@@ -78,6 +78,7 @@ from backend.resume_tailoring import (
 from backend.cover_letters import LetterEdit
 from backend.application_answers import AnswerEdit, AnswerUpdate
 from backend.browser_inspection import BrowserHandoff, BrowserSessions, BrowserStart, BrowserTarget
+from backend.application_batches import ApplicationBatches, BatchApproval, BatchItem, ManualSubmission
 from backend.live_applications import LiveApplications, LiveReview, LiveSubmit
 from backend.applications import ApplicationDocuments, ApplicationRun, ApplicationScope, ApplicationStart, ApplicationUpdate, QuestionEdit
 from backend.resume_preparation import PreparationCommand
@@ -147,8 +148,10 @@ def create_app(
             workflows.store.recover()
             browsers.recover()
             live_applications.recover()
+            batches.recover()
             yield
         finally:
+            await batches.close()
             await browsers.close()
             await workflows.close()
 
@@ -179,8 +182,10 @@ def create_app(
     applications = workflows.applications
     browsers = BrowserSessions(applications, workflows.store)
     live_applications = LiveApplications(browsers)
+    batches = ApplicationBatches(live_applications)
     app.state.browser_sessions = browsers
     app.state.live_applications = live_applications
+    app.state.application_batches = batches
     configured_token = (
         local_auth_token
         if local_auth_token is not None
@@ -545,6 +550,51 @@ def create_app(
     async def confirm_answer(answer_id: UUID, request: Request, confirmed: bool = True):
         return await run_in_threadpool(applications.confirm_answer, answer_id, await _body(request, VersionGuard, label="answer"),
                                        confirmed=confirmed)
+
+    @application.get("/batches")
+    def list_application_batches():
+        return batches.index()
+
+    @application.post("/batches", status_code=201)
+    def create_application_batch():
+        return batches.create()
+
+    @application.get("/batches/{batch_id}")
+    def application_batch(batch_id: UUID):
+        return batches.status(batch_id)
+
+    @application.post("/batches/{batch_id}/items")
+    async def add_application_batch_item(batch_id: UUID, request: Request):
+        return batches.add(batch_id, await _body(request, BatchItem, label="batch item"))
+
+    @application.get("/batches/{batch_id}/items/{application_id}")
+    def application_batch_item(batch_id: UUID, application_id: UUID):
+        return batches.item(batch_id, application_id)
+
+    @application.delete("/batches/{batch_id}/items/{application_id}")
+    async def cancel_application_batch_item(batch_id: UUID, application_id: UUID):
+        return batches.cancel_item(batch_id, application_id)
+
+    @application.post("/batches/{batch_id}/items/{application_id}/manual-submission")
+    async def record_manual_batch_submission(batch_id: UUID, application_id: UUID, request: Request):
+        command = await _body(request, ManualSubmission, label="manual submission")
+        return batches.record_manual_submission(batch_id, application_id, command)
+
+    @application.post("/batches/{batch_id}/authorize")
+    async def authorize_application_batch(batch_id: UUID, request: Request):
+        return batches.authorize(batch_id, await _body(request, BatchApproval, label="batch authorization"))
+
+    @application.post("/batches/{batch_id}/start")
+    async def start_application_batch(batch_id: UUID):
+        return batches.start(batch_id)
+
+    @application.post("/batches/{batch_id}/pause")
+    async def pause_application_batch(batch_id: UUID):
+        return batches.stop(batch_id)
+
+    @application.post("/batches/{batch_id}/cancel")
+    async def cancel_application_batch(batch_id: UUID):
+        return batches.stop(batch_id, cancel=True)
 
     @application.get("/{application_id}")
     def application_detail(application_id: UUID, options: bool = False):

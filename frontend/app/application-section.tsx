@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
+import ApplicationBatchPanel from "./application-batch-panel";
 
 type Career = { id: string; name: string };
 type Job = { id: string; title: string | null; company: string | null };
@@ -243,7 +244,7 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
     }
   }
 
-  async function downloadApproved(application: Application, kind: "resume" | "letter", scope: Render) {
+  async function downloadApproved(application: Pick<Application, "job_id">, kind: "resume" | "letter", scope: Render) {
     const route = kind === "resume" ? "approved-documents" : "approved-cover-letters";
     const response = await fetch(backendUrl + "/api/tailoring/" + route + "/" + application.job_id + "/" +
       scope.draft_id + "/" + scope.version + "/" + scope.render_id, {
@@ -592,6 +593,8 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
           </form>
         </div>
       </article>}
+      <ApplicationBatchPanel request={request} selected={detail} reviewId={liveReview?.review_id}
+        openApplication={open} download={downloadApproved} answerText={answerText} />
       <div className="space-y-2 border-t pt-3">
         <h3 className="font-medium">Application review queue</h3>
         <button className={button} type="button" disabled={busy} onClick={() => void act(() => loadQueue(0))}>Refresh review queue</button>

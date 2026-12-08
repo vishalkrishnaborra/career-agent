@@ -6,6 +6,7 @@ import http.client
 import json
 import os
 import re
+from datetime import UTC, datetime
 from hashlib import sha256
 from threading import Event
 from time import monotonic
@@ -33,6 +34,31 @@ class LiveReview(BrowserTarget):
 class LiveSubmit(BrowserTarget):
     review_id: UUID
     authorize: StrictBool
+
+
+class ReviewedPayload(BrowserTarget):
+    source_hash: str
+    payload_hash: str
+    fields: list[dict]
+    answer_hash: str
+    document_hashes: dict[str, str]
+    items: list[dict]
+    unresolved: list[dict]
+
+
+class DispatchDeferred(TemplateError):
+    pass
+
+
+class DailyLimitReached(DispatchDeferred):
+    pass
+
+
+def configured_limit(name, default, maximum):
+    try:
+        return min(maximum, max(1, int(os.getenv(name, str(default)))))
+    except ValueError:
+        return default
 
 
 def scope_key(text):
@@ -138,6 +164,9 @@ class LiveApplications:
         self.review = None
         self.active = {}
         self.lock = asyncio.Lock()
+        self.daily_limit = configured_limit("FRIDAY_APPLICATION_DAILY_LIMIT", 10, 100)
+        self.concurrency = configured_limit("FRIDAY_APPLICATION_CONCURRENCY", 2, 4)
+        self.slots = asyncio.Semaphore(self.concurrency)
         self.origins = frozenset(item.strip() for item in os.getenv("FRIDAY_LIVE_APPLICATION_ORIGINS", "").split(",") if item.strip())
 
     def recover(self):
@@ -170,7 +199,7 @@ class LiveApplications:
             raise TemplateError(409, "Open a current filled preview first.")
         return current[4], self.browser.live_fields
 
-    def _plan(self, application, command, source, fields):
+    def _plan(self, application, command, source, fields, *, reviewed=None):
         definitions = portal_fields(source)
         by_name = {field["name"]: field for field in fields}
         if (len(fields) != len(by_name) or set(definitions) != set(by_name) or
@@ -179,6 +208,10 @@ class LiveApplications:
         values = self.applications.map_browser_fields(application, command.expected_version,
                                                        [field.copy() for field in fields], resolve_values=True)
         filled, digest, attached = self.browser.fill_scope or ((), None, {})
+        if reviewed is not None:
+            filled = [field for field in fields if field["fill_status"] == "filled"]
+            digest = bytes.fromhex(reviewed.answer_hash)
+            attached = {kind: bytes.fromhex(value) for kind, value in reviewed.document_hashes.items()}
         if self.browser._answer_digest(filled, values) != digest:
             raise TemplateError(409, "A prepared answer changed. Refresh the filled preview.")
         answers, documents, display, unresolved = [], [], [], []
@@ -240,28 +273,46 @@ class LiveApplications:
             session = self.browser.current
             signature, _, _, display, unresolved = plan
             identifier = uuid4()
-            self.review = (identifier, application, session, self.browser.preview, fields, signature, monotonic() + 180)
+            _, answer_hash, doc_hashes = self.browser.fill_scope
+            payload = ReviewedPayload(expected_version=command.expected_version, expected_link=command.expected_link,
+                                      source_hash=sha256(source).hexdigest(), payload_hash=signature.hex(),
+                                      fields=fields, answer_hash=answer_hash.hex(),
+                                      document_hashes={key: value.hex() for key, value in doc_hashes.items()},
+                                      items=display, unresolved=unresolved)
+            self.review = (identifier, application, session, self.browser.preview, payload, monotonic() + 180)
             return {"status": "review", "review_id": str(identifier), "destination": command.expected_link,
                     "items": display, "unresolved": unresolved, "can_submit": bool(display) and not any(item["required"] for item in unresolved)}
 
+    def _reservation_keys(self, db, application, command):
+        row, _ = self.applications._application(db, application, command.expected_version)
+        job, aliases = self.applications._job(row)
+        if not job:
+            raise TemplateError(409, "The selected listing is unavailable.")
+        keys = [scope_key(item) for item in (job.id, *aliases)]
+        holders = ",".join("?" for _ in keys)
+        destination = scope_key(command.expected_link)
+        if db.execute(f"SELECT 1 FROM application_executions WHERE request_id IS NOT NULL AND "
+                      f"(application_id=? OR destination_key=? OR job_key IN ({holders}))",
+                      (str(application), destination, *keys)).fetchone():
+            raise TemplateError(409, "This application already has a submission attempt.")
+        return destination, keys[0]
+
     def _claim(self, application, command, request_id):
         with self.applications._db(write=True) as db:
-            row, _ = self.applications._application(db, application, command.expected_version)
-            job, aliases = self.applications._job(row)
-            if not job:
-                raise TemplateError(409, "The selected listing is unavailable.")
-            records = [job.id, *aliases]
-            holders = ",".join("?" for _ in records)
-            destination = scope_key(command.expected_link)
-            keys = [scope_key(item) for item in records]
-            if db.execute(f"SELECT 1 FROM application_executions WHERE request_id IS NOT NULL AND "
-                          f"(application_id=? OR destination_key=? OR job_key IN ({holders}))",
-                          (str(application), destination, *keys)).fetchone():
-                raise TemplateError(409, "This application already has a submission attempt.")
+            destination, job_key = self._reservation_keys(db, application, command)
+            day = datetime.now(UTC).date().isoformat()
+            used = db.execute("""SELECT (SELECT COUNT(*) FROM application_dispatch_days WHERE day=?) +
+                (SELECT COUNT(*) FROM application_executions e WHERE substr(e.updated,1,10)=? AND e.request_id IS NOT NULL
+                 AND NOT EXISTS(SELECT 1 FROM application_dispatch_days d WHERE d.request_id=e.request_id)
+                 AND NOT EXISTS(SELECT 1 FROM application_batch_items i WHERE i.application_id=e.application_id
+                                AND i.reason='user_confirmed'))""", (day, day)).fetchone()[0]
+            if used >= self.daily_limit:
+                raise DailyLimitReached(409, "The UTC daily application limit has been reached.")
+            db.execute("INSERT INTO application_dispatch_days VALUES (?,?)", (request_id, day))
             db.execute("INSERT INTO application_executions VALUES (?,?,?,?,'dispatching',NULL,?) "
                        "ON CONFLICT(application_id) DO UPDATE SET destination_key=excluded.destination_key,"
                        "job_key=excluded.job_key,request_id=excluded.request_id,status='dispatching',updated=excluded.updated",
-                       (str(application), destination, scope_key(job.id), request_id, self.browser._now()))
+                       (str(application), destination, job_key, request_id, self.browser._now()))
 
     def cancel(self, application):
         active = self.active.get(application)
@@ -278,70 +329,87 @@ class LiveApplications:
         self.browser.supervisor.append_event(AuditEvent(event="application_dispatch_finished", workflow_id=request_id,
                                                         agent="application", tool_status="succeeded" if status == "submitted" else "failed"))
 
+    def reviewed_payload(self, application, review_id):
+        review = self.review
+        if (not review or review[:3] != (review_id, application, self.browser.current)
+                or review[5] < monotonic() or self.browser.preview is not review[3]):
+            raise TemplateError(409, "Prepare and review a current submission.")
+        return review
+
     async def submit(self, application, command):
         if not command.authorize:
             raise TemplateError(403, "Authorize submission of the exact reviewed application.")
         async with self.lock:
-            review = self.review
-            if not review or review[:3] != (command.review_id, application, self.browser.current) or review[6] < monotonic():
-                raise TemplateError(409, "Prepare and review a current submission.")
+            review = self.reviewed_payload(application, command.review_id)
+            payload = review[4]
+            if (command.expected_version, command.expected_link) != (payload.expected_version, payload.expected_link):
+                raise TemplateError(409, "The submission target changed.")
             self.review = None
-            version, url = command.expected_version, command.expected_link
-            cancel, dispatched = Event(), Event()
-            self.active[application] = cancel
-            claimed = False
-            request_id = str(uuid4())
-            final_status, receipt = "failed", None
-            try:
-                source, fields = self._snapshot(application, command)
-                if self.browser.preview is not review[3] or fields is not review[4]:
-                    raise TemplateError(409, "The filled preview changed. Review the current application again.")
-                def guard():
-                    if cancel.is_set() or self.browser.preview is not review[3]:
-                        raise InspectionBlocked("cancelled")
-                    self._guard(application, version, url)
+        return await self.execute(application, payload, lambda: self.browser.preview is not review[3])
 
-                fresh = await asyncio.to_thread(fetch_application, url, guard)
-                if fresh != source:
-                    raise TemplateError(409, "The portal form changed. Start a fresh inspection and review.")
-                signature, answers, documents, display, unresolved = await asyncio.to_thread(
-                    self._plan, application, command, fresh, fields)
-                if signature != review[5] or not display or any(field["required"] for field in unresolved):
-                    raise TemplateError(409, "The reviewed answers, approvals, or required fields changed.")
-                body, content_type = multipart(answers, documents)
+    async def execute(self, application, payload, stopped):
+        if application in self.active:
+            raise TemplateError(409, "This application already has an active dispatch.")
+        cancel = self.active[application] = Event()
+        try:
+            async with self.slots:
+                return await self._execute(application, payload, stopped, cancel)
+        finally:
+            self.active.pop(application, None)
+
+    async def _execute(self, application, payload, stopped, cancel):
+        version, url = payload.expected_version, payload.expected_link
+        dispatched = Event()
+        claimed = False
+        request_id = str(uuid4())
+        final_status, receipt = "failed", None
+        try:
+            def guard():
+                if cancel.is_set() or stopped():
+                    raise DispatchDeferred(409, "Application dispatch was paused.")
+                self._guard(application, version, url)
+
+            fresh = await asyncio.to_thread(fetch_application, url, guard)
+            if sha256(fresh).hexdigest() != payload.source_hash:
+                raise TemplateError(409, "The portal form changed. Start a fresh inspection and review.")
+            signature, answers, documents, display, unresolved = await asyncio.to_thread(
+                self._plan, application, payload, fresh, payload.fields, reviewed=payload)
+            if signature.hex() != payload.payload_hash or not display or any(field["required"] for field in unresolved):
+                raise TemplateError(409, "The reviewed answers, approvals, or required fields changed.")
+            body, content_type = multipart(answers, documents)
+            guard()
+            self._claim(application, payload, request_id)
+            claimed = True
+            self.browser.supervisor.append_event(AuditEvent(event="application_dispatch_authorized", workflow_id=request_id,
+                                                            agent="application", approval="approved"))
+
+            def permit():
                 guard()
-                self._claim(application, command, request_id)
-                claimed = True
-                self.browser.supervisor.append_event(AuditEvent(event="application_dispatch_authorized", workflow_id=request_id,
-                                                                agent="application", approval="approved"))
-                def permit():
-                    guard()
-                    current = self._plan(application, command, source, fields)
-                    if current[0] != signature:
-                        raise InspectionBlocked("stale_review")
-                    guard()
-                    dispatched.set()
+                current = self._plan(application, payload, fresh, payload.fields, reviewed=payload)
+                if current[0] != signature:
+                    raise InspectionBlocked("stale_review")
+                guard()
+                dispatched.set()
 
-                response = await asyncio.to_thread(post_portal, url, body, content_type, request_id, permit)
-                final_status, receipt = outcome(response, request_id)
-            except asyncio.CancelledError:
-                cancel.set()
-                final_status = "uncertain" if dispatched.is_set() else "failed"
+            response = await asyncio.to_thread(post_portal, url, body, content_type, request_id, permit)
+            final_status, receipt = outcome(response, request_id)
+        except asyncio.CancelledError:
+            cancel.set()
+            final_status = "uncertain" if dispatched.is_set() else "failed"
+            raise
+        except (InspectionBlocked, OSError, ValueError, http.client.HTTPException, VaultError, etree.Error):
+            if not claimed:
+                raise TemplateError(409, "The portal or submission scope is unavailable. No submission was sent.") from None
+            final_status = "uncertain" if dispatched.is_set() else "failed"
+        except TemplateError:
+            if not claimed:
                 raise
-            except (InspectionBlocked, OSError, ValueError, http.client.HTTPException, VaultError, etree.Error):
-                if not claimed:
-                    raise TemplateError(409, "The portal or submission scope is unavailable. No submission was sent.") from None
-                final_status = "uncertain" if dispatched.is_set() else "failed"
-            except TemplateError:
-                if not claimed:
-                    raise
-                final_status = "uncertain" if dispatched.is_set() else "failed"
-            except Exception:
-                if dispatched.is_set():
-                    final_status = "uncertain"
-                raise
-            finally:
-                self.active.pop(application, None)
-                if claimed:
-                    self._finish(application, request_id, final_status, receipt)
-            return self.status(application)
+            final_status = "uncertain" if dispatched.is_set() else "failed"
+        except Exception:
+            if dispatched.is_set():
+                final_status = "uncertain"
+            raise
+        finally:
+            if claimed:
+                self._finish(application, request_id, final_status, receipt)
+        return self.status(application)
