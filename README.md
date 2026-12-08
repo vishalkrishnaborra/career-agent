@@ -315,6 +315,14 @@ Discovery refreshes enabled sources through their existing permissions and provi
 
 The preparation task selects shortlisted jobs above the configured estimated fit and creates pending resume and cover-letter text drafts when a career profile and a locked template apply. Open **Resume tailoring** to review them. Existing rendering and approval steps still apply. The scheduler runs while the backend is active. After downtime it resumes overdue work without replaying every skipped interval. It limits concurrent work, defers preparation when the host reports high load, and counts attempts against per-task daily UTC budgets.
 
+## Briefings and notifications
+
+Open **Briefings and notifications** with the local profile token. The opening briefing shows relevant listings first discovered since your previous visit. The first briefing covers 24 hours. The greeting uses the browser timezone unless you select a notification timezone. It uses your confirmed preferred name or full name when available.
+
+The inbox shows strong estimated job matches, deadlines, tracked recruiter replies, interviews, and a consolidated manual-intervention notice. Each entry can be marked read, marked unread, or dismissed. **Check for new notifications** runs a local check against saved records. For recurring updates, enable **Generate alerts and briefings** in the background scheduler. Quiet hours delay new notifications. Daily and weekly reports appear at the first permitted check after their configured local time. After downtime, FRIDAY creates the latest eligible report for each cadence.
+
+Reports count recorded discovery, application records, submissions, and matched recruitment messages for the displayed period. Pending work and upcoming actions are snapshots taken at report time. Links open the existing review areas. Notifications stay in the local dashboard and do not send email or push messages.
+
 ## Workflows
 
 Open **Workflows** with your local profile token. Select **Career review** to run all six specialists, or select a single specialist. Review the action preview when prompted, then approve and resume. Expand each specialist's report to see tool results and deferred actions. **Sum** and **Maximum** are available as local sample workflows.

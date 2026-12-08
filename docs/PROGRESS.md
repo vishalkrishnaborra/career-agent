@@ -37,6 +37,7 @@
 | M6.2 — Recruiter outreach and intelligent follow-ups | Completed with mocked OAuth and delivery |
 | M6.3 — Google Calendar and interview management | Completed with mocked OAuth and calendar changes |
 | M6.4 — Intelligent scheduling and continuous discovery | Completed with simulated clocks and provider tests |
+| M6.5 — Notifications and personalized briefings | Completed with local runtime and synthetic records |
 
 ## M0.5 verified results
 
@@ -304,3 +305,10 @@ This file records milestone status only; it does not define requirements for pen
 - Scheduler tasks require explicit opt-in and autonomous workspace-read permissions. Bounded worker claims and UTC budgets survive restart. Source discovery respects provider cooldowns and adapts only when dated observations show repeated regional posting peaks. Sparse evidence keeps the configured interval.
 - All 219 backend tests passed with real LaTeX compilation enabled. Synthetic tests covered clock and timezone changes, concurrent claims, resource pressure, daily quotas, Google cooldowns, interruption recovery, draft and alert deduplication, and mocked scheduled discovery and Gmail reads. Frontend type checking, production build, `npm audit`, and `pip check` passed. No dependencies were added.
 - Reloaded the local backend and Windows production frontend, preserving the existing data and token. Verified protected scheduler responses and dashboard assets. The live scheduler was left paused with all tasks disabled. Live Gmail monitoring requires the existing read-only Google grant.
+
+## M6.5 notifications and personalized briefings
+
+- Verified starting checkpoint `7838ad8`. Added a persistent notification center with priorities, read states and dismissal. The opening greeting uses the local clock and a confirmed name when available. The opening briefing uses source first-seen timestamps and a durable visit cursor.
+- Added record-based daily and weekly reports, strong-fit notices, deadline and recruiter alerts, and a consolidated application intervention notice. The existing alert task generates briefings under supervisor controls. Notification preferences control topics, timezones, delivery times and quiet hours. Recovery generates the latest eligible report per cadence without replaying every missed period.
+- All 222 backend tests passed with real LaTeX compilation enabled. Synthetic cases verified notification persistence, briefing counts, deduplication, timezone and daylight-saving behavior, and catch-up. Frontend type checking, production build, `npm audit`, and `pip check` passed.
+- Reloaded the Debian backend and Windows production frontend with the existing data and token. Verified the protected no-store briefing endpoint, dashboard CORS, and frontend assets. The live scheduler remains paused.

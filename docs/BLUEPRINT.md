@@ -137,6 +137,12 @@ The roadmap gives direction only; milestone-specific instructions and architect 
 - Refresh permitted sources and rank their listings. Adapt source polling to recent posting hours where enough timestamped evidence exists. Monitor Gmail through the existing read-only grant, and surface local reminders for recruitment and job deadlines.
 - Prepare local text drafts for shortlisted high-fit jobs. Keep rendering, document approvals, sending, external calendar changes, submission, and cloud generation on their existing authorization paths.
 
+### M6.5 notifications and personalized briefings
+
+- Keep a private notification inbox with priorities, read states, dismissal, and links to the relevant review panels. Consolidate active application intervention into one notice without changing application execution.
+- Summarize newly discovered relevant listings since the last visit. Use the actual local time and a confirmed name when available. Compose daily and weekly reports from stored records and current, timestamped review counts.
+- Reuse the scheduler for alert and report generation. Honor notification quiet hours and deduplicate mail, deadline, and reporting events. After downtime, produce the latest eligible report for each cadence.
+
 ## Operational limitations
 
 - BYOK does not remove provider quotas or availability limits.

@@ -83,7 +83,7 @@ export default function InterviewPanel({ backendUrl, token, applications }: {
     new Date((item.published ?? item.event).end) >= new Date());
   const upcomingIds = new Set(upcoming.map((item) => item.id));
 
-  return <section aria-label="Interviews and deadlines" className="space-y-3 rounded-lg border p-4">
+  return <section id="interviews-and-deadlines" aria-label="Interviews and deadlines" className="space-y-3 rounded-lg border p-4">
     <h3 className="font-medium">Interviews and deadlines</h3>
     <button className={button} type="button" disabled={busy} onClick={() => void act(refresh)}>{data ? "Refresh interviews" : "Open interviews"}</button>
     {notice && <p role="status">{notice}</p>}

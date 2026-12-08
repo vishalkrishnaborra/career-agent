@@ -143,6 +143,10 @@ class Applications:
                         kind TEXT, decision TEXT, data BLOB
                     );
                     CREATE INDEX IF NOT EXISTS recruitment_application ON recruitment_mail(application_id, received);
+                    CREATE TABLE IF NOT EXISTS recruitment_replies (
+                        message_id TEXT PRIMARY KEY REFERENCES recruitment_mail(id),
+                        application_id TEXT NOT NULL REFERENCES applications(id), received TEXT NOT NULL
+                    );
                     CREATE TABLE IF NOT EXISTS gmail_audit (
                         id INTEGER PRIMARY KEY, at TEXT NOT NULL, event TEXT NOT NULL, count INTEGER NOT NULL
                     );

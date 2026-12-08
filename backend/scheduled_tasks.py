@@ -136,6 +136,7 @@ def handlers(discovery, workspace, gmail, interviews, outreach, preparation):
                 window("job_deadline", item.id, deadline.timestamp())
         guard()
         with scheduler._db(write=True) as db:
+            db.execute("DELETE FROM current_alerts")
             return Result(count=sum(scheduler.alert(db, *item) for item in candidates))
 
     async def alerts(guard, scheduler):

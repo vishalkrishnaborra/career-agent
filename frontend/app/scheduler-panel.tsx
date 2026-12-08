@@ -2,23 +2,19 @@
 
 import { useEffect, useState } from "react";
 
-const labels = { discovery: "Discover and rank jobs", gmail: "Read Gmail updates", alerts: "Check deadlines and reminders", preparation: "Prepare local application drafts" };
+const labels = { discovery: "Discover and rank jobs", gmail: "Read Gmail updates", alerts: "Generate alerts and briefings", preparation: "Prepare local application drafts" };
 type Task = keyof typeof labels;
 type Rule = { enabled: boolean; minutes: number; priority: number; daily_limit: number };
 type Settings = { paused: boolean; timezone: string; quiet_start: number | null; quiet_end: number | null;
   concurrency: number; adaptive_discovery: boolean; minimum_fit: number; tasks: Record<Task, Rule> };
 type View = { revision: number; now: string; allowed: boolean; settings: Settings;
   tasks: Record<Task, { next: string | null; running: boolean; used: number }>;
-  alerts: { id: string; kind: string; due: string; title?: string | null }[];
   ranked: { target: string; score: number; ranked_at: string; title?: string | null }[];
   history: { task: Task; status: string; count: number; started: string; ended: string | null }[];
 };
 const kinds = Object.keys(labels) as Task[];
 const button = "retry-button rounded-lg border px-3 py-2";
 const input = "profile-input block rounded-lg border p-2";
-const alertNames: Record<string, string> = {
-  interview: "Interview", assessment: "Assessment", deadline: "Recruitment deadline", follow_up: "Follow-up due", job_deadline: "Job deadline",
-};
 
 function timeField(value: number | null) {
   return value === null ? "" : [Math.floor(value / 60), value % 60].map((part) => String(part).padStart(2, "0")).join(":");
@@ -123,16 +119,7 @@ export default function SchedulerPanel({ backendUrl, token }: { backendUrl: stri
           <a className="underline" href="#job-discovery">{job.title ?? "Saved job"} · Estimated fit {Math.round(job.score)}/100</a>
         </li>)}</ol>
       </details>}
-      <h4 className="font-medium">Alerts</h4>
-      {!view.alerts.length && <p>No unread scheduling alerts.</p>}
-      {view.alerts.map((alert) => <p key={alert.id} className="flex flex-wrap items-center gap-2">
-        <a className="underline" href={alert.kind === "job_deadline" ? "#job-discovery" : "#applications"}>
-          {alertNames[alert.kind] ?? alert.kind}{alert.title ? ` · ${alert.title}` : ""} · {format(alert.due)}</a>
-        <button className={button} type="button" disabled={busy} onClick={() => void act(async () => {
-          await request(backendUrl, token, `/alerts/${alert.id}/read`, "POST");
-          setView(await request(backendUrl, token));
-        })}>Mark read</button>
-      </p>)}
+      <a className="underline" href="#briefings">Open notifications</a>
       <details><summary>Execution history</summary>
         {view.history.map((run, index) => <p className="text-sm" key={run.task + run.started + index}>
           {format(run.started)} · {labels[run.task]} · {run.status} · {run.count} changes</p>)}

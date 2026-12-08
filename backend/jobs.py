@@ -515,8 +515,14 @@ class JobStore:
                 ORDER BY last_seen DESC, id LIMIT ?
             """, (timestamp, include_expired, timestamp, recent_limit))
 
+    def discovered_count(self, start, end):
+        with self._connection() as db:
+            return db.execute("""SELECT COUNT(*) FROM (SELECT job_id FROM job_observations WHERE provider <> 'manual'
+                GROUP BY job_id HAVING MIN(first_seen) >= ? AND MIN(first_seen) < ?)""", (start, end)).fetchone()[0]
+
     def opportunity_candidates(self, timestamp: float, search: OpportunitySearch, *,
-                               ids: tuple[str, ...] = (), window: tuple[int, int] | None = None):
+                               ids: tuple[str, ...] = (), window: tuple[int, int] | None = None,
+                               discovery_window: tuple[float, float] | None = None):
         predicates, parameters = [], [timestamp]
         def within(clause, *values):
             predicates.append(clause)
@@ -524,6 +530,9 @@ class JobStore:
 
         if ids:
             within(f"j.id IN ({','.join('?' for _ in ids)})", *ids)
+        if discovery_window:
+            within("""j.id IN (SELECT job_id FROM job_observations WHERE provider <> 'manual'
+                GROUP BY job_id HAVING MIN(first_seen) >= ? AND MIN(first_seen) < ?)""", *discovery_window)
         if search.status:
             within(f"({_STATUS_SQL}) = ?", timestamp, search.status)
         if search.view == "active":

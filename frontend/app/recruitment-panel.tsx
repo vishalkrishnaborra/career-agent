@@ -56,7 +56,7 @@ export default function RecruitmentPanel({ backendUrl, token, applications, onRe
     await Promise.all([load(), onReview()]);
   }
 
-  return <section aria-label="Recruitment email" className="space-y-3 rounded-lg border p-4">
+  return <section id="recruitment-email" aria-label="Recruitment email" className="space-y-3 rounded-lg border p-4">
     <h3 className="font-medium">Recruitment email</h3>
     <div className="flex flex-wrap gap-2">
       <button type="button" className={button} disabled={busy} onClick={() => void act(() => load())}>

@@ -95,8 +95,10 @@ class JobWorkspace:
         self.matching = matching
 
     def search(self, criteria: OpportunitySearch, limit: int, offset: int, *,
-               private: bool = True, cancelled: Event | None = None) -> OpportunityPage:
-        now = datetime.now(UTC)
+               private: bool = True, cancelled: Event | None = None,
+               discovery_window: tuple[float, float] | None = None,
+               minimum_fit: int | None = None, moment: datetime | None = None) -> OpportunityPage:
+        now = moment or datetime.now(UTC)
         context = self.matching.context(now.date(), private=private)
         eligibility = criteria.eligibility or ("eligible" if context.settings.eligible_only and not criteria.show_filtered else None)
         settings = context.settings
@@ -105,8 +107,9 @@ class JobWorkspace:
             settings.allowed_countries, settings.allowed_locations, settings.allowed_employment_types,
             settings.allowed_work_modes, settings.minimum_compensation, settings.minimum_score,
         ))
-        sql_paged = criteria.sort != "fit" and eligibility is None and not hide_filtered
-        rows = self.jobs.opportunity_candidates(now.timestamp(), criteria, window=(limit, offset) if sql_paged else None)
+        sql_paged = criteria.sort != "fit" and eligibility is None and not hide_filtered and minimum_fit is None
+        rows = self.jobs.opportunity_candidates(now.timestamp(), criteria, window=(limit, offset) if sql_paged else None,
+                                               discovery_window=discovery_window)
         total = next(rows) if sql_paged else 0
 
         def active_rows():
@@ -122,6 +125,8 @@ class JobWorkspace:
             nonlocal total
             for row, match in self.matching.evaluate_rows(active_rows(), now, context):
                 if eligibility and match.eligibility != eligibility:
+                    continue
+                if minimum_fit is not None and (match.score < minimum_fit or match.eligibility == "ineligible"):
                     continue
                 if hide_filtered and any(check.outcome != "met" for check in match.filters):
                     continue

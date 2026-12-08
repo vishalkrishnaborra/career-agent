@@ -140,6 +140,17 @@ class Scheduler:
                 CREATE TABLE IF NOT EXISTS preparation_keys(key TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS alerts(
                     id TEXT PRIMARY KEY, kind TEXT NOT NULL, target TEXT NOT NULL, due REAL NOT NULL, seen INTEGER NOT NULL DEFAULT 0);
+                CREATE TABLE IF NOT EXISTS current_alerts(id TEXT PRIMARY KEY);
+                CREATE TABLE IF NOT EXISTS notification_preferences(
+                    singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision INTEGER NOT NULL, data TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS notification_visits(
+                    id TEXT PRIMARY KEY, previous REAL, visited REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS notifications(
+                    id TEXT PRIMARY KEY, kind TEXT NOT NULL, priority INTEGER NOT NULL, target TEXT,
+                    created REAL NOT NULL, read_at REAL, dismissed REAL, data TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS notification_inbox ON notifications(dismissed,priority,created);
+                CREATE TABLE IF NOT EXISTS notification_episode(
+                    kind TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, notice TEXT);
             """)
             db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             with db:
@@ -328,6 +339,7 @@ class Scheduler:
 
     def alert(self, db, kind, target, due):
         identifier = sha256(f"{kind}:{target}:{due}".encode()).hexdigest()
+        db.execute("INSERT OR IGNORE INTO current_alerts VALUES (?)", (identifier,))
         return db.execute("INSERT OR IGNORE INTO alerts(id,kind,target,due) VALUES (?,?,?,?)",
                           (identifier, kind, target, due)).rowcount
 

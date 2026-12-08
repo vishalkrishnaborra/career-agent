@@ -96,6 +96,7 @@ class RecruitmentSummary(ToolModel):
     outreach_drafts: NonNegativeInt | None = Field(default=None, exclude_if=lambda value: value is None)
     follow_ups_due: NonNegativeInt | None = Field(default=None, exclude_if=lambda value: value is None)
     calendar_records: NonNegativeInt | None = Field(default=None, exclude_if=lambda value: value is None)
+    unread_notifications: NonNegativeInt | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ToolExecution(ToolModel):

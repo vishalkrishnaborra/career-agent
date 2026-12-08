@@ -275,11 +275,21 @@ class GmailAgent:
                 refs = " ".join(header["value"][:4096] for header in (message.get("payload") or {}).get("headers", [])[:100]
                                 if header.get("name", "").casefold() in {"in-reply-to", "references"}
                                 and isinstance(header.get("value"), str))
-                for ref in set(re.findall(r"<([a-f0-9]{32}@friday\.invalid)>", refs)):
-                    key = sha256(f"{account}:{ref}".encode()).hexdigest()
-                    db.execute("""UPDATE outreach_conversations SET reply_at=COALESCE(reply_at,?)
-                        WHERE application_id IN (SELECT application_id FROM outreach_messages WHERE reply_key=?)""",
-                               (datetime.now(UTC).isoformat(), key))
+                keys = [sha256(f"{account}:{ref}".encode()).hexdigest()
+                        for ref in sorted(set(re.findall(r"<([a-f0-9]{32}@friday\.invalid)>", refs)))][:30]
+                if keys:
+                    placeholders = ",".join("?" for _ in keys)
+                    matches = db.execute(f"SELECT DISTINCT application_id FROM outreach_messages WHERE reply_key IN ({placeholders})", keys).fetchall()
+                    db.executemany("UPDATE outreach_conversations SET reply_at=COALESCE(reply_at,?) WHERE application_id=?",
+                                   [(datetime.now(UTC).isoformat(), row["application_id"]) for row in matches])
+                    if len(matches) == 1:
+                        try:
+                            received = datetime.fromtimestamp(int(message["internalDate"]) / 1000, UTC).isoformat()
+                        except (KeyError, ValueError, TypeError, OverflowError, OSError):
+                            received = None
+                        if received:
+                            db.execute("INSERT OR IGNORE INTO recruitment_replies VALUES (?,?,?)",
+                                       (identifier, matches[0]["application_id"], received))
 
     async def sync(self, *, guard=lambda: None):
         if self._lock.locked():

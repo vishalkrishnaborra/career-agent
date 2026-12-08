@@ -293,6 +293,10 @@ class WorkflowStore:
                 "SELECT * FROM workflows ORDER BY updated_at DESC, id LIMIT 20"
             ).fetchall()]
 
+    def pending_approval_count(self, at: float) -> int:
+        with self._connection() as db:
+            return db.execute("SELECT count(*) FROM execution_approvals WHERE status='pending' AND expires>?", (at,)).fetchone()[0]
+
     def approvals(self) -> list[Approval]:
         self.recover()
         with self._connection() as db:

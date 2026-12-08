@@ -103,7 +103,7 @@ export default function ApplicationBatchPanel({ request, selected, reviewId, ope
   const requiresTransfer = Object.keys(items).some((id) => transfers[id]);
   const reviewed = details && batch?.items.some((item) => item.application_id === details.item.application_id &&
     item.revision === details.item.revision && item.status === "pending_review");
-  return <section className="space-y-3 rounded-lg border p-4" aria-label="Application batches">
+  return <section id="application-batches" className="space-y-3 rounded-lg border p-4" aria-label="Application batches">
     <h3 className="font-medium">Application batches</h3>
     <div className="flex flex-wrap gap-2">
       <button className={button} disabled={busy} onClick={() => void action(refresh)}>Load application batches</button>

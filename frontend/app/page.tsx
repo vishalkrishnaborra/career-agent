@@ -1,5 +1,7 @@
 "use client";
 
+import BriefingSection from "./briefing-section";
+
 import { useCallback, useEffect, useState } from "react";
 import ProfileSection from "./profile-section";
 import DocumentsSection from "./documents-section";
@@ -178,6 +180,7 @@ export default function Home() {
           </article>
         </section>
 
+        <BriefingSection backendUrl={backendUrl} />
         <JobDiscoverySection backendUrl={backendUrl} />
         <ResumeTemplateSection backendUrl={backendUrl} />
         <ResumeTailoringSection backendUrl={backendUrl} />
