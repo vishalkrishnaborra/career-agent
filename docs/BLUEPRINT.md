@@ -83,6 +83,14 @@ Testing and security are part of every milestone, not deferred to the end.
 
 The roadmap gives direction only; milestone-specific instructions and architect approval define implementation scope.
 
+### M5.2 application form inspection
+
+- The Application Agent inspects the exact link for a selected application after an explicit site-permission confirmation. The supervisor's workspace-read policy and emergency stop apply.
+- Fetch public HTTPS documents with bounded, anonymous GET requests. Validate the destination and its robots rules. Redirects, login, verification, and unsupported forms go to manual review.
+- Render an isolated, inert snapshot in visible Chromium. Recognize fields from their DOM structure, accessible labels, and surrounding context. Use platform-specific form selectors where applicable and a generic fallback.
+- Consult the existing vault and answer bank locally and expose only field mappings and availability. Keep records, question answers, and document approvals unchanged during inspection. Persist redacted session status, and resume interrupted work only on a fresh user request.
+- Manual takeover opens the original link in the user's browser after ending the isolated session. Session data and private profile data stay local. Answer entry, uploads, agreements, and submission require separate milestones.
+
 ## Operational limitations
 
 - BYOK does not remove provider quotas or availability limits.

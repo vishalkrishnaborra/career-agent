@@ -18,6 +18,7 @@ type Entry = {
   career_id: string | null; prepared: string | null;
 };
 type Application = Entry & {
+  application_link: string | null;
   context: Scope; country_override: string | null; ready: boolean; concerns: string[]; unanswered: number;
   questions: Question[]; standard_fields: string[];
   documents: Record<"resume" | "letter", { scope: Render | null; status: string }>;
@@ -31,6 +32,13 @@ type Answer = {
 };
 type Workspace = { applications: Entry[]; careers: Career[]; jobs: Job[]; fields: Record<string, string>; more: boolean };
 type Editor = { id?: string; version?: number; question: string; answer: string; scope: Scope; evidence: string; valid: string };
+type BrowserInspection = {
+  id: string; application_id: string; status: string;
+  report: { platform: string; multi_step: boolean; fields: {
+    label: string; context: string; type: string; required: boolean; mapping: string;
+    standard: string | null; availability: string;
+  }[] } | null;
+};
 
 const button = "retry-button rounded-lg border px-4 py-2";
 const input = "profile-input mt-1 w-full rounded-lg border p-2";
@@ -47,6 +55,19 @@ const labels: Record<string, string> = {
   letter_outdated: "The attached cover letter needs a current approval",
 };
 const label = (key: string) => labels[key] ?? key;
+const browserStatus: Record<string, string> = {
+  starting: "Starting", inspecting: "Inspecting the selected page", preview: "Read-only preview open",
+  closed: "Preview closed", interrupted: "Interrupted. Start another inspection to retry.",
+  cancelled: "Cancelled", manual: "Handed off to your browser", timed_out: "Session timed out",
+  captcha: "CAPTCHA detected", mfa: "Verification required", login: "Sign-in required",
+  expired: "Listing expired", restricted: "Site restricted access", unsupported: "No supported form found",
+  manual_navigation: "Site requested navigation", manual_only: "Site requires manual browsing",
+  restricted_network: "The address is outside the allowed network scope", unavailable: "Page unavailable",
+  policy_blocked: "Supervisor stopped inspection", browser_unavailable: "Chromium preview unavailable",
+  failed: "Inspection failed", listing_changed: "The application link changed",
+};
+const browserActive = (inspection: BrowserInspection | null) =>
+  !!inspection && ["starting", "inspecting", "preview"].includes(inspection.status);
 const title = (item: Pick<Job, "title" | "company">) => [item.title ?? "Untitled listing", item.company].filter(Boolean).join(" · ");
 const field = (form: FormData, name: string) => String(form.get(name) ?? "").trim();
 
@@ -72,6 +93,8 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
   const [history, setHistory] = useState<Answer[] | null>(null);
   const [question, setQuestion] = useState<Question | null>(null);
   const [workflowId, setWorkflowId] = useState("");
+  const [inspection, setInspection] = useState<BrowserInspection | null>(null);
+  const [sitePermitted, setSitePermitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const runKey = useRef<{ scope: string; id: string } | null>(null);
@@ -84,6 +107,29 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
     window.addEventListener("friday:prepare-application", select);
     return () => window.removeEventListener("friday:prepare-application", select);
   }, []);
+
+  useEffect(() => {
+    if (!detail?.id || !token.trim()) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const read = async () => {
+      try {
+        const response = await fetch(backendUrl + "/api/applications/" + detail.id + "/browser", {
+          headers: { Authorization: "Bearer " + token.trim() }, cache: "no-store",
+        });
+        if (!response.ok || stopped) return;
+        const next: BrowserInspection | null = await response.json();
+        if (!stopped) {
+          setInspection(next);
+          if (browserActive(next)) timer = setTimeout(read, 1000);
+        }
+      } catch {
+        if (!stopped) setMessage("Browser status is temporarily unavailable.");
+      }
+    };
+    void read();
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [backendUrl, detail?.id, token, inspection?.id, inspection?.status]);
 
   async function request<T>(path = "", method = "GET", body?: object): Promise<T> {
     const response = await fetch(backendUrl + "/api/applications" + path, {
@@ -108,9 +154,36 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
   }
 
   async function open(identifier: string) {
-    setDetail(await request<Application>("/" + identifier + "?options=true"));
+    const next = await request<Application>("/" + identifier + "?options=true");
+    if (detail?.id !== identifier) {
+      setInspection(null);
+    }
+    if (detail?.id !== identifier || detail.application_link !== next.application_link) setSitePermitted(false);
+    setDetail(next);
     setQuestion(null);
     if (detail?.id !== identifier) setWorkflowId("");
+  }
+
+  async function handoff(application: Application) {
+    const tab = window.open("about:blank", "_blank");
+    if (!tab) throw new Error("Allow pop-ups to open the employer page.");
+    tab.opener = null;
+    try {
+      const result = await request<{ url: string }>("/" + application.id + "/browser/manual", "POST", {
+        expected_version: application.version, expected_link: application.application_link,
+      });
+      const link = new URL(result.url);
+      if (link.protocol !== "https:" || link.username || link.password) throw new Error("Invalid application link.");
+      const anchor = tab.document.createElement("a");
+      anchor.href = link.href;
+      anchor.rel = "noreferrer";
+      tab.document.body.append(anchor);
+      anchor.click();
+      setInspection(await request<BrowserInspection | null>("/" + application.id + "/browser"));
+    } catch (error) {
+      tab.close();
+      throw error;
+    }
   }
 
   async function mutate(path: string, method: string, body: object) {
@@ -232,6 +305,42 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
           {workflowId && <a className="underline self-center" href="#workflows"
             onClick={() => window.dispatchEvent(new CustomEvent("friday:open-workflow", { detail: workflowId }))}>Review application workflow</a>}
         </div>
+        <section key={detail.application_link} className="space-y-2 rounded-lg border p-3" aria-label="Browser inspection">
+          <h4 className="font-medium">Application form inspection</h4>
+          {detail.application_link
+            ? <p className="break-all text-sm" dir="ltr">{detail.application_link}</p>
+            : <p>This record has no available application link.</p>}
+          <label className="profile-check">
+            <input type="checkbox" disabled={!detail.application_link} checked={sitePermitted}
+              onChange={(event) => setSitePermitted(event.target.checked)} />
+            I confirmed that the employer and platform allow automated read-only inspection.
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <button className={button} type="button" disabled={busy || !detail.application_link || !sitePermitted || browserActive(inspection)}
+              onClick={() => void act(async () => {
+                setInspection(await request<BrowserInspection>(path + "/browser", "POST", {
+                  expected_version: detail.version, permitted: sitePermitted, expected_link: detail.application_link,
+                }));
+                setSitePermitted(false);
+              })}>Start browser inspection</button>
+            {inspection && browserActive(inspection) && <button className={button} type="button" disabled={busy}
+              onClick={() => void act(async () => {
+                setInspection(await request<BrowserInspection>(path + "/browser/" + inspection.id, "DELETE"));
+              })}>Cancel inspection</button>}
+            <button className={button} type="button" disabled={busy || !detail.application_link}
+              onClick={() => void act(() => handoff(detail))}>Take over in my browser</button>
+          </div>
+          {inspection && <p role="status">{browserStatus[inspection.status] ?? "Inspection status unavailable"}</p>}
+          {inspection?.report && <details open>
+            <summary>{inspection.report.platform} form · {inspection.report.fields.length} recognized fields</summary>
+            {inspection.report.multi_step && <p>Multiple steps detected. Review additional steps manually.</p>}
+            <ul className="list-disc pl-5 break-words">{inspection.report.fields.map((item, index) => <li key={index}>
+              <bdi>{item.label || "Unlabelled field"}</bdi>{item.context && item.context !== item.label && <> · <bdi>{item.context}</bdi></>}
+              {" · "}{item.type}{item.required ? " · Required" : ""}{" · "}
+              {item.standard ? workspace.fields[item.standard] : item.mapping}{" · "}{label(item.availability)}
+            </li>)}</ul>
+          </details>}
+        </section>
         <details>
           <summary>Application context and standard fields</summary>
           <form className="mt-2 space-y-2" key={detail.id + detail.version} onSubmit={(event) => {

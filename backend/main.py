@@ -77,6 +77,7 @@ from backend.resume_tailoring import (
 )
 from backend.cover_letters import LetterEdit
 from backend.application_answers import AnswerEdit, AnswerUpdate
+from backend.browser_inspection import BrowserSessions, BrowserStart, BrowserTarget
 from backend.applications import ApplicationDocuments, ApplicationRun, ApplicationScope, ApplicationStart, ApplicationUpdate, QuestionEdit
 from backend.resume_preparation import PreparationCommand
 from backend.tailoring_policy import PolicyFeedback, PolicyRestore, PolicySave, PolicyScope
@@ -143,8 +144,10 @@ def create_app(
     async def lifespan(app: FastAPI):
         try:
             workflows.store.recover()
+            browsers.recover()
             yield
         finally:
+            await browsers.close()
             await workflows.close()
 
     app = FastAPI(lifespan=lifespan)
@@ -172,6 +175,8 @@ def create_app(
     app.state.workflows = workflows
     preparation_service = workflows.preparation
     applications = workflows.applications
+    browsers = BrowserSessions(applications, workflows.store)
+    app.state.browser_sessions = browsers
     configured_token = (
         local_auth_token
         if local_auth_token is not None
@@ -563,6 +568,23 @@ def create_app(
         command = await _body(request, ApplicationRun, label="application")
         scope = ApplicationScope(application_id=application_id, version=command.expected_version)
         return workflows.start(WorkflowStart(objective="prepare_application", request_id=command.request_id, application=scope))
+
+    @application.get("/{application_id}/browser")
+    async def inspect_browser(application_id: UUID):
+        return browsers.inspect(application_id)
+
+    @application.post("/{application_id}/browser", status_code=202)
+    async def start_browser(application_id: UUID, request: Request):
+        return browsers.start(application_id, await _body(request, BrowserStart, label="browser inspection"))
+
+    @application.delete("/{application_id}/browser/{session_id}")
+    async def cancel_browser(application_id: UUID, session_id: UUID):
+        return await browsers.cancel(application_id, session_id)
+
+    @application.post("/{application_id}/browser/manual")
+    async def takeover_browser(application_id: UUID, request: Request):
+        command = await _body(request, BrowserTarget, label="browser handoff")
+        return await browsers.takeover(application_id, command)
 
     app.include_router(application)
 

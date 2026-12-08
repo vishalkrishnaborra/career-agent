@@ -16,7 +16,7 @@ from backend.application_answers import (
 )
 from backend.cover_letters import CoverLetters
 from backend.job_matching import _COMMON_COUNTRIES, _countries, _country, evaluate, listing_requirements
-from backend.job_models import JobError, OpportunitySearch
+from backend.job_models import JobError, OpportunitySearch, safe_job_url
 from backend.resume_preparation import _career_for
 from backend.resume_tailoring import RenderDecision, TailoringStore, _job_digest
 from backend.resume_templates import TemplateError, TemplateModel, VersionGuard
@@ -67,6 +67,12 @@ def _now():
     return datetime.now(UTC)
 
 
+def application_link(job):
+    if not job or job.status == "expired":
+        return None
+    return safe_job_url(job.details.application_url or job.details.posting_url)
+
+
 class Applications:
     def __init__(self, tailoring: TailoringStore, letters: CoverLetters):
         self.tailoring, self.letters = tailoring, letters
@@ -93,6 +99,10 @@ class Applications:
                     );
                     CREATE TABLE IF NOT EXISTS answers (
                         id TEXT PRIMARY KEY, version INTEGER NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS browser_inspections (
+                        application_id TEXT PRIMARY KEY REFERENCES applications(id),
+                        id TEXT NOT NULL UNIQUE, status TEXT NOT NULL, updated TEXT NOT NULL
                     );
                     CREATE TABLE IF NOT EXISTS answer_versions (
                         id TEXT NOT NULL REFERENCES answers(id), version INTEGER NOT NULL, created TEXT NOT NULL, data BLOB NOT NULL,
@@ -279,6 +289,35 @@ class Applications:
         return AnswerScope(country=country, employer=job.details.company if job else None,
                            role=job.details.title if job else None, career_id=data.career_id), conflict
 
+    def map_browser_fields(self, application, version, fields):
+        with self._db() as db:
+            row, data = self._application(db, application, version)
+            job, _ = self._job(row)
+            rules = listing_requirements(job.details) if job else None
+            context, conflict = self._context(job, data, rules)
+            answers = self._answers(db)
+        facts = confirmed_facts(self.knowledge)
+        personal = self.profiles.confirmed_application_values(PERSONAL_PATHS, authorized=True)
+        authorizations = self.profiles.confirmed_work_authorizations(authorized=True)
+        today = _now().date()
+        terms = [*(rules.requirements.required_skills or []), *rules.requirements.preferred_skills] if rules else []
+        for field in fields:
+            field["availability"] = "manual"
+            if field["mapping"] not in ("standard", "screening"):
+                continue
+            result = " ".join(field["label"].split())
+            try:
+                question = ApplicationQuestion(text=result, standard=field["standard"])
+            except ValueError:
+                continue
+            if question.standard:
+                resolution = resolve_standard(question, context=context, personal=personal, authorizations=authorizations,
+                                              facts=facts, country_conflict=conflict, today=today)
+            else:
+                resolution = resolve_screening(question, context=context, answers=answers, facts=facts,
+                                               today=today, job_terms=terms, country_conflict=conflict)
+            field["availability"] = resolution["status"]
+
     def _document(self, kind, job_id, career_id, scope):
         if not scope or not job_id or not career_id:
             return False
@@ -391,6 +430,7 @@ class Applications:
                 for key in ("value", "suggestions", "evidence"):
                     item.pop(key, None)
         return {**self._summary(row, data), "context": context, "country_override": data.country, "questions": questions,
+                "application_link": application_link(job) if privacy else None,
                 "standard_fields": data.standard_fields, "documents": documents, "ready": ready, "unanswered": unanswered,
                 "concerns": concerns, "eligible": match.eligibility if match else None,
                 "eligibility_checks": [item for item in match.checks if item.outcome != "met"] if match and privacy else [],

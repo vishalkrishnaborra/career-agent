@@ -157,6 +157,14 @@ python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
 
 Use a locally generated token of at least 32 characters. Start the existing frontend on Windows and connect to the backend at `http://127.0.0.1:8000`.
 
+### Inspecting application forms
+
+In Debian on WSL 2 with WSLg, install the distribution's free Chromium and Playwright's runtime library once with `sudo apt-get install --no-install-recommends chromium libatomic1`. The existing backend requirements install the Playwright Python package. FRIDAY uses the distribution browser with its sandbox enabled, so a separate Playwright browser download is unnecessary. Run the backend as the regular Debian user with access to the WSLg display. Docker is used for resume compilation and is optional for form inspection.
+
+In **Applications**, open a record and check its displayed link. Confirm the employer and platform allow automated read-only inspection, then select **Start browser inspection**. The visible preview shows the isolated copy. The dashboard lists fields, required markers, possible mappings, and local answer availability. It shows the current status and lets you cancel. **Take over in my browser** ends the inspection and opens the original link separately.
+
+The service checks robots rules and retrieves only the selected public document. The preview has scripts and network access disabled. JavaScript-only, embedded, gated, redirected, or unsupported forms require manual browsing. Multi-step detection covers markers on the current document. The preview closes after five minutes. Reopen the record to see the latest persisted status after a restart. Interruptions require a fresh inspection and report details are held in memory. No answers or documents are transferred to the site.
+
 For a Windows backend with an existing Windows Docker client backed by a Linux engine, use the same local pipe that FRIDAY uses:
 
 ```powershell

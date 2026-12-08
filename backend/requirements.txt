@@ -8,3 +8,4 @@ PyYAML==6.0.4
 pytest==9.2.0
 httpx==0.29.0
 langgraph==1.2.25
+playwright==1.65.3

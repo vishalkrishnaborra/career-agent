@@ -28,6 +28,7 @@
 | M4.5 — Resume tailoring agent and workflow integration | Completed |
 | M4.6 — Adaptive resume tailoring policy and evaluation | Completed |
 | M5.1 — Application preparation and intelligent answer bank | Completed |
+| M5.2 — Browser automation and intelligent form recognition | Completed |
 
 ## M0.5 verified results
 
@@ -219,3 +220,11 @@
 - Frontend type checking, production build, and `pip check` passed. The npm production dependency audit reported zero vulnerabilities. Production Chrome verified local master import, policy confirmation, real PDF comparison, approval, and the stale application flag. Live security checks verified local authorization, no-store responses, CORS, encrypted master storage, and the rebuilt compiler's sandbox. Validation used synthetic data.
 
 This file records milestone status only; it does not define requirements for pending work.
+
+## M5.2 verified results
+
+- Verified starting checkpoint `e98d031`. Added visible Chromium inspection, platform-specific selectors and a generic fallback, local answer availability checks, redacted execution status, and dashboard cancellation and manual handoff.
+- Debian WSL 2 ran 184 backend tests with the real LaTeX compiler enabled. Visible Chromium tests covered form controls, multi-step indicators, adapters, access challenges, restart recovery, exact-link validation, stale session handling, and supervisor stop.
+- Next.js type checking and production build passed. Windows Chrome exercised the production dashboard against a public job-application demo. It recognized five fields and verified status updates, cancellation, and manual handoff. No real application was created. [Public demo source](https://github.com/CodingWithJiro/freecodecamp-css-job-application-form)
+- Security review covered the pinned public TLS destination, robots restrictions, redirect handling, offline rendering, token protection, and redaction of answers, form values and URLs from persisted inspection status. `npm audit` found zero vulnerabilities. `pip check` found no broken requirements.
+- Playwright uses Debian Chromium with WSLg. Forms requiring scripts, embedded frames, or later steps need manual review. The latest execution status survives restart. The report and isolated browser session end with the process.
