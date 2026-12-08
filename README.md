@@ -299,6 +299,14 @@ Follow-up reminders are calculated from the recorded submission or last recorded
 
 At final onboarding, use a distinct Google Web application OAuth client for sending, with callback `http://127.0.0.1:8000/api/communications/gmail/send/callback`. Connect it to the same mailbox as read-only Gmail. The send grant requests `gmail.send` and Google account email verification. Draft approval and the **Send approved Gmail message** action are separate. Gmail acceptance provides a provider receipt. It does not verify delivery to the recipient. For an uncertain send, use **Check Gmail Sent without resending**. A missing or ambiguous match stays uncertain. [Google OAuth](https://developers.google.com/identity/openid-connect/openid-connect) · [Gmail sending](https://developers.google.com/workspace/gmail/api/guides/sending)
 
+## Interviews and Google Calendar
+
+Open **Interviews and deadlines** in **Applications**. Review dates from recruitment email after matching the message to an application, or create an event manually. Confirm both start and end times and enter an IANA timezone such as `Asia/Kolkata`. Use an explicit UTC offset for repeated times during daylight saving. FRIDAY stores UTC timestamps and shows upcoming items in the browser's local timezone. Preparation briefs use saved job information and confirmed evidence.
+
+At final onboarding, enable Google Calendar API in a Google project and configure a separate Web application OAuth client with redirect URI `http://127.0.0.1:8000/api/communications/calendar/callback`. FRIDAY requests `calendar.events.owned` plus verified account identity. It reads availability on the connected primary calendar and creates private events with optional popup reminders. Each external change requires an exact preview and explicit authorization. FRIDAY sends no attendee invitations. Availability can change after the conflict check. [Google Calendar event permissions](https://developers.google.com/workspace/calendar/api/v3/reference/events/insert)
+
+For an uncertain outcome, use **Check outcome without repeating the change**. FRIDAY reads the existing event using its stable ID. If the result cannot be verified, the record stays uncertain. Events modified externally require manual review. Rescheduling or cancellation here affects the personal calendar entry. Confirm changes with the recruiter separately.
+
 ## Workflows
 
 Open **Workflows** with your local profile token. Select **Career review** to run all six specialists, or select a single specialist. Review the action preview when prompted, then approve and resume. Expand each specialist's report to see tool results and deferred actions. **Sum** and **Maximum** are available as local sample workflows.

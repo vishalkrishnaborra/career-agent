@@ -41,6 +41,7 @@ from backend.job_models import (
 )
 from backend.jobs import JobDiscovery, JobStore
 from backend.gmail import GmailAgent, gmail_router
+from backend.interviews import Interviews, calendar_router
 from backend.outreach import Outreach, outreach_router
 from backend.job_matching import AuthorizationInput, Eligibility, JobMatch, JobMatching, MatchSettings, RankedMatches, SemanticInput
 from backend.job_models import OpportunitySearch
@@ -152,6 +153,7 @@ def create_app(
             live_applications.recover()
             batches.recover()
             outreach.recover()
+            interviews.recover()
             yield
         finally:
             await batches.close()
@@ -232,20 +234,26 @@ def create_app(
     app.include_router(template_router(templates, authorize_sensitive_operation))
     communications = GmailAgent(applications, stopped=lambda: workflows.store.policy()[1])
     outreach = Outreach(communications, workflows.store.policy)
+    interviews = Interviews(applications, workflows.store.policy, communications, outreach.sender)
 
     def communication_summary():
         summary = communications.recruitment_summary()
         reminders = outreach.overview()
         if reminders["drafts"] or reminders["due"]:
             summary.update(outreach_drafts=reminders["drafts"], follow_ups_due=reminders["due"])
+        if counts := interviews.summary()["calendar_records"]:
+            summary["calendar_records"] = counts
         return summary
 
-    specialist_tools.register_recruitment(lambda: communications.connection() is not None or outreach.has_activity(),
+    specialist_tools.register_recruitment(lambda: communications.connection() is not None or outreach.has_activity()
+                                         or bool(interviews.summary()["calendar_records"]),
                                          communication_summary)
     app.state.communications = communications
     app.state.outreach = outreach
-    app.include_router(gmail_router(communications, authorize_sensitive_operation, outreach))
+    app.state.interviews = interviews
+    app.include_router(gmail_router(communications, authorize_sensitive_operation, outreach, interviews))
     app.include_router(outreach_router(outreach, authorize_sensitive_operation))
+    app.include_router(calendar_router(interviews, authorize_sensitive_operation))
 
     @app.middleware("http")
     async def prevent_private_response_caching(request: Request, call_next):

@@ -125,6 +125,12 @@ The roadmap gives direction only; milestone-specific instructions and architect 
 - Hold follow-ups when replies or recruitment outcomes are detected, when a conversation is closed, or while a prior delivery is uncertain. Require a recent inbox sync for Gmail follow-ups.
 - Use a distinct Gmail send OAuth client for the same mailbox. Bind sending to the approved revision and sender. Reserve an attempt before dispatch and reconcile uncertain outcomes through a read-only Sent search. Keep LinkedIn assisted.
 
+### M6.3 Google Calendar and interview management
+
+- Keep interviews, assessments, and deadlines linked to applications. Use recruitment email as reviewable evidence and ask the user to resolve incomplete dates, times, timezones, or links.
+- Use a separate OAuth grant for events on the owner's primary Calendar. Preview the exact private event, detect conflicts, and require explicit authorization for creation, rescheduling, and cancellation.
+- Preserve uncertain changes for read-only reconciliation. Assemble preparation briefs locally from saved jobs, employer records, and confirmed professional evidence.
+
 ## Operational limitations
 
 - BYOK does not remove provider quotas or availability limits.

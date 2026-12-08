@@ -35,6 +35,7 @@
 | M5.6 — Real-world application compatibility | Completed with native-form support and assisted fallback |
 | M6.1 — Gmail integration and recruitment intelligence | Completed with mocked Google authorization |
 | M6.2 — Recruiter outreach and intelligent follow-ups | Completed with mocked OAuth and delivery |
+| M6.3 — Google Calendar and interview management | Completed with mocked OAuth and calendar changes |
 
 ## M0.5 verified results
 
@@ -288,3 +289,10 @@ This file records milestone status only; it does not define requirements for pen
 - Follow-ups pause for tracked replies, recruitment outcomes, possible rejection matches, and closed conversations. The dashboard and Communication Agent show outstanding drafts and due reminders. LinkedIn replies and other off-platform activity need manual review.
 - All 212 backend tests passed with real LaTeX compilation enabled. Mocked Google and synthetic communications verified separate OAuth scopes, mailbox binding, approval invalidation, suppression, duplicate prevention, accepted and rejected sends, and read-only reconciliation. Frontend type checking, the production build, `npm audit`, and `pip check` passed. No dependencies were added.
 - Reloaded the Debian backend with the existing local token and data. Verified protected outreach and Gmail send status endpoints. Restarted the Windows production frontend and verified its dashboard assets. No actual Google authorization or sending took place. Gmail authorization remains deferred to final onboarding.
+
+## M6.3 Google Calendar and interview management
+
+- Verified checkpoint `6ab64ed`. Added application-linked interviews, assessments, and deadlines, with recruitment email review, IANA timezone validation, local upcoming views, preparation briefs, and configurable popup reminders. The Communication Agent sees a calendar record count.
+- Added separate, encrypted Calendar OAuth and exact authorization for primary-calendar writes. Checked conflicts before saving, guarded updates and cancellation with the provider's ETag, and reconciled uncertain writes by stable event ID without resending.
+- All 214 backend tests passed with real LaTeX compilation enabled. Mocked Calendar tests covered OAuth, timezone conversion and DST, conflicts, stale approvals, external edits, duplicate prevention, recovery, rescheduling, and cancellation. Frontend checks, production build, `npm audit`, and `pip check` passed. No dependencies were added.
+- Reloaded the Debian backend with its existing private data and token and verified protected no-store responses and dashboard CORS. Verified the Windows production dashboard assets. Live Google authorization remains deferred. No real Calendar changes were made.

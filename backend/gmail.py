@@ -24,6 +24,8 @@ SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
 CALLBACK = "http://127.0.0.1:8000/api/communications/gmail/callback"
 SEND_CALLBACK = CALLBACK.replace("/callback", "/send/callback")
 SEND_SCOPE = "openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/gmail.send"
+CALENDAR_SCOPE = "openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/calendar.events.owned"
+CALENDAR_CALLBACK = CALLBACK.replace("/gmail/callback", "/calendar/callback")
 USERINFO = "https://openidconnect.googleapis.com/v1/userinfo"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
@@ -61,6 +63,7 @@ class MailRecord(TemplateModel):
     dates: list[dict]
     action: str | None
     decision: str
+    meeting_link: str | None = None
 
 
 class _ExpiredPage(Exception):
@@ -70,16 +73,21 @@ class _ExpiredPage(Exception):
 class _OAuthLogFilter(logging.Filter):
     def filter(self, record):
         return not any(path in record.getMessage() for path in ("/api/communications/gmail/callback",
-                                                               "/api/communications/gmail/send/callback"))
+                                                               "/api/communications/gmail/send/callback",
+                                                               "/api/communications/calendar/callback"))
 
 
 class GmailAgent:
-    def __init__(self, applications, stopped, *, transport=None, sending=False):
+    def __init__(self, applications, stopped, *, transport=None, sending=False, calendar=False):
         self.apps, self.stopped, self.transport = applications, stopped, transport
         self.sending = sending
         self._table = "gmail_send_connection" if sending else "gmail_connection"
         self._binding = "gmail_send" if sending else "gmail"
         self._scope, self._callback = (SEND_SCOPE, SEND_CALLBACK) if sending else (SCOPE, CALLBACK)
+        self.calendar = calendar
+        if calendar:
+            self._table, self._binding = "calendar_connection", "calendar"
+            self._scope, self._callback = CALENDAR_SCOPE, CALENDAR_CALLBACK
         self._lock = asyncio.Lock()
         self._flow = None
 
@@ -96,6 +104,8 @@ class GmailAgent:
     def _audit(self, event, count=0):
         if self.sending:
             event = "send_" + event
+        if self.calendar:
+            event = "calendar_" + event
         with self.apps._db(write=True) as db:
             db.execute("INSERT INTO gmail_audit(at,event,count) VALUES (?,?,?)",
                        (datetime.now(UTC).isoformat(), event, count))
@@ -108,7 +118,7 @@ class GmailAgent:
         async with self._lock:
             current = self.connection()
             if current and current.refresh_token:
-                raise TemplateError(409, "Disconnect the current Gmail grant before changing the OAuth client.")
+                raise TemplateError(409, "Disconnect the current Google grant before changing the OAuth client.")
             self._flow = None
             self._save(Connection(client_id=settings.client_id, client_secret=secret))
             self._audit("configured")
@@ -179,9 +189,9 @@ class GmailAgent:
             async with self._client() as client:
                 headers, refresh = await self._token(client, connection, grant_type="authorization_code", code=code,
                                                      code_verifier=flow[1], redirect_uri=self._callback)
-                profile = await self._request(client, "GET", USERINFO if self.sending else GMAIL + "/profile", headers=headers)
+                profile = await self._request(client, "GET", USERINFO if self.sending or self.calendar else GMAIL + "/profile", headers=headers)
             profile = profile or {}
-            email = profile.get("email" if self.sending else "emailAddress")
+            email = profile.get("email" if self.sending or self.calendar else "emailAddress")
             if not refresh or not isinstance(email, str) or not email or len(email) > 320:
                 raise TemplateError(409, "Google did not return a durable Gmail grant.")
             connection.refresh_token = refresh
@@ -189,6 +199,11 @@ class GmailAgent:
             if self.sending:
                 if profile.get("email_verified") is not True or connection.account != expected_mailbox:
                     raise TemplateError(409, "Authorize sending for the same verified mailbox used for reading.")
+                connection.address = email
+            if self.calendar:
+                if profile.get("email_verified") is not True or not isinstance(profile.get("sub"), str) or not profile["sub"]:
+                    raise TemplateError(409, "Google did not verify the calendar account.")
+                connection.account = sha256(profile["sub"].encode()).hexdigest()
                 connection.address = email
             self._save(connection)
             self._audit("connected")
@@ -375,7 +390,7 @@ def _history_id(value):
     return value
 
 
-def gmail_router(agent, authorize, outreach=None):
+def gmail_router(agent, authorize, outreach=None, calendar=None):
     router = APIRouter(prefix="/api/communications")
     private = APIRouter(dependencies=[Depends(authorize)])
     logger = logging.getLogger("uvicorn.access")
@@ -383,15 +398,16 @@ def gmail_router(agent, authorize, outreach=None):
         logger.addFilter(_OAuthLogFilter())
 
     async def complete(request, target, **options):
+        product = "Google Calendar" if target.calendar else "Gmail"
         try:
             values = request.query_params
             if any(len(values.getlist(key)) > 1 for key in ("state", "code", "error")):
                 raise TemplateError(409, "Invalid authorization response.")
             await target.finish(values.get("state", ""), "" if "error" in values else values.get("code", ""), **options)
         except TemplateError as error:
-            return PlainTextResponse("Gmail authorization did not finish. Return to FRIDAY to retry.",
+            return PlainTextResponse(f"{product} authorization did not finish. Return to FRIDAY to retry.",
                                      status_code=error.status, headers={"Referrer-Policy": "no-referrer"})
-        return PlainTextResponse("Gmail is connected. Close this tab and refresh Gmail status in FRIDAY.",
+        return PlainTextResponse(f"{product} is connected. Close this tab and refresh connection status in FRIDAY.",
                                  headers={"Referrer-Policy": "no-referrer"})
 
     @router.get("/gmail/callback")
@@ -407,6 +423,11 @@ def gmail_router(agent, authorize, outreach=None):
                 return await complete(request, outreach.sender,
                                       expected_mailbox=read.account if read and read.refresh_token and send
                                       and read.client_id != send.client_id else None)
+
+    if calendar:
+        @router.get("/calendar/callback")
+        async def calendar_callback(request: Request):
+            return await complete(request, calendar.oauth)
 
     @private.get("/gmail")
     def status():

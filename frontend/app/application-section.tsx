@@ -5,6 +5,7 @@ import type { FormEvent } from "react";
 import ApplicationBatchPanel from "./application-batch-panel";
 import RecruitmentPanel from "./recruitment-panel";
 import OutreachPanel from "./outreach-panel";
+import InterviewPanel from "./interview-panel";
 
 type Career = { id: string; name: string };
 type Job = { id: string; title: string | null; company: string | null };
@@ -332,6 +333,7 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
       <RecruitmentPanel backendUrl={backendUrl} token={token} applications={workspace.applications}
         onReview={async () => { if (detail) await open(detail.id); }} />
       <OutreachPanel backendUrl={backendUrl} token={token} applications={workspace.applications} selected={detail} />
+      <InterviewPanel backendUrl={backendUrl} token={token} applications={workspace.applications} />
       <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
         event.preventDefault();
         if (dispatching) return;

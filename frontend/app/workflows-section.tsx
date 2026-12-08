@@ -84,7 +84,7 @@ type ToolResult =
   | { kind: "document_inventory"; category: string; by_status: Record<string, number> }
   | { kind: "job_catalogue"; open: number; expired: number; unknown: number; enabled_sources: number }
   | { kind: "job_matching"; eligible: number; uncertain: number; ineligible: number; best_score: number | null }
-  | { kind: "recruitment_summary"; pending: number; matched: number; outreach_drafts?: number; follow_ups_due?: number };
+  | { kind: "recruitment_summary"; pending: number; matched: number; outreach_drafts?: number; follow_ups_due?: number; calendar_records?: number };
 type Report = {
   agent: Agent;
   deferred: keyof typeof deferredLabels | null;
@@ -138,7 +138,8 @@ function ToolDetails({ result }: { result: ToolResult }) {
   switch (result.kind) {
     case "recruitment_summary":
       return <p className="supporting-text">Matched {result.matched} · Needs review {result.pending}
-        {result.outreach_drafts !== undefined && ` · Outreach drafts ${result.outreach_drafts} · Follow-ups due ${result.follow_ups_due}`}</p>;
+        {result.outreach_drafts !== undefined && ` · Outreach drafts ${result.outreach_drafts} · Follow-ups due ${result.follow_ups_due}`}
+        {result.calendar_records !== undefined && ` · Calendar records ${result.calendar_records}`}</p>;
     case "job_matching":
       return <p className="supporting-text">Recent listings · Eligible {result.eligible} · Uncertain {result.uncertain} · Ineligible {result.ineligible}
         {result.best_score !== null && ` · Highest local fit ${result.best_score}/100`}. Private authorization checks are available in <a className="underline" href="#ranked-matches">Job matching</a>.</p>;

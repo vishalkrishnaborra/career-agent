@@ -8,6 +8,7 @@ from email.utils import parseaddr
 from urllib.parse import urlsplit
 
 from backend.job_sources import _description
+from backend.job_models import safe_job_url
 
 _SIGNALS = {
     "rejected": r"we (?:will not|won['’]t|are not able to|(?:have )?decided not to) (?:be )?mov(?:e|ing) forward|your application (?:was|has been) unsuccessful|you (?:were not|have not been) selected|we (?:have )?(?:decided|chosen) to (?:pursue|proceed with|move forward with) other candidates",
@@ -80,6 +81,8 @@ def analyze_mail(message, applications):
     body = re.split(r"(?im)^\s*(?:>|on .+ wrote:|[- ]*forwarded message|[- ]*original message)", plain, maxsplit=1)[0][:9000]
     text = f"{subject}\n{body}"
     signals = [kind for kind, pattern in _SIGNALS.items() if re.search(pattern, text, re.I)]
+    if not signals and _DATE.search(text) and re.search(r"\b(?:application|assessment|interview)\b.{0,80}\b(?:due|deadline)\b", text, re.I):
+        signals.append("recruiter")
     states = [kind for kind in signals if kind not in {"recruiter", "acknowledged"}]
     if not signals:
         return None
@@ -106,7 +109,11 @@ def analyze_mail(message, applications):
                 strong.append(app["id"])
     application_id = strong[0] if len(strong) == len(candidates) == 1 and kind != "recruiter" else None
     dates = []
+    links = set()
     for line in text.splitlines():
+        if re.search(r"\b(?:meeting link|join (?:the )?(?:meeting|interview)|video (?:call|link))\b", line, re.I):
+            links.update(link for raw in re.findall(r"https://[^\s<>]+", line)
+                         if safe_job_url(link := raw.rstrip(").,;")))
         for match in _DATE.finditer(line):
             value = match[0]
             try:
@@ -119,8 +126,10 @@ def analyze_mail(message, applications):
                     continue
             if value not in {row["value"] for row in dates}:
                 context = "deadline" if re.search(r"\b(?:deadline|due|(?:respond|complete|submit)\b.{0,60}\bby)\b", line, re.I) else (
-                    "interview" if re.search(r"interview", line, re.I) else "date")
+                    "interview" if re.search(r"interview", line, re.I) else
+                    "assessment" if re.search(r"assessment", line, re.I) else "date")
                 dates.append({"value": value, "kind": context, "timezone_confirmed": parsed.tzinfo is not None})
     return {"kind": kind, "subject": subject, "received": received, "candidates": candidates[:20],
             "application_id": application_id, "dates": dates[:8], "action": _ACTIONS.get(kind),
-            "decision": "automatic" if application_id else "pending"}
+            "decision": "automatic" if application_id else "pending",
+            "meeting_link": next(iter(links)) if len(links) == 1 else None}

@@ -115,6 +115,14 @@ class Applications:
                     CREATE TABLE IF NOT EXISTS gmail_send_connection (
                         singleton INTEGER PRIMARY KEY CHECK(singleton = 1), data BLOB NOT NULL
                     );
+                    CREATE TABLE IF NOT EXISTS calendar_connection (
+                        singleton INTEGER PRIMARY KEY CHECK(singleton = 1), data BLOB NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS interviews (
+                        id TEXT PRIMARY KEY, application_id TEXT NOT NULL REFERENCES applications(id),
+                        source TEXT REFERENCES recruitment_mail(id), source_kind TEXT, version INTEGER NOT NULL,
+                        status TEXT NOT NULL, fingerprint TEXT UNIQUE, data BLOB NOT NULL, UNIQUE(source,source_kind)
+                    );
                     CREATE TABLE IF NOT EXISTS outreach_conversations (
                         application_id TEXT PRIMARY KEY REFERENCES applications(id),
                         interval_days INTEGER NOT NULL, closed INTEGER NOT NULL DEFAULT 0,
@@ -168,6 +176,7 @@ class Applications:
     def _has_data(db):
         return bool(db.execute("""SELECT EXISTS(SELECT 1 FROM applications) OR EXISTS(SELECT 1 FROM answer_versions)
             OR EXISTS(SELECT 1 FROM gmail_connection) OR EXISTS(SELECT 1 FROM gmail_send_connection)
+            OR EXISTS(SELECT 1 FROM calendar_connection) OR EXISTS(SELECT 1 FROM interviews)
             OR EXISTS(SELECT 1 FROM outreach_versions) OR EXISTS(SELECT 1 FROM recruitment_mail WHERE data IS NOT NULL)""").fetchone()[0])
 
     @staticmethod
