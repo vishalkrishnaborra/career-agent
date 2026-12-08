@@ -112,6 +112,13 @@ The roadmap gives direction only; milestone-specific instructions and architect 
 - Preserve terminal attempts during restart and never repeat uncertain or submitted applications. Keep unresolved work paused until a user resumes it.
 - Provide an assisted queue with the original link, current approved documents, prepared answers, and unresolved requirements. Explicitly recorded manual submissions also block duplicate dispatch.
 
+### M5.6 applicant-side compatibility
+
+- Distinguish employer API credentials from permission to automate a public applicant workflow. Use the public form only within a verified and explicitly configured scope.
+- Render eligible public inline scripts in a disposable, network-blocked Chromium context that receives no applicant data. Map finite accessible controls and loaded tab panels into the separate offline review.
+- Permit a configured ordinary native form to use the existing reviewed dispatch and batch controls without requiring FRIDAY markup or a JSON receipt contract. Bind the exact action, answers, and approved document bytes to separate transfer and submission authorizations. Verify the configured HTML confirmation marker and reserve ambiguous attempts.
+- Use manual handling for login, CAPTCHA, consent, hidden state, external scripts or application APIs that the public renderer cannot safely load, and steps requiring remote interaction.
+
 ## Operational limitations
 
 - BYOK does not remove provider quotas or availability limits.

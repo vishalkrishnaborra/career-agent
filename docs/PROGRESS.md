@@ -32,6 +32,7 @@
 | M5.3 — Intelligent form filling and document uploads | Completed with assisted external transfer |
 | M5.4 — Live application execution and submission authorization | Completed for compatible, permitted portals |
 | M5.5 — Batch application execution and platform coverage | Completed for compatible portals with assisted fallback |
+| M5.6 — Real-world application compatibility | Completed with native-form support and assisted fallback |
 
 ## M0.5 verified results
 
@@ -255,3 +256,11 @@ This file records milestone status only; it does not define requirements for pen
 - All 190 backend tests passed with real LaTeX compilation enabled. Frontend type checking and production build passed. Windows Chrome verified individual review, collective authorization, mixed HTTPS outcomes, and the assisted queue against controlled portals.
 - Security review covered authenticated no-store responses, encrypted saved approvals, atomic attempt and quota claims, refreshed approval checks before dispatch, and redacted audit events. `npm audit` found zero vulnerabilities and `pip check` found no broken requirements. No dependencies were added.
 - Greenhouse, Lever, and Ashby remain assisted because their documented submission APIs require employer-side credentials. The live adapter remains the documented opt-in HTTPS portal contract. No real employer applications were submitted.
+
+## M5.6 verified results
+
+- Verified starting checkpoint `cdefaeb`. Added opt-in public inline-script capture in isolated Chromium, offline ARIA choice and tab-panel handling, and ordinary same-origin multipart form dispatch. Ordinary forms use the existing batch reservation, approvals, and outcome tracking with a separate transfer authorization and a configured existing HTML confirmation.
+- Controlled HTTPS tests verified dynamic fields, preloaded steps, native select wire values, custom widget filling in the offline review, exact approved PDF bytes, blocked script-initiated network attempts, consent and destination guards, and confirmation classification. A synthetic batch dispatched the ordinary form without FRIDAY-specific markup or JSON response requirements.
+- All 192 backend tests passed with real LaTeX compilation enabled. Windows Chrome verified the dynamic dashboard review, two-step PDF attachment, separate transfer checkbox, and native HTTPS confirmation on a controlled site. Frontend checks, `npm audit` and `pip check` passed. The npm audit found zero vulnerabilities. No dependencies were added.
+- Read-only public inspection found one native form and a file input on both the Greenhouse sample and the Lever demo. The Ashby sample returned a JavaScript shell with no native form. Applicant-side inspection did not use employer API credentials. No public forms received applicant data or submissions. [Greenhouse sample](https://job-boards.greenhouse.io/ncinoinc/jobs/4402387009) · [Lever demo](https://jobs.lever.co/leverdemo31341/1e54d1b5-9cf5-47fa-b9d0-8ff9202f68a8/apply) · [Ashby sample](https://jobs.ashbyhq.com/notion/a31cd66b-1729-4ba9-9fb7-bf9099ed01e6)
+- Hosted Greenhouse, Lever, and Ashby submission remains assisted. Employer API writes require credentials or grants, and public page visibility does not authorize browser automation. External scripts, server-driven steps, consent, and authenticated or protected submissions remain outside the automated browser path.

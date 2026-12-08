@@ -15,6 +15,7 @@ type Details = {
   concerns: string[]; questions: { id: string; text: string; status: string; value?: unknown; required: boolean }[];
   review: {
     destination: string;
+    requires_transfer: boolean;
     items: { label: string; value?: unknown; file?: string; sha256?: string }[];
     unresolved: { label: string; required: boolean }[];
   } | null;
@@ -42,6 +43,8 @@ export default function ApplicationBatchPanel({ request, selected, reviewId, ope
   const [batch, setBatch] = useState<Batch | null>(null);
   const [details, setDetails] = useState<{ item: Item; data: Details; batch: string } | null>(null);
   const [items, setItems] = useState<Record<string, number>>({});
+  const [transfers, setTransfers] = useState<Record<string, boolean>>({});
+  const [transferConfirmed, setTransferConfirmed] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [manualConfirmed, setManualConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -74,7 +77,8 @@ export default function ApplicationBatchPanel({ request, selected, reviewId, ope
   }, [batchId, batch?.status]);
 
   function selectBatch(value: Batch | null) {
-    setBatch(value); setDetails(null); setItems({}); setConfirmed(false); setManualConfirmed(false);
+    setBatch(value); setDetails(null); setItems({}); setTransfers({}); setTransferConfirmed(false);
+    setConfirmed(false); setManualConfirmed(false);
   }
 
   async function add(review?: string) {
@@ -96,6 +100,7 @@ export default function ApplicationBatchPanel({ request, selected, reviewId, ope
   }
 
   const queued = batch?.items.some((item) => item.status === "queued");
+  const requiresTransfer = Object.keys(items).some((id) => transfers[id]);
   const reviewed = details && batch?.items.some((item) => item.application_id === details.item.application_id &&
     item.revision === details.item.revision && item.status === "pending_review");
   return <section className="space-y-3 rounded-lg border p-4" aria-label="Application batches">
@@ -184,14 +189,18 @@ export default function ApplicationBatchPanel({ request, selected, reviewId, ope
             const selectedItems = { ...items };
             if (event.target.checked) selectedItems[details.item.application_id] = details.item.revision;
             else delete selectedItems[details.item.application_id];
-            setItems(selectedItems); setConfirmed(false);
+            setItems(selectedItems);
+            setTransfers({ ...transfers, [details.item.application_id]: !!details.data.review?.requires_transfer });
+            setConfirmed(false); setTransferConfirmed(false);
           }} />Select this exact review for authorization</label>}
       </div>}
       {Object.keys(items).length > 0 && <div className="space-y-2">
+        {requiresTransfer && <label className="profile-check"><input type="checkbox" checked={transferConfirmed}
+          onChange={(event) => setTransferConfirmed(event.target.checked)} />I authorize transfer to the reviewed destinations</label>}
         <label className="profile-check"><input type="checkbox" checked={confirmed}
           onChange={(event) => setConfirmed(event.target.checked)} />I authorize submission of the exact selected reviews</label>
-        <button className={button} disabled={busy || !confirmed || batch.status === "running"} onClick={() => void action(() =>
-          command("authorize", { authorize: confirmed, items: Object.entries(items).map(([application_id, revision]) =>
+        <button className={button} disabled={busy || !confirmed || (requiresTransfer && !transferConfirmed) || batch.status === "running"} onClick={() => void action(() =>
+          command("authorize", { authorize: confirmed, transfer: transferConfirmed, items: Object.entries(items).map(([application_id, revision]) =>
             ({ application_id, revision })) }))}>Authorize selected applications</button>
       </div>}
     </>}

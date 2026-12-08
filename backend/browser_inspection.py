@@ -23,6 +23,7 @@ from pydantic import Field, StrictBool
 from backend.application_answers import manual_question
 from backend.applications import application_link
 from backend.browser_fill import fill_preview
+from backend.browser_compatibility import dynamic_allowed, normalize_controls, render_public_form
 from backend.execution import AuditEvent
 from backend.job_models import safe_job_url
 from backend.resume_templates import TemplateError, VersionGuard
@@ -42,7 +43,7 @@ TAGS = frozenset(("main section article header div span p h1 h2 h3 h4 ul ol li f
                   "optgroup textarea fieldset legend button progress table thead tbody tr th td strong em br details summary").split())
 ATTRS = frozenset(("id class for name role type placeholder autocomplete required disabled hidden inert multiple "
                    "aria-label aria-labelledby aria-describedby aria-required aria-hidden aria-disabled aria-valuemax "
-                   "data-testid data-step readonly accept maxlength minlength min max step").split())
+                   "data-testid data-step readonly accept maxlength minlength min max step label").split())
 CONTROLS = ("input,select,textarea,[role=textbox],[role=combobox],[role=listbox],"
             "[role=radio],[role=checkbox]")
 
@@ -53,6 +54,7 @@ class BrowserTarget(VersionGuard):
 
 class BrowserStart(BrowserTarget):
     permitted: StrictBool
+    dynamic: StrictBool = False
 
 
 class BrowserHandoff(BrowserTarget):
@@ -84,7 +86,8 @@ def public_address(host):
     return addresses[0]
 
 
-def pinned_request(host, address, path, deadline, *, body=None, content_type=None, permit=None, request_id=None):
+def pinned_request(host, address, path, deadline, *, body=None, content_type=None, permit=None, request_id=None,
+                   with_policy=False, native=False):
     context = ssl.create_default_context()
     with socket.create_connection((address, 443), timeout=max(.1, deadline - monotonic())) as connection:
         with context.wrap_socket(connection, server_hostname=host) as secured:
@@ -102,7 +105,8 @@ def pinned_request(host, address, path, deadline, *, body=None, content_type=Non
                 if body is None:
                     headers += "Accept: text/html, text/plain\r\n"
                 else:
-                    headers += (f"Accept: application/json\r\nContent-Type: {content_type}\r\n"
+                    accept = "text/html" if native else "application/json"
+                    headers += (f"Accept: {accept}\r\nContent-Type: {content_type}\r\n"
                                 f"Content-Length: {len(body)}\r\nIdempotency-Key: {request_id}\r\n")
                 method = "GET" if body is None else "POST"
                 if permit:
@@ -113,16 +117,21 @@ def pinned_request(host, address, path, deadline, *, body=None, content_type=Non
                 with http.client.HTTPResponse(secured) as response:
                     response.begin()
                     mime = response.headers.get_content_type()
-                    accepted = response.status == 200 and mime in ("text/html", "text/plain") if body is None else (
-                        response.status in (201, 422) and mime == "application/json")
+                    if body is None:
+                        accepted = response.status == 200 and mime in ("text/html", "text/plain")
+                    else:
+                        accepted = (response.status in (200, 201) and mime == "text/html") if native else (
+                            response.status in (201, 422) and mime == "application/json")
                     if not accepted:
-                        return response.status, mime, b""
-                    limit = LIMIT if body is None else 4096
+                        return (response.status, mime, b"", []) if with_policy else (response.status, mime, b"")
+                    limit = LIMIT if body is None or native else 4096
                     payload = response.read(limit + 1)
                     if monotonic() >= deadline:
                         raise TimeoutError
                     if len(payload) > limit:
                         raise InspectionBlocked("unsupported")
+                    if with_policy:
+                        return response.status, mime, payload, response.headers.get_all("Content-Security-Policy", [])
                     return response.status, mime, payload
             finally:
                 timer.cancel()
@@ -132,9 +141,8 @@ def _get(host, address, path, deadline):
     return pinned_request(host, address, path, deadline)
 
 
-def fetch_application(url, permit):
+def permitted_destination(url, permit, deadline):
     parts = urlsplit(inspection_url(url))
-    deadline = monotonic() + 12
     address = public_address(parts.hostname)
     permit()
     status, mime, body = _get(parts.hostname, address, "/robots.txt", deadline)
@@ -151,21 +159,30 @@ def fetch_application(url, permit):
             raise InspectionBlocked("manual_only")
     elif status not in (404, 410):
         raise InspectionBlocked("manual_only")
+    return parts, address
+
+
+def fetch_application(url, permit, *, with_policy=False):
+    deadline = monotonic() + 12
+    parts, address = permitted_destination(url, permit, deadline)
     permit()
     path = parts.path + ("?" + parts.query if parts.query else "")
-    status, mime, body = _get(parts.hostname, address, path, deadline)
+    result = (pinned_request(parts.hostname, address, path, deadline, with_policy=True)
+              if with_policy else _get(parts.hostname, address, path, deadline))
+    status, mime, body = result[:3]
     if status != 200:
         raise InspectionBlocked({401: "login", 403: "restricted", 404: "expired", 410: "expired",
                                  429: "restricted", 451: "restricted"}.get(status, "manual_navigation" if 300 <= status < 400 else "unavailable"))
     if mime != "text/html" or not body:
         raise InspectionBlocked("unsupported")
-    return body
+    return (body, result[3]) if with_policy else body
 
 
 def snapshot(source):
     root = html.document_fromstring(source, parser=html.HTMLParser(no_network=True))
     if root.xpath('//iframe[contains(@src,"captcha")] | //*[@id="challenge-form"] | //*[@data-sitekey]'):
         raise InspectionBlocked("captcha")
+    normalize_controls(root)
     for node in root.xpath("//comment() | //script | //style | //iframe | //svg | //template | //noscript | //object"):
         node.drop_tree()
     body = root.find("body")
@@ -259,7 +276,9 @@ _NAMES = {
     "country of residence": "country_of_residence", "residential address": "address", "street address": "address",
     "education": "education", "school": "education", "university": "education", "degree": "education",
     "graduation date": "education", "experience": "experience", "employer": "experience",
-    "linkedin": "links", "linkedin profile": "links", "github": "links", "portfolio": "links", "website": "links",
+    "linkedin": "links", "linkedin profile": "links", "linkedin url": "links",
+    "github": "links", "github link": "links", "github url": "links",
+    "portfolio": "links", "portfolio url": "links", "website": "links",
 }
 _AUTOCOMPLETE = {"given-name": "full_name", "family-name": "full_name", "name": "full_name",
                  "email": "email", "tel": "phone", "street-address": "address"}
@@ -336,6 +355,7 @@ class BrowserSessions:
         self.preview = None
         self.fill_scope = None
         self.live_fields = None
+        self.rendered_source = False
         self.fill_lock = asyncio.Lock()
 
     def permitted(self):
@@ -463,14 +483,16 @@ class BrowserSessions:
                 inspection_url(url)
             except InspectionBlocked:
                 raise TemplateError(403, "This website requires manual browsing.") from None
+            if command.dynamic and not dynamic_allowed(url):
+                raise TemplateError(403, "This site needs separate permission for dynamic inspection.")
             db.execute("INSERT INTO browser_inspections VALUES (?, ?, 'starting', ?) "
                        "ON CONFLICT(application_id) DO UPDATE SET id=excluded.id, status=excluded.status, updated=excluded.updated",
                        (str(application), session, self._now()))
         self.current, self.report = session, None
-        self.task = asyncio.create_task(self._run(application, command.expected_version, session, url))
+        self.task = asyncio.create_task(self._run(application, command.expected_version, session, url, command.dynamic))
         return self.inspect(application)
 
-    async def _run(self, application, version, session, url):
+    async def _run(self, application, version, session, url, dynamic=False):
         status = "failed"
         try:
             async with asyncio.timeout(35) as deadline:
@@ -479,7 +501,7 @@ class BrowserSessions:
                 def permit():
                     self._check_target(application, version, url)
 
-                source = await asyncio.to_thread(fetch_application, url, permit)
+                source = await render_public_form(url, permit) if dynamic else await asyncio.to_thread(fetch_application, url, permit)
                 self.permitted()
                 async with async_playwright() as runtime:
                     executable = shutil.which("chromium")
@@ -500,6 +522,7 @@ class BrowserSessions:
                         self.permitted()
                         self.report = self._public_report(report)
                         self.preview = (application, version, url, page, source)
+                        self.rendered_source = dynamic
                         self._update(session, "preview")
                         deadline.reschedule(asyncio.get_running_loop().time() + 300)
                         while self.preview and not self.preview[3].is_closed():
@@ -525,6 +548,7 @@ class BrowserSessions:
             self.preview = None
             self.fill_scope = None
             self.live_fields = None
+            self.rendered_source = False
             if status not in ("closed", "timed_out"):
                 self.report = None
             self._update(session, status)

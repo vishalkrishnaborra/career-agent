@@ -1,4 +1,4 @@
-﻿"""Submit only through portals that explicitly implement the FRIDAY application contract."""
+"""Dispatch explicitly authorized contract and native form submissions."""
 from __future__ import annotations
 
 import asyncio
@@ -10,16 +10,19 @@ from datetime import UTC, datetime
 from hashlib import sha256
 from threading import Event
 from time import monotonic
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 from uuid import UUID, uuid4
 
 from lxml import etree, html
-from pydantic import StrictBool
+from pydantic import Field, StrictBool, ValidationError
 
 from backend.browser_fill import _single_value
-from backend.browser_inspection import BrowserTarget, InspectionBlocked, fetch_application, inspection_url, pinned_request, public_address
+from backend.browser_compatibility import origin, render_public_form, require_native_policy
+from backend.browser_inspection import (
+    BrowserTarget, InspectionBlocked, fetch_application, inspection_url, permitted_destination, pinned_request, public_address,
+)
 from backend.execution import AuditEvent
-from backend.resume_templates import TemplateError
+from backend.resume_templates import TemplateError, TemplateModel
 from backend.vault import VaultError
 
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}")
@@ -34,6 +37,13 @@ class LiveReview(BrowserTarget):
 class LiveSubmit(BrowserTarget):
     review_id: UUID
     authorize: StrictBool
+    transfer: StrictBool = False
+
+
+class NativeRule(TemplateModel):
+    action: str | None = Field(default=None, max_length=2048)
+    confirmation_id: str = Field(pattern=r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
+    confirmation_text: str = Field(min_length=5, max_length=180)
 
 
 class ReviewedPayload(BrowserTarget):
@@ -44,6 +54,8 @@ class ReviewedPayload(BrowserTarget):
     document_hashes: dict[str, str]
     items: list[dict]
     unresolved: list[dict]
+    native: NativeRule | None = None
+    dynamic: bool = False
 
 
 class DispatchDeferred(TemplateError):
@@ -65,18 +77,30 @@ def scope_key(text):
     return sha256(text.encode()).hexdigest()
 
 
-def portal_fields(source):
+def portal_fields(source, url=None, native=None):
     root = html.document_fromstring(source, parser=html.HTMLParser(no_network=True))
     forms = root.xpath("//form")
-    prohibited = root.xpath("//base | //iframe | //*[@form or @formaction or @formmethod or @data-sitekey]")
+    prohibited = root.xpath("//base | //iframe | //*[@form or @formaction or @formmethod or @formtarget or @formenctype "
+                            "or @formnovalidate or @data-sitekey]")
     if len(forms) != 1 or prohibited:
         raise InspectionBlocked("unsupported_portal")
     form = forms[0]
-    if re.search(r"\b(?:by submitting|terms of (?:use|service)|privacy policy|i (?:agree|consent|certify|attest))\b",
+    if re.search(r"\b(?:by submitting|by clicking.{0,16}submit|terms of (?:use|service)|privacy policy|"
+                 r"i (?:agree|consent|certify|attest))\b",
                  " ".join(" ".join(form.itertext()).split()), re.I):
         raise InspectionBlocked("unsupported_portal")
-    if (form.get("data-friday-application"), form.get("method"), form.get("enctype"), form.get("action")) != (
-            "1", "post", "multipart/form-data", ""):
+    if (form.get("method", "").lower(), form.get("enctype", "").lower()) != ("post", "multipart/form-data"):
+        raise InspectionBlocked("unsupported_portal")
+    if native:
+        destination = native.action or url
+        if (inspection_url(destination) != destination or origin(url) != origin(destination) or
+                urljoin(url, form.get("action") or url) != destination or
+                form.get("target", "_self") not in ("", "_self") or
+                form.get("onsubmit") is not None or form.get("novalidate") is not None or
+                form.xpath(".//button[@name and (not(@type) or @type='submit')]") or
+                root.xpath("//*[@id=$name]", name=native.confirmation_id)):
+            raise InspectionBlocked("unsupported_portal")
+    elif form.get("data-friday-application") != "1" or form.get("action") != "":
         raise InspectionBlocked("unsupported_portal")
     fields = {}
     for control in form.xpath(".//input | .//select | .//textarea"):
@@ -93,7 +117,7 @@ def portal_fields(source):
             kind = "select-one"
             for option in control.xpath(".//option"):
                 label = " ".join(option.text_content().split())
-                if option.get("value", label) != label or option.get("label", label) != label:
+                if not native and (option.get("value", label) != label or option.get("label", label) != label):
                     raise InspectionBlocked("unsupported_portal")
         name = control.get("name", "")
         if (kind not in TYPES or not NAME.fullmatch(name) or control.get("disabled") is not None
@@ -101,17 +125,19 @@ def portal_fields(source):
             raise InspectionBlocked("unsupported_portal")
         if kind == "checkbox" and control.get("value", "on") != "on":
             raise InspectionBlocked("unsupported_portal")
-        if kind == "radio" and control.get("value") not in ("yes", "no"):
+        if kind == "radio" and not native and control.get("value") not in ("yes", "no"):
             raise InspectionBlocked("unsupported_portal")
         if name in fields and (kind != "radio" or fields[name][0] != "radio"):
             raise InspectionBlocked("unsupported_portal")
         previous = fields.get(name, (kind, False, []))
         options = []
         if kind == "radio":
-            options = previous[2] + [control.get("value")]
+            options = previous[2] + [control.get("value", "on")]
         elif kind == "select-one":
-            options = [" ".join(option.text_content().split()) for option in control.xpath(".//option[not(@disabled) and not(@hidden)]")
-                       if option.getparent().get("disabled") is None]
+            for option in control.xpath(".//option[not(@disabled) and not(@hidden)]"):
+                if option.getparent().get("disabled") is None:
+                    text = " ".join(option.text_content().split())
+                    options.append((option.get("label", text), option.get("value", text)))
         fields[name] = (kind, previous[1] or control.get("required") is not None, options)
     return fields
 
@@ -142,6 +168,29 @@ def post_portal(url, payload, content_type, request_id, permit):
                           content_type=content_type, permit=permit, request_id=request_id)
 
 
+def post_native(url, payload, content_type, request_id, permit):
+    # The second robots check is anonymous. The dispatch seal runs only before the POST.
+    parts, address = permitted_destination(url, lambda: None, monotonic() + 12)
+    path = parts.path + ("?" + parts.query if parts.query else "")
+    return pinned_request(parts.hostname, address, path, monotonic() + 20, body=payload,
+                          content_type=content_type, permit=permit, request_id=request_id, native=True)
+
+
+def native_outcome(response, rule):
+    status, media, payload = response
+    if status in (200, 201) and media == "text/html" and payload:
+        try:
+            root = html.document_fromstring(payload, parser=html.HTMLParser(no_network=True))
+            matches = root.xpath("//*[@id=$name and not(ancestor-or-self::*[@hidden or @aria-hidden='true' or "
+                                 "@style or self::template or self::script or self::noscript])]", name=rule.confirmation_id)
+            if (len(matches) == 1 and not root.xpath("//form | //iframe | //*[@data-sitekey or @id='challenge-form']") and
+                    " ".join(matches[0].text_content().split()) == rule.confirmation_text):
+                return "submitted", None
+        except (etree.Error, ValueError):
+            pass
+    return "uncertain", None
+
+
 def outcome(response, request_id):
     status, media, payload = response
     if media == "application/json":
@@ -168,6 +217,16 @@ class LiveApplications:
         self.concurrency = configured_limit("FRIDAY_APPLICATION_CONCURRENCY", 2, 4)
         self.slots = asyncio.Semaphore(self.concurrency)
         self.origins = frozenset(item.strip() for item in os.getenv("FRIDAY_LIVE_APPLICATION_ORIGINS", "").split(",") if item.strip())
+        self.native_rules = {}
+        try:
+            entries = json.loads(os.getenv("FRIDAY_NATIVE_APPLICATIONS", "{}"))
+            for page, value in entries.items():
+                rule = NativeRule.model_validate(value)
+                destination = rule.action or page
+                if inspection_url(page) == page and inspection_url(destination) == destination and origin(page) == origin(destination):
+                    self.native_rules[page] = rule
+        except (ValidationError, ValueError, AttributeError, InspectionBlocked):
+            self.native_rules = {}
 
     def recover(self):
         with self.applications._db(write=True) as db:
@@ -189,7 +248,7 @@ class LiveApplications:
     def _guard(self, application, version, url):
         self.browser._check_target(application, version, url)
         parts = urlsplit(inspection_url(url))
-        if f"https://{parts.hostname}" not in self.origins:
+        if f"https://{parts.hostname}" not in self.origins and url not in self.native_rules:
             raise InspectionBlocked("unsupported_portal")
 
     def _snapshot(self, application, command):
@@ -200,7 +259,8 @@ class LiveApplications:
         return current[4], self.browser.live_fields
 
     def _plan(self, application, command, source, fields, *, reviewed=None):
-        definitions = portal_fields(source)
+        native = reviewed.native if reviewed else self.native_rules.get(command.expected_link)
+        definitions = portal_fields(source, command.expected_link, native)
         by_name = {field["name"]: field for field in fields}
         if (len(fields) != len(by_name) or set(definitions) != set(by_name) or
                 any(field["type"] != definitions[name][0] or field["mapping"] == "manual" for name, field in by_name.items())):
@@ -231,10 +291,12 @@ class LiveApplications:
             if field["fill_status"] == "filled" and value is not None:
                 wire = value
                 if kind == "radio":
-                    wire = "yes" if value is True else "no" if value is False else value.lower()
+                    desired = "yes" if value is True else "no" if value is False else value.lower()
                     ordered = [member["label"].lower() for member in field["members"]]
-                    if options != ordered or set(options) != {"yes", "no"} or wire not in options:
+                    if (len(options) != len(ordered) or ordered.count(desired) != 1 or
+                            (not native and (options != ordered or set(options) != {"yes", "no"}))):
                         raise InspectionBlocked("unsupported_portal")
+                    wire = options[ordered.index(desired)]
                 elif kind == "checkbox":
                     if value is True:
                         answers.append((name, "on"))
@@ -242,7 +304,7 @@ class LiveApplications:
                     continue
                 elif kind == "select-one":
                     expected = "yes" if value is True else "no" if value is False else " ".join(value.lower().split())
-                    matches = [item for item in options if item.lower() == expected]
+                    matches = [wire for label, wire in options if label.lower() == expected]
                     if len(matches) != 1:
                         raise InspectionBlocked("unsupported_portal")
                     wire = matches[0]
@@ -264,8 +326,17 @@ class LiveApplications:
             try:
                 self._guard(application, command.expected_version, command.expected_link)
                 source, fields = self._snapshot(application, command)
+                native = self.native_rules.get(command.expected_link)
+                if native:
+                    def permit():
+                        self._guard(application, command.expected_version, command.expected_link)
+
+                    current, policies = await asyncio.to_thread(fetch_application, command.expected_link, permit, with_policy=True)
+                    require_native_policy(current, policies, command.expected_link, native.action or command.expected_link)
+                    if not self.browser.rendered_source and current != source:
+                        raise TemplateError(409, "The portal form changed. Start a fresh inspection and review.")
                 plan = await asyncio.to_thread(self._plan, application, command, source, fields)
-            except (InspectionBlocked, etree.Error):
+            except (InspectionBlocked, etree.Error, OSError, http.client.HTTPException):
                 self._manual(application)
                 return {"status": "manual_intervention"}
             if not self.browser.preview or self.browser.live_fields is not fields or self.browser.preview[4] != source:
@@ -278,9 +349,12 @@ class LiveApplications:
                                       source_hash=sha256(source).hexdigest(), payload_hash=signature.hex(),
                                       fields=fields, answer_hash=answer_hash.hex(),
                                       document_hashes={key: value.hex() for key, value in doc_hashes.items()},
-                                      items=display, unresolved=unresolved)
+                                      items=display, unresolved=unresolved,
+                                      native=self.native_rules.get(command.expected_link), dynamic=self.browser.rendered_source)
             self.review = (identifier, application, session, self.browser.preview, payload, monotonic() + 180)
-            return {"status": "review", "review_id": str(identifier), "destination": command.expected_link,
+            return {"status": "review", "review_id": str(identifier),
+                    "destination": (payload.native.action if payload.native else None) or command.expected_link,
+                    "requires_transfer": bool(payload.native),
                     "items": display, "unresolved": unresolved, "can_submit": bool(display) and not any(item["required"] for item in unresolved)}
 
     def _reservation_keys(self, db, application, command):
@@ -342,6 +416,8 @@ class LiveApplications:
         async with self.lock:
             review = self.reviewed_payload(application, command.review_id)
             payload = review[4]
+            if payload.native and not command.transfer:
+                raise TemplateError(403, "Explicitly authorize transfer to the employer.")
             if (command.expected_version, command.expected_link) != (payload.expected_version, payload.expected_link):
                 raise TemplateError(409, "The submission target changed.")
             self.review = None
@@ -368,8 +444,17 @@ class LiveApplications:
                 if cancel.is_set() or stopped():
                     raise DispatchDeferred(409, "Application dispatch was paused.")
                 self._guard(application, version, url)
+                if self.native_rules.get(url) != payload.native:
+                    raise InspectionBlocked("stale_review")
 
-            fresh = await asyncio.to_thread(fetch_application, url, guard)
+            action = (payload.native.action or url) if payload.native else None
+            if payload.dynamic:
+                fresh = await render_public_form(url, guard, action=action)
+            elif action:
+                fresh, policies = await asyncio.to_thread(fetch_application, url, guard, with_policy=True)
+                require_native_policy(fresh, policies, url, action)
+            else:
+                fresh = await asyncio.to_thread(fetch_application, url, guard)
             if sha256(fresh).hexdigest() != payload.source_hash:
                 raise TemplateError(409, "The portal form changed. Start a fresh inspection and review.")
             signature, answers, documents, display, unresolved = await asyncio.to_thread(
@@ -391,8 +476,12 @@ class LiveApplications:
                 guard()
                 dispatched.set()
 
-            response = await asyncio.to_thread(post_portal, url, body, content_type, request_id, permit)
-            final_status, receipt = outcome(response, request_id)
+            if payload.native:
+                response = await asyncio.to_thread(post_native, payload.native.action or url, body, content_type, request_id, permit)
+                final_status, receipt = native_outcome(response, payload.native)
+            else:
+                response = await asyncio.to_thread(post_portal, url, body, content_type, request_id, permit)
+                final_status, receipt = outcome(response, request_id)
         except asyncio.CancelledError:
             cancel.set()
             final_status = "uncertain" if dispatched.is_set() else "failed"

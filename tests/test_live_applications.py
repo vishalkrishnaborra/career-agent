@@ -32,6 +32,14 @@ FORM = b"""<main><form data-friday-application="1" method="post" enctype="multip
 </details><button>Apply</button></section></form></main>"""
 
 
+def get_form(path):
+    return FORM
+
+
+def native_response(path):
+    return None
+
+
 @pytest.fixture
 def portal(tmp_path, monkeypatch):
     import json
@@ -53,7 +61,7 @@ def portal(tmp_path, monkeypatch):
             if self.path == "/robots.txt":
                 self.reply(200, "text/plain", b"User-agent: *\nDisallow:")
             else:
-                self.reply(200, "text/html", FORM)
+                self.reply(200, "text/html", get_form(self.path))
 
         def do_POST(self):
             request_id = self.headers["Idempotency-Key"]
@@ -61,6 +69,9 @@ def portal(tmp_path, monkeypatch):
             body = self.rfile.read(int(self.headers["Content-Length"]))
             records.append((self.path, request_id, BytesParser(policy=policy.default).parsebytes(
                 b"Content-Type: " + parts + b"\r\n\r\n" + body)))
+            if response := native_response(self.path):
+                self.reply(*response)
+                return
             if self.path.endswith("/uncertain"):
                 self.reply(200, "text/html", b"<h1>Thank you</h1>")
                 return

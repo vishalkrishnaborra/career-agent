@@ -29,6 +29,7 @@ class BatchSelection(TemplateModel):
 class BatchApproval(TemplateModel):
     items: list[BatchSelection] = Field(min_length=1, max_length=MAX_ITEMS)
     authorize: StrictBool
+    transfer: StrictBool = False
 
 
 class BatchScope(TemplateModel):
@@ -126,7 +127,8 @@ class ApplicationBatches:
                 "application_link": detail["application_link"],
                 "platform": platform, "coverage": coverage,
                 "documents": documents, "concerns": detail["concerns"], "questions": detail["questions"],
-                "review": {"destination": scope.reviewed.expected_link, "items": scope.reviewed.items,
+                "review": {"destination": (scope.reviewed.native.action if scope.reviewed.native else None) or scope.reviewed.expected_link,
+                           "requires_transfer": bool(scope.reviewed.native), "items": scope.reviewed.items,
                            "unresolved": scope.reviewed.unresolved} if scope else None}
 
     def add(self, batch, command):
@@ -172,6 +174,8 @@ class ApplicationBatches:
                 if row["status"] != "pending_review" or row["revision"] != item.revision:
                     raise TemplateError(409, "A selected review changed. Reload and review it again.")
                 scope = self._scope(db, batch, row)
+                if scope.reviewed.native and not command.transfer:
+                    raise TemplateError(403, "Explicitly authorize transfer for the selected employer forms.")
                 self.applications._application(db, item.application_id, scope.reviewed.expected_version)
                 scope.authorized = True
                 revision = row["revision"] + 1

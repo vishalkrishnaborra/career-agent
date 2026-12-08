@@ -44,7 +44,7 @@ type BrowserInspection = {
 };
 type Execution = { status: string; receipt?: string | null };
 type LiveReview = {
-  status: string; review_id?: string; destination?: string; can_submit?: boolean;
+  status: string; review_id?: string; destination?: string; can_submit?: boolean; requires_transfer?: boolean;
   items?: { label: string; value?: string | boolean; file?: string; sha256?: string }[];
   unresolved?: { label: string; required: boolean }[];
 };
@@ -74,6 +74,7 @@ const browserStatus: Record<string, string> = {
   manual_navigation: "Site requested navigation", manual_only: "Site requires manual browsing",
   restricted_network: "The address is outside the allowed network scope", unavailable: "Page unavailable",
   policy_blocked: "Supervisor stopped inspection", browser_unavailable: "Chromium preview unavailable",
+  dynamic_not_permitted: "Dynamic inspection is outside the configured site scope",
   failed: "Inspection failed", listing_changed: "The application link changed",
 };
 const browserActive = (inspection: BrowserInspection | null) =>
@@ -111,9 +112,11 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
   const [workflowId, setWorkflowId] = useState("");
   const [inspection, setInspection] = useState<BrowserInspection | null>(null);
   const [sitePermitted, setSitePermitted] = useState(false);
+  const [dynamicInspection, setDynamicInspection] = useState(false);
   const [handoffAuthorized, setHandoffAuthorized] = useState(false);
   const [livePermitted, setLivePermitted] = useState(false);
   const [liveAuthorized, setLiveAuthorized] = useState(false);
+  const [transferAuthorized, setTransferAuthorized] = useState(false);
   const [liveReview, setLiveReview] = useState<LiveReview | null>(null);
   const [execution, setExecution] = useState<Execution | null>(null);
   const [dispatching, setDispatching] = useState(false);
@@ -186,7 +189,10 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
       setLivePermitted(false);
       setExecution(await request<Execution | null>("/" + identifier + "/execution"));
     }
-    if (detail?.id !== identifier || detail.application_link !== next.application_link) setSitePermitted(false);
+    if (detail?.id !== identifier || detail.application_link !== next.application_link) {
+      setSitePermitted(false);
+      setDynamicInspection(false);
+    }
     setDetail(next);
     setQuestion(null);
     if (detail?.id !== identifier) setWorkflowId("");
@@ -200,6 +206,7 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
     setHandoffAuthorized(false);
     setLiveReview(null);
     setLiveAuthorized(false);
+    setTransferAuthorized(false);
   }
 
   async function submitLive(application: Application, review: LiveReview) {
@@ -208,7 +215,7 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
     try {
       setExecution(await request<Execution>("/" + application.id + "/execution", "POST", {
         review_id: review.review_id, expected_version: application.version,
-        expected_link: application.application_link, authorize: liveAuthorized,
+        expected_link: application.application_link, authorize: liveAuthorized, transfer: transferAuthorized,
       }));
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Refresh submission status before taking further action.");
@@ -217,6 +224,7 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
       setDispatching(false);
       setLiveReview(null);
       setLiveAuthorized(false);
+      setTransferAuthorized(false);
     }
   }
 
@@ -395,11 +403,17 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
               onChange={(event) => setSitePermitted(event.target.checked)} />
             I confirmed that the employer and platform allow automated read-only inspection.
           </label>
+          <label className="profile-check">
+            <input type="checkbox" disabled={!sitePermitted} checked={dynamicInspection}
+              onChange={(event) => setDynamicInspection(event.target.checked)} />
+            Inspect script-rendered fields on a configured site
+          </label>
           <div className="flex flex-wrap gap-2">
             <button className={button} type="button" disabled={busy || !detail.application_link || !sitePermitted || browserActive(inspection)}
               onClick={() => void act(async () => {
                 setInspection(await request<BrowserInspection>(path + "/browser", "POST", {
                   expected_version: detail.version, permitted: sitePermitted, expected_link: detail.application_link,
+                  dynamic: dynamicInspection,
                 }));
                 setSitePermitted(false);
               })}>Start browser inspection</button>
@@ -467,6 +481,7 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
             <button className={button} type="button" disabled={busy || !livePermitted}
               onClick={() => void act(async () => {
                 setLiveAuthorized(false);
+                setTransferAuthorized(false);
                 const review = await request<LiveReview>(path + "/execution/review", "POST", {
                   expected_version: detail.version, expected_link: detail.application_link, permitted: livePermitted,
                 });
@@ -481,12 +496,19 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
                 {item.sha256 && <div className="text-xs">SHA-256 {item.sha256}</div>}</li>)}</ul>
             {liveReview.unresolved?.map((item, index) => <p key={index}><bdi>{item.label}</bdi>
               {item.required ? " · Required and unresolved" : " · Optional and omitted"}</p>)}
+            {liveReview.requires_transfer && <label className="profile-check">
+              <input type="checkbox" checked={transferAuthorized} disabled={!liveReview.can_submit}
+                onChange={(event) => setTransferAuthorized(event.target.checked)} />
+              I authorize transfer of the reviewed answers and attachments to this destination.
+            </label>}
             <label className="profile-check">
               <input type="checkbox" checked={liveAuthorized} disabled={!liveReview.can_submit}
                 onChange={(event) => setLiveAuthorized(event.target.checked)} />
-              I authorize sending these exact answers and documents and submitting this application.
+              {liveReview.requires_transfer ? "I authorize submitting this exact application."
+                : "I authorize sending these exact answers and documents and submitting this application."}
             </label>
-            <button className={button} type="button" disabled={busy || !liveAuthorized || !liveReview.can_submit}
+            <button className={button} type="button" disabled={busy || !liveAuthorized || !liveReview.can_submit ||
+              (liveReview.requires_transfer && !transferAuthorized)}
               onClick={() => void submitLive(detail, liveReview)}>Submit authorized application</button>
           </div>}
           {(dispatching || liveReview) && <button className={button} type="button" onClick={() => void act(async () => {

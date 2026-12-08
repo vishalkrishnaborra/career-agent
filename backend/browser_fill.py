@@ -19,9 +19,13 @@ _COMPONENTS = {
     "address": {"residential address": "address_line1", "street address": "address_line1"},
     "education": {"school": "university", "university": "university", "degree": "degree", "graduation date": "graduation_date"},
     "experience": {"employer": "organization"},
-    "links": {"linkedin": "linkedin", "linkedin profile": "linkedin", "github": "github", "portfolio": "portfolio"},
+    "links": {"linkedin": "linkedin", "linkedin profile": "linkedin", "linkedin url": "linkedin",
+              "github": "github", "github link": "github", "github url": "github",
+              "portfolio": "portfolio", "portfolio url": "portfolio"},
 }
-_DOCUMENTS = {"resume": "resume", "résumé": "resume", "cv": "resume", "cover letter": "letter"}
+_DOCUMENTS = {"resume": "resume", "résumé": "resume", "cv": "resume", "resume/cv": "resume",
+              "resume / cv": "resume", "upload resume": "resume", "attach resume": "resume",
+              "cover letter": "letter", "upload cover letter": "letter"}
 
 
 def _label(value):

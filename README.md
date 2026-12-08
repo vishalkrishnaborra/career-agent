@@ -205,6 +205,28 @@ Set `FRIDAY_APPLICATION_DAILY_LIMIT` to 1–100 attempts per UTC day (default 10
 | Ashby | Assisted on supported hosted forms. API submission requires credentials with `candidatesWrite`. [Ashby submission API](https://developers.ashbyhq.com/reference/applicationformsubmit) |
 | Restricted, gated, or unsupported employer workflows | Manual handoff |
 
+### Ordinary employer forms
+
+Applicant-side browser access and employer-side API write permissions are separate. An ordinary applicant does not need an employer API key to complete a public form. Public visibility also does not establish permission for automated submission.
+
+For explicitly permitted sites, `FRIDAY_BROWSER_DISCOVERY_ORIGINS` accepts exact HTTPS origins. Choose **Inspect script-rendered fields on a configured site** when a public form uses inline JavaScript. Chromium runs those scripts without applicant data, cookies, external resources, or network access. The offline preview can review finite ARIA choices and already-loaded tab panels. External scripts, API-backed widgets, and steps that require a live network transition remain assisted.
+
+After confirming permission and the actual submission behavior, configure an ordinary multipart HTML form by its exact application URL in `FRIDAY_NATIVE_APPLICATIONS`. This setting describes the site's existing action and success marker. It does not require site changes. Omit `action` when the form submits to its own page.
+
+```json
+{
+  "https://careers.example.com/jobs/sample/apply": {
+    "action": "https://careers.example.com/jobs/sample/submit",
+    "confirmation_id": "application-confirmation",
+    "confirmation_text": "Your application was received."
+  }
+}
+```
+
+The action must be on the same origin. FRIDAY checks the exact page, approved PDFs, confirmed answers, robots rules, and form-action policy. The dashboard requires explicit transfer authorization and separate submission authorization, including for batch items. The backend sends a single pinned HTTPS multipart request. It treats only the configured HTML confirmation as success. Redirects, missing markers, and ambiguous outcomes remain uncertain and cannot be retried. Forms requiring credentials, hidden state or CSRF handling, consent, or custom submission behavior use manual handoff.
+
+Read-only inspection found native fields and a file input on the sampled Greenhouse application, plus custom choice and upload controls in the public form. The Lever demo exposed native resume and contact fields alongside scripted location and resume parsing. The sampled Ashby application delivered a JavaScript shell without native form fields, and its posting included a privacy acknowledgement. These observations describe individual pages and confer no submission permission. [Greenhouse sample](https://job-boards.greenhouse.io/ncinoinc/jobs/4402387009) · [Lever demo](https://jobs.lever.co/leverdemo31341/1e54d1b5-9cf5-47fa-b9d0-8ff9202f68a8/apply) · [Ashby sample](https://jobs.ashbyhq.com/notion/a31cd66b-1729-4ba9-9fb7-bf9099ed01e6)
+
 For a Windows backend with an existing Windows Docker client backed by a Linux engine, use the same local pipe that FRIDAY uses:
 
 ```powershell
