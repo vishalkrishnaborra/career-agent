@@ -184,7 +184,16 @@ def test_application_agent_attaches_only_current_approved_documents(tmp_path):
             assert prepared["prepared"] and prepared["version"] == 2
             assert all(item["status"] == "approved" for item in prepared["documents"].values())
             assert not prepared["ready"] and prepared["unanswered"] > 0
+            service = app.state.workflows.applications
+            for kind, route in (("resume", "approved-documents"), ("letter", "approved-cover-letters")):
+                scope = prepared["documents"][kind]["scope"]
+                status, pdf = service.browser_document(record["id"], 2, kind)
+                expected = await client.get(f"/api/tailoring/{route}/{job['id']}/{scope['draft_id']}/"
+                                            f"{scope['version']}/{scope['render_id']}")
+                assert expected.is_success
+                assert status == "approved" and pdf == expected.content and pdf.startswith(b"%PDF")
             await send(client, draft_path + "/letter/regenerate", {"expected_version": 1})
+            assert service.browser_document(record["id"], 2, "letter") == ("outdated", None)
             refreshed = await send(client, path, method="GET")
             assert refreshed["documents"]["letter"]["status"] == "outdated"
             await send(client, path + "/documents", {"expected_version": 2, "letter": letter}, method="PUT", expected=409)

@@ -165,6 +165,10 @@ In **Applications**, open a record and check its displayed link. Confirm the emp
 
 The service checks robots rules and retrieves only the selected public document. The preview has scripts and network access disabled. JavaScript-only, embedded, gated, redirected, or unsupported forms require manual browsing. Multi-step detection covers markers on the current document. The preview closes after five minutes. Reopen the record to see the latest persisted status after a restart. Interruptions require a fresh inspection and report details are held in memory. No answers or documents are transferred to the site.
 
+Select **Prepare filled local preview** to populate supported controls with confirmed values and attach the exact approved PDFs. Review the visible Chromium window and the dashboard's unresolved list. Numbered sections already present in the same form can be revealed locally. Use **Refresh filled local preview** after changing any answer or approval. Locking Applications or changing records closes the active preview.
+
+For an assisted handoff, review the destination and authorize use of the prepared answers and attachments. FRIDAY rechecks them and opens the employer page in a separate tab. Complete any entries or uploads yourself using the approved PDF downloads as needed. The automated preview has no connection to the employer form and cannot submit it.
+
 For a Windows backend with an existing Windows Docker client backed by a Linux engine, use the same local pipe that FRIDAY uses:
 
 ```powershell

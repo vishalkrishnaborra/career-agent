@@ -91,6 +91,13 @@ The roadmap gives direction only; milestone-specific instructions and architect 
 - Consult the existing vault and answer bank locally and expose only field mappings and availability. Keep records, question answers, and document approvals unchanged during inspection. Persist redacted session status, and resume interrupted work only on a fresh user request.
 - Manual takeover opens the original link in the user's browser after ending the isolated session. Session data and private profile data stay local. Answer entry, uploads, agreements, and submission require separate milestones.
 
+### M5.3 filling and attachment review
+
+- Fill confirmed, unambiguous personal and professional details and current contextual answers in the isolated preview. Validate native controls and show unresolved questions, ambiguous options, and unsupported steps together.
+- Attach only the exact current approved PDF for the selected job and career profile. Resolve each approved document again at attachment time and keep its bytes separate from logs and persisted browser status.
+- Reveal locally available numbered sections without invoking employer page actions. Never run untrusted form scripts alongside private data or automate agreement acceptance or submission.
+- Before assisted handoff, confirm the reviewed scope explicitly and recheck the selected link, staged answers, and PDF approvals. Use manual entry and upload in the separate employer tab where remote behavior cannot be verified. Approved local PDF downloads use the existing protected document endpoints.
+
 ## Operational limitations
 
 - BYOK does not remove provider quotas or availability limits.

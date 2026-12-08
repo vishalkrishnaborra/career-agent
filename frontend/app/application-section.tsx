@@ -34,9 +34,11 @@ type Workspace = { applications: Entry[]; careers: Career[]; jobs: Job[]; fields
 type Editor = { id?: string; version?: number; question: string; answer: string; scope: Scope; evidence: string; valid: string };
 type BrowserInspection = {
   id: string; application_id: string; status: string;
-  report: { platform: string; multi_step: boolean; fields: {
+  report: { platform: string; multi_step: boolean; step_count: number;
+    completion?: { filled: number; unresolved: number[]; required_unresolved: number; remaining_steps: boolean };
+    fields: {
     label: string; context: string; type: string; required: boolean; mapping: string;
-    standard: string | null; availability: string;
+    standard: string | null; availability: string; fill_status?: string;
   }[] } | null;
 };
 
@@ -57,6 +59,7 @@ const labels: Record<string, string> = {
 const label = (key: string) => labels[key] ?? key;
 const browserStatus: Record<string, string> = {
   starting: "Starting", inspecting: "Inspecting the selected page", preview: "Read-only preview open",
+  filled_preview: "Filled local preview open",
   closed: "Preview closed", interrupted: "Interrupted. Start another inspection to retry.",
   cancelled: "Cancelled", manual: "Handed off to your browser", timed_out: "Session timed out",
   captcha: "CAPTCHA detected", mfa: "Verification required", login: "Sign-in required",
@@ -67,7 +70,13 @@ const browserStatus: Record<string, string> = {
   failed: "Inspection failed", listing_changed: "The application link changed",
 };
 const browserActive = (inspection: BrowserInspection | null) =>
-  !!inspection && ["starting", "inspecting", "preview"].includes(inspection.status);
+  !!inspection && ["starting", "inspecting", "preview", "filled_preview"].includes(inspection.status);
+const fillLabels: Record<string, string> = {
+  filled: "Filled locally", attached: "Exact approved PDF attached locally",
+  validation_required: "Check the field format or options", document_missing: "Select an approved PDF",
+  document_outdated: "The selected PDF needs current approval", unsupported_file: "This field does not accept a PDF",
+  field_error: "The control needs manual attention",
+};
 const title = (item: Pick<Job, "title" | "company">) => [item.title ?? "Untitled listing", item.company].filter(Boolean).join(" · ");
 const field = (form: FormData, name: string) => String(form.get(name) ?? "").trim();
 
@@ -95,6 +104,7 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
   const [workflowId, setWorkflowId] = useState("");
   const [inspection, setInspection] = useState<BrowserInspection | null>(null);
   const [sitePermitted, setSitePermitted] = useState(false);
+  const [handoffAuthorized, setHandoffAuthorized] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const runKey = useRef<{ scope: string; id: string } | null>(null);
@@ -154,14 +164,24 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
   }
 
   async function open(identifier: string) {
+    if (detail?.id !== identifier) await closeInspection();
     const next = await request<Application>("/" + identifier + "?options=true");
     if (detail?.id !== identifier) {
       setInspection(null);
+      setHandoffAuthorized(false);
     }
     if (detail?.id !== identifier || detail.application_link !== next.application_link) setSitePermitted(false);
     setDetail(next);
     setQuestion(null);
     if (detail?.id !== identifier) setWorkflowId("");
+  }
+
+  async function closeInspection() {
+    if (inspection && browserActive(inspection)) {
+      await request("/" + inspection.application_id + "/browser/" + inspection.id, "DELETE");
+    }
+    setInspection(null);
+    setHandoffAuthorized(false);
   }
 
   async function handoff(application: Application) {
@@ -171,6 +191,7 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
     try {
       const result = await request<{ url: string }>("/" + application.id + "/browser/manual", "POST", {
         expected_version: application.version, expected_link: application.application_link,
+        authorized: handoffAuthorized,
       });
       const link = new URL(result.url);
       if (link.protocol !== "https:" || link.username || link.password) throw new Error("Invalid application link.");
@@ -180,10 +201,28 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
       tab.document.body.append(anchor);
       anchor.click();
       setInspection(await request<BrowserInspection | null>("/" + application.id + "/browser"));
+      setHandoffAuthorized(false);
     } catch (error) {
       tab.close();
       throw error;
     }
+  }
+
+  async function downloadApproved(application: Application, kind: "resume" | "letter", scope: Render) {
+    const route = kind === "resume" ? "approved-documents" : "approved-cover-letters";
+    const response = await fetch(backendUrl + "/api/tailoring/" + route + "/" + application.job_id + "/" +
+      scope.draft_id + "/" + scope.version + "/" + scope.render_id, {
+      headers: { Authorization: "Bearer " + token.trim() }, cache: "no-store",
+    });
+    if (!response.ok || !response.headers.get("Content-Type")?.startsWith("application/pdf")) {
+      throw new Error("The approved PDF is unavailable. Refresh readiness and review the document.");
+    }
+    const url = URL.createObjectURL(await response.blob());
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = kind === "resume" ? "resume.pdf" : "cover-letter.pdf";
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   async function mutate(path: string, method: string, body: object) {
@@ -271,7 +310,8 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
       <label className="block max-w-xl">Application record
         <select className={input} value={detail?.id ?? ""} disabled={busy} onChange={(event) => {
           const id = event.target.value;
-          if (id) void act(() => open(id)); else setDetail(null);
+          if (id) void act(() => open(id));
+          else void act(async () => { await closeInspection(); setDetail(null); });
         }}>
           <option value="">Choose a record</option>
           {detail && !workspace.applications.some((item) => item.id === detail.id) && <option value={detail.id}>{title(detail)}</option>}
@@ -327,17 +367,44 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
               onClick={() => void act(async () => {
                 setInspection(await request<BrowserInspection>(path + "/browser/" + inspection.id, "DELETE"));
               })}>Cancel inspection</button>}
-            <button className={button} type="button" disabled={busy || !detail.application_link}
+            {(inspection?.status === "preview" || inspection?.status === "filled_preview") && <button className={button} type="button" disabled={busy || !detail.application_link}
+              onClick={() => void act(async () => {
+                setHandoffAuthorized(false);
+                setInspection(await request<BrowserInspection>(path + "/browser/" + inspection.id + "/fill", "POST", {
+                  expected_version: detail.version, expected_link: detail.application_link,
+                }));
+              })}>{inspection.status === "filled_preview" ? "Refresh filled local preview" : "Prepare filled local preview"}</button>}
+            <button className={button} type="button" disabled={busy || !detail.application_link ||
+              (inspection?.status === "filled_preview" && !handoffAuthorized)}
               onClick={() => void act(() => handoff(detail))}>Take over in my browser</button>
           </div>
+          {inspection?.status === "filled_preview" && <label className="profile-check">
+            <input type="checkbox" checked={handoffAuthorized} onChange={(event) => setHandoffAuthorized(event.target.checked)} />
+            I authorize assisted use of the reviewed answers and attachments at this destination.
+          </label>}
           {inspection && <p role="status">{browserStatus[inspection.status] ?? "Inspection status unavailable"}</p>}
           {inspection?.report && <details open>
             <summary>{inspection.report.platform} form · {inspection.report.fields.length} recognized fields</summary>
-            {inspection.report.multi_step && <p>Multiple steps detected. Review additional steps manually.</p>}
+            {inspection.report.step_count > 0
+              ? <p>{inspection.report.step_count} steps available in the local preview.</p>
+              : inspection.report.multi_step && <p>Multiple steps detected. Review additional steps manually.</p>}
+            {inspection.report.completion && <div className="space-y-2">
+              <p>{inspection.report.completion.filled} fields prepared locally · {inspection.report.completion.required_unresolved} required fields unresolved</p>
+              <p>Review answers and attachments in the Chromium preview. Any transfer to the employer requires your action in the separate browser tab.</p>
+              {inspection.report.completion.unresolved.length > 0 && <div>
+                <h5 className="font-medium">Needs your review</h5>
+                <ul className="list-disc pl-5 break-words">{inspection.report.completion.unresolved.map((index) => {
+                  const item = inspection.report!.fields[index];
+                  return <li key={index}><bdi>{item.label || "Unlabelled field"}</bdi>{" · "}
+                    {fillLabels[item.fill_status ?? ""] ?? label(item.fill_status ?? item.availability)}</li>;
+                })}</ul>
+              </div>}
+            </div>}
             <ul className="list-disc pl-5 break-words">{inspection.report.fields.map((item, index) => <li key={index}>
               <bdi>{item.label || "Unlabelled field"}</bdi>{item.context && item.context !== item.label && <> · <bdi>{item.context}</bdi></>}
               {" · "}{item.type}{item.required ? " · Required" : ""}{" · "}
-              {item.standard ? workspace.fields[item.standard] : item.mapping}{" · "}{label(item.availability)}
+              {item.standard ? workspace.fields[item.standard] : item.mapping}{" · "}
+              {fillLabels[item.fill_status ?? ""] ?? label(item.fill_status ?? item.availability)}
             </li>)}</ul>
           </details>}
         </section>
@@ -390,6 +457,14 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
             </label>;
           })}</div>
           <button className={button} type="submit" disabled={busy}>Save document selection</button>
+          {(["resume", "letter"] as const).map((kind) => {
+            const { scope, status } = detail.documents[kind];
+            return scope && status === "approved" && <button key={kind}
+              className={button + " ml-2"} type="button" disabled={busy}
+              onClick={() => void act(() => downloadApproved(detail, kind, scope))}>
+              {kind === "resume" ? "Download approved resume" : "Download approved cover letter"}
+            </button>;
+          })}
         </form>
         <div className="space-y-2">
           <h4 className="font-medium">Application questions</h4>
@@ -497,11 +572,12 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
           </div>)}
         </div>}
       </div>
-      <button className={button} type="button" disabled={busy} onClick={() => {
+      <button className={button} type="button" disabled={busy} onClick={() => void act(async () => {
+        await closeInspection();
         setWorkspace(null); setToken(""); setDetail(null); setQueue(null); setAnswers(null);
         setEditor(blank); setHistory(null); setQuestion(null); setMessage(""); setWorkflowId("");
         runKey.current = null;
-      }}>Lock applications</button>
+      })}>Lock applications</button>
     </div>}
     <p className="profile-message mt-3" role="status">{busy ? "Working…" : message}</p>
   </section>;

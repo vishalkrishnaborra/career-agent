@@ -3,11 +3,13 @@
 import asyncio
 import http.client
 import ipaddress
+import json
 import re
 import shutil
 import socket
 import ssl
 from datetime import UTC, datetime
+from hashlib import sha256
 from threading import Timer
 from time import monotonic
 from urllib.parse import urlsplit
@@ -20,9 +22,11 @@ from pydantic import Field, StrictBool
 
 from backend.application_answers import manual_question
 from backend.applications import application_link
+from backend.browser_fill import fill_preview
 from backend.execution import AuditEvent
 from backend.job_models import safe_job_url
 from backend.resume_templates import TemplateError, VersionGuard
+from backend.vault import VaultError
 
 AGENT = "FRIDAY-Form-Inspection"
 LIMIT = 2_000_000
@@ -35,10 +39,10 @@ PLATFORMS = {
     "jobs.ashbyhq.com": ("ashby", "[data-testid=application-form]"),
 }
 TAGS = frozenset(("main section article header div span p h1 h2 h3 h4 ul ol li form label input select option "
-                  "optgroup textarea fieldset legend button progress table thead tbody tr th td strong em br").split())
+                  "optgroup textarea fieldset legend button progress table thead tbody tr th td strong em br details summary").split())
 ATTRS = frozenset(("id class for name role type placeholder autocomplete required disabled hidden inert multiple "
                    "aria-label aria-labelledby aria-describedby aria-required aria-hidden aria-disabled aria-valuemax "
-                   "data-testid data-step").split())
+                   "data-testid data-step readonly accept maxlength minlength min max step").split())
 CONTROLS = ("input,select,textarea,[role=textbox],[role=combobox],[role=listbox],"
             "[role=radio],[role=checkbox]")
 
@@ -49,6 +53,10 @@ class BrowserTarget(VersionGuard):
 
 class BrowserStart(BrowserTarget):
     permitted: StrictBool
+
+
+class BrowserHandoff(BrowserTarget):
+    authorized: StrictBool = False
 
 
 class InspectionBlocked(Exception):
@@ -152,11 +160,14 @@ def snapshot(source):
         if node.tag not in TAGS and node is not body:
             node.drop_tag()
             continue
+        custom_validation = "pattern" in node.attrib
         for attr in list(node.attrib):
             if attr not in ATTRS:
                 if attr == "style" and re.search(r"(?:display\s*:\s*none|visibility\s*:\s*hidden)", node.attrib[attr], re.I):
                     node.set("hidden", "")
                 del node.attrib[attr]
+        if custom_validation:
+            node.set("data-friday-pattern", "")
         if node.tag == "textarea":
             for child in list(node):
                 node.remove(child)
@@ -179,7 +190,7 @@ async def inspect_fields(page, selector):
         }
         const grouped = new Map()
         const fields = []
-        for (const node of nodes.slice(0, 300)) {
+        for (const [index, node] of nodes.slice(0, 300).entries()) {
             if (!visible(node) || node.matches(':disabled,[aria-disabled=true]') || (scope && !scope.contains(node))) continue
             const role = node.getAttribute('role')
             const type = ['textbox','combobox','listbox','radio','checkbox'].includes(role)
@@ -197,13 +208,21 @@ async def inspect_fields(page, selector):
                   labelText(node.parentElement.querySelector(':scope > label')) ||
                   node.placeholder || node.name)
             const required = node.required || node.getAttribute('aria-required') === 'true' || /\*$/.test(label)
+            node.setAttribute('data-friday-control', String(index))
             const item = {label: (type === 'radio' && context) || label, context, type, required,
-                          autocomplete: node.getAttribute('autocomplete') || ''}
+                          control: index, explicit: Boolean(named || node.getAttribute('aria-label') || labels || context),
+                          custom_validation: node.hasAttribute('data-friday-pattern'),
+                          autocomplete: node.getAttribute('autocomplete') || '', members: [{index, label}]}
             const groupKey = node.name && group && type === 'radio' && context ? node.name : null
             if (groupKey) {
                 if (!grouped.has(group)) grouped.set(group, new Map())
                 const radios = grouped.get(group)
-                if (radios.has(groupKey)) { radios.get(groupKey).required ||= required; continue }
+                if (radios.has(groupKey)) {
+                    const prior = radios.get(groupKey)
+                    prior.required ||= required
+                    prior.members.push({index, label})
+                    continue
+                }
                 radios.set(groupKey, item)
             }
             fields.push(item)
@@ -248,7 +267,7 @@ def map_field(field):
     return "screening", None
 
 
-async def recognize(page, url, source):
+async def recognize(page, url, source, *, reveal_steps=False):
     content = snapshot(source)
     await page.set_content("<!doctype html><meta charset=utf-8><meta http-equiv=Content-Security-Policy "
                            """content="default-src 'none'; form-action 'none'; base-uri 'none'">"""
@@ -267,11 +286,27 @@ async def recognize(page, url, source):
         raise InspectionBlocked("mfa")
     if await page.locator("input[type=password]:visible").count():
         raise InspectionBlocked("login")
+    step_count = 0
+    if reveal_steps:
+        await page.locator("form details").evaluate_all(
+            "nodes => { for (const node of nodes.slice(0, 10)) if (!node.hidden) node.open = true }")
+        step_count = await page.locator("form [data-step]").evaluate_all(r"""nodes => {
+            const steps = nodes.filter(node => /^\d{1,2}$/.test(node.dataset.step))
+            const keys = steps.map(node => Number(node.dataset.step)).sort((a,b) => a-b)
+            if (keys.length < 2 || keys.length > 10 || !keys.every((key, i) => key === i+1) ||
+                !steps.every(node => node.closest('form') === steps[0].closest('form'))) return 0
+            for (const node of steps) {
+                node.hidden = false
+                node.removeAttribute('aria-hidden')
+                node.prepend(Object.assign(document.createElement('h2'), {textContent: 'Step ' + node.dataset.step}))
+            }
+            return steps.length
+        }""")
     platform, selector = PLATFORMS.get(urlsplit(url).hostname, ("generic", ""))
     fields, steps = await inspect_fields(page, selector)
     if not fields:
         raise InspectionBlocked("unsupported")
-    return {"platform": platform, "multi_step": steps, "fields": fields}
+    return {"platform": platform, "multi_step": steps, "fields": fields, "step_count": step_count}
 
 
 class BrowserSessions:
@@ -281,6 +316,9 @@ class BrowserSessions:
         self.task = None
         self.current = None
         self.report = None
+        self.preview = None
+        self.fill_scope = None
+        self.fill_lock = asyncio.Lock()
 
     def permitted(self):
         policy, stopped = self.supervisor.policy()
@@ -290,7 +328,7 @@ class BrowserSessions:
     def recover(self):
         with self.applications._db(write=True) as db:
             db.execute("UPDATE browser_inspections SET status='interrupted', updated=? "
-                       "WHERE status IN ('starting','inspecting','preview')", (self._now(),))
+                       "WHERE status IN ('starting','inspecting','preview','filled_preview')", (self._now(),))
 
     @staticmethod
     def _now():
@@ -308,6 +346,75 @@ class BrowserSessions:
         if not row:
             return None
         return {**dict(row), "report": self.report if row["id"] == self.current else None}
+
+    def _check_target(self, application, version, url):
+        self.permitted()
+        with self.applications._db() as db:
+            if self._target(db, application, version) != url:
+                raise InspectionBlocked("listing_changed")
+
+    @staticmethod
+    def _public_report(report):
+        internal = {"control", "members", "autocomplete", "explicit", "document_kind", "custom_validation"}
+        return {**report, "fields": [{key: value for key, value in field.items() if key not in internal}
+                                    for field in report["fields"]]}
+
+    async def fill(self, application, session, command):
+        async with self.fill_lock:
+            if not self.preview or self.current != str(session):
+                raise TemplateError(409, "Start a current browser inspection before preparing the filled preview.")
+            owner, version, url, previous_page, source = self.preview
+            if (owner, version, url) != (application, command.expected_version, command.expected_link):
+                raise TemplateError(409, "The browser inspection no longer matches the selected application.")
+            page = None
+            try:
+                async with asyncio.timeout(20):
+                    self._check_target(application, version, url)
+                    page = await previous_page.context.new_page()
+                    report = await recognize(page, url, source, reveal_steps=True)
+                    for field in report["fields"]:
+                        field["mapping"], field["standard"] = map_field(field)
+                    values = await asyncio.to_thread(self.applications.map_browser_fields, application, version,
+                                                     report["fields"], resolve_values=True)
+                    self._check_target(application, version, url)
+                    documents = {}
+
+                    async def document(kind):
+                        self._check_target(application, version, url)
+                        status, data = await asyncio.to_thread(self.applications.browser_document, application, version, kind)
+                        self._check_target(application, version, url)
+                        if data:
+                            documents[kind] = sha256(data).digest()
+                        return status, data
+
+                    await fill_preview(page, report, values, document)
+                    self._check_target(application, version, url)
+                    if not self.preview or self.current != str(session):
+                        raise InspectionBlocked("listing_changed")
+                    self.preview = (application, version, url, page, source)
+                    await previous_page.close()
+                    if not self.preview or self.current != str(session) or page.is_closed():
+                        raise InspectionBlocked("listing_changed")
+                    filled = [field for field in report["fields"] if field["fill_status"] == "filled"]
+                    attached = {field["document_kind"] for field in report["fields"] if field["fill_status"] == "attached"}
+                    self.fill_scope = (filled, self._answer_digest(filled, values),
+                                       {kind: digest for kind, digest in documents.items() if kind in attached})
+                    self.report = self._public_report(report)
+                    self._update(str(session), "filled_preview")
+                    self.supervisor.append_event(AuditEvent(event="browser_filled", workflow_id=str(session), agent="application"))
+            except (InspectionBlocked, PlaywrightError, TimeoutError, TemplateError, VaultError, asyncio.CancelledError) as error:
+                for tab in (page, previous_page):
+                    if tab:
+                        try:
+                            await tab.close()
+                        except PlaywrightError:
+                            pass
+                if self.current == str(session):
+                    self.report = None
+                if isinstance(error, asyncio.CancelledError):
+                    raise
+                raise TemplateError(409, "The local preview could not be prepared. Start a new inspection.") from None
+            return self.inspect(application)
 
     def _target(self, db, application, version):
         row, _ = self.applications._application(db, application, version)
@@ -351,10 +458,7 @@ class BrowserSessions:
                 self._update(session, "inspecting")
                 self.supervisor.append_event(AuditEvent(event="browser_started", workflow_id=session, agent="application"))
                 def permit():
-                    self.permitted()
-                    with self.applications._db() as db:
-                        if self._target(db, application, version) != url:
-                            raise InspectionBlocked("listing_changed")
+                    self._check_target(application, version, url)
 
                 source = await asyncio.to_thread(fetch_application, url, permit)
                 self.permitted()
@@ -372,16 +476,16 @@ class BrowserSessions:
                         report = await recognize(page, url, source)
                         for field in report["fields"]:
                             field["mapping"], field["standard"] = map_field(field)
-                            field.pop("autocomplete")
                         await asyncio.to_thread(self.applications.map_browser_fields, application, version, report["fields"])
                         await page.locator("body").evaluate("body => { body.inert = true }")
                         self.permitted()
-                        self.report = report
+                        self.report = self._public_report(report)
+                        self.preview = (application, version, url, page, source)
                         self._update(session, "preview")
                         deadline.reschedule(asyncio.get_running_loop().time() + 300)
-                        while not page.is_closed():
+                        while self.preview and not self.preview[3].is_closed():
                             await asyncio.sleep(.5)
-                            self.permitted()
+                            self._check_target(application, version, url)
                         status = "closed"
                     finally:
                         await browser.close()
@@ -399,6 +503,8 @@ class BrowserSessions:
         except PlaywrightError:
             status = "browser_unavailable"
         finally:
+            self.preview = None
+            self.fill_scope = None
             if status not in ("closed", "timed_out"):
                 self.report = None
             self._update(session, status)
@@ -412,9 +518,33 @@ class BrowserSessions:
         if self.current == str(session):
             await self.close()
             self.report = None
-            if view["status"] in ("starting", "inspecting", "preview"):
+            if view["status"] in ("starting", "inspecting", "preview", "filled_preview"):
                 self._update(str(session), "cancelled")
         return self.inspect(application)
+
+    @staticmethod
+    def _answer_digest(fields, values):
+        data = [values.get(field["control"]) for field in fields]
+        return sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).digest()
+
+    async def _verify_handoff(self, application, command, url):
+        if not command.authorized:
+            raise TemplateError(403, "Authorize assisted use of the prepared answers and attachments for this site.")
+        fields, digest, documents = self.fill_scope
+        version = command.expected_version
+        try:
+            self._check_target(application, version, url)
+            values = await asyncio.to_thread(self.applications.map_browser_fields, application, version,
+                                             [field.copy() for field in fields], resolve_values=True)
+            if self._answer_digest(fields, values) != digest:
+                raise TemplateError(409, "Prepared answers changed. Refresh and review the local preview.")
+            for kind, expected in documents.items():
+                status, data = await asyncio.to_thread(self.applications.browser_document, application, version, kind)
+                if status != "approved" or sha256(data).digest() != expected:
+                    raise TemplateError(409, "An attachment approval changed. Refresh and review the local preview.")
+            self._check_target(application, version, url)
+        except InspectionBlocked:
+            raise TemplateError(409, "The session can no longer authorize assisted use.") from None
 
     async def takeover(self, application, command):
         def target():
@@ -423,13 +553,20 @@ class BrowserSessions:
             if url != command.expected_link:
                 raise TemplateError(409, "The application link changed. Refresh the record and review the link.")
             return url
-        url = target()
-        view = self.inspect(application)
-        if view:
-            await self.cancel(application, view["id"])
+        async with self.fill_lock:
             url = target()
-            self._update(view["id"], "manual")
-        self.supervisor.append_event(AuditEvent(event="browser_handoff", agent="application"))
+            view = self.inspect(application)
+            approved = False
+            if view:
+                if view["id"] == self.current and self.fill_scope:
+                    await self._verify_handoff(application, command, url)
+                    approved = True
+                await self.cancel(application, view["id"])
+                url = target()
+                self._update(view["id"], "manual")
+        self.supervisor.append_event(AuditEvent(event="browser_handoff", agent="application",
+                                                workflow_id=view["id"] if view else None,
+                                                approval="approved" if approved else None))
         return {"url": url}
 
     async def close(self):

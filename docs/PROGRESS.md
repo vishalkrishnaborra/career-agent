@@ -29,6 +29,7 @@
 | M4.6 — Adaptive resume tailoring policy and evaluation | Completed |
 | M5.1 — Application preparation and intelligent answer bank | Completed |
 | M5.2 — Browser automation and intelligent form recognition | Completed |
+| M5.3 — Intelligent form filling and document uploads | Completed with assisted external transfer |
 
 ## M0.5 verified results
 
@@ -228,3 +229,11 @@ This file records milestone status only; it does not define requirements for pen
 - Next.js type checking and production build passed. Windows Chrome exercised the production dashboard against a public job-application demo. It recognized five fields and verified status updates, cancellation, and manual handoff. No real application was created. [Public demo source](https://github.com/CodingWithJiro/freecodecamp-css-job-application-form)
 - Security review covered the pinned public TLS destination, robots restrictions, redirect handling, offline rendering, token protection, and redaction of answers, form values and URLs from persisted inspection status. `npm audit` found zero vulnerabilities. `pip check` found no broken requirements.
 - Playwright uses Debian Chromium with WSLg. Forms requiring scripts, embedded frames, or later steps need manual review. The latest execution status survives restart. The report and isolated browser session end with the process.
+
+## M5.3 verified results
+
+- Verified starting checkpoint `f71b6e0`. Added field filling and exact-approved PDF attachment to the existing isolated Chromium preview. The dashboard consolidates unresolved answers and supports review, refresh, protected PDF download, cancellation, and assisted handoff.
+- All 185 backend tests passed in Debian WSL 2 with real LaTeX compilation enabled. Synthetic Chromium coverage exercised text, select, radio, checkbox, date, preloaded numbered steps, expandable sections, ambiguous fields, and blocked submission. Tests verified both approved document retrieval paths, byte-exact attachment, stale approvals, and changed answers at handoff.
+- Frontend type checking and the production build passed. The production dashboard in Windows Chrome passed synthetic fill and attachment review, unresolved-question display, authorized handoff, and preview cleanup on lock.
+- Security checks covered exact destination, current answer and document checks, redacted status, and prevention of network requests from a filled preview. No personal test data or real applications were used. `npm audit` found no vulnerabilities and `pip check` found no broken requirements.
+- No dependencies were added. Automated entry and file attachment happen in the local preview. Live employer forms require manual transfer, and JavaScript-driven steps, embedded forms, and custom controls require assisted handling.

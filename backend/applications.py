@@ -289,7 +289,7 @@ class Applications:
         return AnswerScope(country=country, employer=job.details.company if job else None,
                            role=job.details.title if job else None, career_id=data.career_id), conflict
 
-    def map_browser_fields(self, application, version, fields):
+    def map_browser_fields(self, application, version, fields, *, resolve_values=False):
         with self._db() as db:
             row, data = self._application(db, application, version)
             job, _ = self._job(row)
@@ -301,6 +301,7 @@ class Applications:
         authorizations = self.profiles.confirmed_work_authorizations(authorized=True)
         today = _now().date()
         terms = [*(rules.requirements.required_skills or []), *rules.requirements.preferred_skills] if rules else []
+        resolved = {}
         for field in fields:
             field["availability"] = "manual"
             if field["mapping"] not in ("standard", "screening"):
@@ -317,6 +318,9 @@ class Applications:
                 resolution = resolve_screening(question, context=context, answers=answers, facts=facts,
                                                today=today, job_terms=terms, country_conflict=conflict)
             field["availability"] = resolution["status"]
+            if resolve_values and resolution["status"] == "answered":
+                resolved[field["control"]] = resolution["value"]
+        return resolved
 
     def _document(self, kind, job_id, career_id, scope):
         if not scope or not job_id or not career_id:
@@ -326,10 +330,21 @@ class Applications:
         if draft["career_id"] != str(career_id):
             raise TemplateError(409, "The approved document belongs to a different career profile.")
         if kind == "resume":
-            self.tailoring.approved_document(UUID(job_id), scope)
-        else:
-            self.letters.file(scope, approved_job=UUID(job_id))
-        return True
+            return self.tailoring.approved_document(UUID(job_id), scope)
+        return self.letters.file(scope, approved_job=UUID(job_id))
+
+    def browser_document(self, application, version, kind):
+        with self._db() as db:
+            row, data = self._application(db, application, version)
+            job, _ = self._job(row)
+            scope = getattr(data, kind)
+            if scope is None:
+                return "missing", None
+            try:
+                pdf = self._document(kind, job.id if job and job.status != "expired" else None, data.career_id, scope)
+            except (TemplateError, VaultError):
+                return "outdated", None
+        return ("approved", pdf) if pdf else ("outdated", None)
 
     def _document_state(self, kind, job_id, career_id, scope):
         if scope is None:

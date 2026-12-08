@@ -77,7 +77,7 @@ from backend.resume_tailoring import (
 )
 from backend.cover_letters import LetterEdit
 from backend.application_answers import AnswerEdit, AnswerUpdate
-from backend.browser_inspection import BrowserSessions, BrowserStart, BrowserTarget
+from backend.browser_inspection import BrowserHandoff, BrowserSessions, BrowserStart, BrowserTarget
 from backend.applications import ApplicationDocuments, ApplicationRun, ApplicationScope, ApplicationStart, ApplicationUpdate, QuestionEdit
 from backend.resume_preparation import PreparationCommand
 from backend.tailoring_policy import PolicyFeedback, PolicyRestore, PolicySave, PolicyScope
@@ -581,9 +581,14 @@ def create_app(
     async def cancel_browser(application_id: UUID, session_id: UUID):
         return await browsers.cancel(application_id, session_id)
 
+    @application.post("/{application_id}/browser/{session_id}/fill")
+    async def fill_browser(application_id: UUID, session_id: UUID, request: Request):
+        command = await _body(request, BrowserTarget, label="filled preview")
+        return await browsers.fill(application_id, session_id, command)
+
     @application.post("/{application_id}/browser/manual")
     async def takeover_browser(application_id: UUID, request: Request):
-        command = await _body(request, BrowserTarget, label="browser handoff")
+        command = await _body(request, BrowserHandoff, label="browser handoff")
         return await browsers.takeover(application_id, command)
 
     app.include_router(application)

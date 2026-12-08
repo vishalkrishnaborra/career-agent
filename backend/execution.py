@@ -99,7 +99,7 @@ class AuditEvent(BaseModel):
         "started", "resumed", "checkpoint", "approval", "policy_changed", "stop_engaged",
         "stop_released", "lease_recovered", "tool_started", "tool_finished",
         "provider_checked", "provider_check_started", "provider_dispatched", "provider_result",
-        "browser_started", "browser_finished", "browser_handoff",
+        "browser_started", "browser_finished", "browser_handoff", "browser_filled",
     ]
     workflow_id: str | None = None
     at: datetime = Field(default_factory=now)
