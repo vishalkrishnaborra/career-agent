@@ -14,7 +14,7 @@ from typing import Annotated, Literal
 from pydantic import Field, StrictBool, field_validator, model_validator
 
 from backend.config import load_job_matching_defaults
-from backend.job_models import JobData, JobError, JobModel, JobRequirements, JobStatus, Name
+from backend.job_models import JobData, JobError, JobModel, JobRequirements, JobStatus, Name, internship_listing
 from backend.jobs import JobStore
 from backend.knowledge import KnowledgeBase
 from backend.profile import CareerPreferences, ProfileStore, WorkAuthorization
@@ -453,9 +453,12 @@ def evaluate(job_id: str, job: JobData, status: JobStatus, context: MatchContext
         record("Deadline and posting status", "met", "The stated application deadline has not passed.")
     else:
         record("Deadline and posting status", "unknown", "The listing gives no application deadline.")
-    employment = _employment(job.employment_type) if job.employment_type else ""
+    employment = _employment(job.employment_type) if job.employment_type else (
+        "internship" if internship_listing(None, job.title) else ""
+    )
     record("Employment type", "met" if employment else "unknown",
-           f"The listing reports {job.employment_type}." if employment else "The listing gives no employment type.")
+           f"The listing reports {job.employment_type}." if job.employment_type else
+           "The listing title identifies an internship." if employment else "The listing gives no employment type.")
     record("Location", "met" if job.locations or countries else "unknown",
            "The listing supplies a location." if job.locations or countries else "The listing gives no location.")
     uncertainty = rules.needs_review or requirements.required_skills is None or not employment or not countries

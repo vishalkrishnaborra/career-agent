@@ -45,6 +45,18 @@ async def add_source(client, board):
     return response.json()["id"]
 
 
+def test_internship_search_uses_title_when_employment_type_is_missing(tmp_path):
+    profiles = ProfileStore(tmp_path)
+    jobs = JobStore(tmp_path)
+    matching = JobMatching(jobs, profiles, KnowledgeBase(profiles, DocumentStore(tmp_path)))
+    settings = matching.settings().model_copy(update={"allowed_employment_types": ["internship"]})
+    matching.save_settings(settings)
+    for title, employment_type in (("Python Intern", None), ("Internship Coordinator", "full-time")):
+        jobs.manual(ManualJob(company="Synthetic Team", title=title, employment_type=employment_type))
+    page = JobWorkspace(jobs, matching).search(OpportunitySearch(employment_type="internship"), 10, 0)
+    assert page.total == 1
+
+
 @pytest.mark.parametrize("mode", ["assisted", "autonomous"])
 def test_discovery_scope_dedup_partial_results_and_queue(tmp_path, monkeypatch, mode):
     monkeypatch.setattr("backend.jobs._HOST_INTERVAL", 0)

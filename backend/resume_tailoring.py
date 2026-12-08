@@ -26,7 +26,7 @@ from backend.template_latex import fixed_frame_ranges
 from backend.resume_templates import (
     Identifier, Name, Presentation, SlotValues, TemplateError, TemplateModel, TemplateStore, VersionGuard, compose_snapshot,
 )
-from backend.template_latex import inspect_source
+from backend.template_latex import MAX_SLOTS, inspect_source
 from backend.tailoring_policy import METRIC_QUESTIONS, PolicyConfig, PolicyPin, TailoringPolicies
 from backend.vault import Vault
 
@@ -58,7 +58,7 @@ class CareerConfig(TemplateModel):
     name: Name
     preferences: CareerPreferences = Field(default_factory=CareerPreferences)
     template_id: UUID | None = None
-    slots: dict[Identifier, Section] = Field(default_factory=dict, max_length=64)
+    slots: dict[Identifier, Section] = Field(default_factory=dict, max_length=MAX_SLOTS)
 
 
 class CareerEdit(CareerConfig, VersionGuard):

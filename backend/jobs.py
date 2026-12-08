@@ -17,7 +17,7 @@ import httpx
 from backend.job_models import (
     Disposition, EmployerInput, EmployerView, OpportunitySearch,
     JobData, JobError, JobStatus, JobSummary, JobView, ManualJob, Observation,
-    RefreshResult, RefreshStatus, SourceInput, SourceUpdate, SourceView, canonical_job_url,
+    RefreshResult, RefreshStatus, SourceInput, SourceUpdate, SourceView, canonical_job_url, internship_listing,
 )
 from backend.job_sources import CAREER_FEEDS, REQUEST_TIMEOUT, SOURCES, SourceFailure
 
@@ -533,7 +533,9 @@ class JobStore:
             within("""(instr(normalize(json_extract(j.data, '$.details.locations')), ?) > 0
                 OR instr(normalize(json_extract(j.data, '$.details.requirements.countries')), ?) > 0)""", location, location)
         for field, value in (("company", search.company), ("employment_type", search.employment_type)):
-            if value:
+            if field == "employment_type" and _normalized(value) in {"intern", "internship"}:
+                within("is_internship(json_extract(j.data, '$.details.employment_type'), json_extract(j.data, '$.details.title'))")
+            elif value:
                 within(f"instr(normalize(json_extract(j.data, '$.details.{field}')), ?) > 0", _normalized(value))
         if search.workplace:
             within("json_extract(j.data, '$.details.workplace_type') = ?", search.workplace)
@@ -547,6 +549,7 @@ class JobStore:
         where = " AND ".join(predicates) or "1"
         with self._connection() as db:
             db.create_function("normalize", 1, lambda value: _normalized(value or ""), deterministic=True)
+            db.create_function("is_internship", 2, internship_listing, deterministic=True)
             def has_keywords(value: str) -> bool:
                 normalized = _normalized(value)
                 return all(word in normalized for word in words)

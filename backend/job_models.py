@@ -26,6 +26,12 @@ Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 ShortText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=600)]
 
 
+def internship_listing(employment_type: str | None, title: str | None) -> bool:
+    if employment_type:
+        return employment_type.strip().casefold() in {"intern", "internship"}
+    return bool(re.search(r"\bintern(?:ship)?\b", title or "", re.I))
+
+
 class JobError(RuntimeError):
     def __init__(self, status: int, detail: str) -> None:
         self.status = status

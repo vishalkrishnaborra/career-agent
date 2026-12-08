@@ -262,6 +262,29 @@ def test_category_conversion_round_trip_protects_fixed_text(tmp_path):
     assert changed == source.replace("Julia", "R")
     assert inspect_source(source.replace("margin=.75in", r"foo=../../private")).blocked
 
+def test_conversion_maps_multiline_project_and_certificate_titles(tmp_path):
+    source = SYNTHETIC_MASTER.replace(r"\begin{document}", r"""
+\newcommand{\entryline}[2]{\noindent\textbf{#1}\hfill #2\par}
+\newcommand{\projectline}[3]{\entryline{#1}{#3}\textit{#2}\par}
+\begin{document}""").replace(r"\section*{Research \& Projects}", r"""
+\section*{Research \& Projects}
+\projectline
+  {Sample Simulator}
+  {Fixed subtitle}
+  {Fixed date}""").replace(r"\section*{Certifications}", r"""
+\section*{Certifications}
+\entryline{Sample A | Sample B}{Fixed issuer}""")
+    converted = _convert(Conversion(source=source, auto_content=True))
+    assert {key: value for key, value in converted.values.items() if "-title-" in key} == {
+        "project-title-1": "Sample Simulator",
+        "certification-title-1": "Sample A",
+        "certification-title-2": "Sample B",
+    }
+    store = TemplateStore(tmp_path)
+    template = store.create(Snapshot(name="Synthetic titles", source=converted.source, values=converted.values))
+    assert store.preview(template.id, 1, Presentation())["source"] == source
+
+
 def test_master_action_updates_existing_working_template_without_duplicates(tmp_path):
     from backend.resume_templates import MasterRef, MasterSource, VersionGuard
 

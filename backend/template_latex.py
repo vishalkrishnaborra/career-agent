@@ -5,7 +5,7 @@ from bisect import bisect_right
 from dataclasses import dataclass
 
 MAX_SOURCE_BYTES = 256 * 1024
-MAX_SLOTS = 64
+MAX_SLOTS = 96
 KEY = r"[a-z][a-z0-9_-]{0,39}"
 SLOT = re.compile(rf"<<FRIDAY:({KEY})>>")
 _LEX = re.compile(r"\\(?:[A-Za-z@]+|[^\r\n])|(?P<comment>%[^\r\n]*)")
@@ -206,7 +206,7 @@ def fixed_frame_ranges(source: str, master: str) -> tuple[tuple[int, int], ...]:
                  for match in _FIXED_FRAME.finditer(source) if match[0] in frames)
 
 
-def _content_spans(source, masked, body, headings, protected, separator_names):
+def _content_spans(source, masked, body, headings, protected, separator_names, title_macros, braces):
     if not body or not headings:
         return []
     separators = re.compile(r"(?<!\\)\||\\(?:" + "|".join(sorted(separator_names | {"textbar"})) + r")(?![A-Za-z@])")
@@ -242,6 +242,18 @@ def _content_spans(source, masked, body, headings, protected, separator_names):
             matched_coursework = bool(label and re.search(r"\b(?:coursework|courses)\b", label[1], re.I))
             pipe = list(separators.finditer(masked, start, end))
             bullet = re.match(r"\s*\\item(?:\[[^\]\r\n]*\])?(?=\s|\\|$)\s*", line)
+            command = re.match(r"\s*\\([A-Za-z]+)", line)
+            if category in {"project", "certification", "experience", "achievement"} and command and command[1] in title_macros:
+                args = _arguments(masked, start + command.end(), braces, 1)
+                if args and not args[0][2] and args[0][1] <= next_start:
+                    a, b, _ = args[0]
+                    if literal_text(source[a:b]) is not None:
+                        for separator in separators.finditer(masked, a, b):
+                            add(f"{category}-title", a, separator.start())
+                            a = separator.end()
+                        add(f"{category}-title", a, b)
+                pending = None
+                continue
             if matched_coursework or pending == "coursework":
                 target = "coursework"
             elif (pending == "skill" or category == "skill" and (pipe or label or bullet)
@@ -330,6 +342,8 @@ def inspect_source(source: str) -> Inspection:
     nested: list[tuple[int, int]] = []
     declared: dict[str, tuple[int, set[int]]] = {}
     separator_names: set[str] = set()
+    title_macros: set[str] = set()
+    heading_macros: set[str] = set()
     class_count = 0
     for token in commands:
         name = token[0][1:]
@@ -361,6 +375,16 @@ def inspect_source(source: str) -> Inspection:
                     rf"\s*(?:\\item\s*)?(?:{wrapper}|\\textcolor\s*\{{[A-Za-z][A-Za-z0-9-]*\}}\s*\{{\s*{wrapper}\s*\}})\s*",
                     body_text,
                 ) else set()
+                if len(options) == 1 and body_text.count("#1") == 1:
+                    if count == 2 and re.match(r"\s*\\noindent\s*\\textbf\s*\{\s*#1\s*\}\s*\\hfill\b", body_text):
+                        heading_macros.add(target[1])
+                        title_macros.add(target[1])
+                    elif count == 3:
+                        forwarded = re.match(r"\s*\\([A-Za-z]+)\s*\{\s*#1\s*\}\s*\{\s*#3\s*\}", body_text)
+                        if forwarded and forwarded[1] in heading_macros:
+                            title_macros.add(target[1])
+                    if target[1] in title_macros:
+                        editable = {0}
                 declared[target[1]] = (count, editable)
                 if not options and _PIPE_WRAPPER.fullmatch(body_text):
                     separator_names.add(target[1])
@@ -461,7 +485,7 @@ def inspect_source(source: str) -> Inspection:
                 sections.append(Section(key or "", heading[1].strip() if heading else key or "", start, end))
     unavailable = [*protected, *((slot.start, slot.end) for slot in slots)]
     return Inspection(issues, slots, sections, region, suggestions[:MAX_SLOTS], headings, body, protected, masked,
-                      _content_spans(source, masked, body, headings, unavailable, separator_names))
+                      _content_spans(source, masked, body, headings, unavailable, separator_names, title_macros, braces))
 
 
 def compose(source: str, analysis: Inspection, content: dict[str, str], order: list[str], included: set[str]) -> str:
