@@ -10,7 +10,7 @@ KEY = r"[a-z][a-z0-9_-]{0,39}"
 SLOT = re.compile(rf"<<FRIDAY:({KEY})>>")
 _LEX = re.compile(r"\\(?:[A-Za-z@]+|[^\r\n])|(?P<comment>%[^\r\n]*)")
 _DIRECTIVE = re.compile(rf"^[ \t]*%[ \t]*FRIDAY:(sections|end-sections|section[ \t]+({KEY}))[ \t]*(?:\r?\n|\r|$)")
-_HEADING = re.compile(r"^[ \t]*\\section\*?[ \t]*\{([^{}\\%\r\n]{1,100})\}[ \t]*(?:%[^\r\n]*)?(?:\r?\n|\r|$)")
+_HEADING = re.compile(r"^[ \t]*\\section\*?[ \t]*\{((?:[^{}\\%\r\n]|\\[&%#_$]){1,100})\}[ \t]*(?:%[^\r\n]*)?(?:\r?\n|\r|$)")
 _ITEM = re.compile(r"^[ \t]*\\item[ \t]+(?P<text>[^{}\r\n]+?)[ \t]*(?:\r?\n|\r|$)")
 _BANNED = frozenset("""
     input include includeonly openin openout closein closeout read readline write immediate newread newwrite
@@ -51,6 +51,8 @@ _COMMANDS = frozenset("""
     href url nolinkurl protect LaTeX TeX textendash textemdash textbullet textbackslash
     textasciitilde textasciicircum textbar textless textgreater textunderscore
     quad qquad enspace thinspace ldots dots cdot circ bullet ensuremath
+    urlstyle raggedbottom hyphenpenalty exhyphenpenalty emergencystretch unskip ignorespaces
+    fcolorbox dimexpr fboxsep fboxrule relax
 """.split())
 _TEXT_ARGUMENTS = {
     **dict.fromkeys("textbf textmd textit textsl textup textsc textnormal textrm textsf texttt emph underline mbox fbox makebox".split(), {0}),
@@ -61,6 +63,7 @@ _ARGUMENT_COUNTS = {
     **dict.fromkeys("name phone email social setlength addtolength setcounter rule fontsize".split(), 2),
     "definecolor": 3, "address": 3, "cventry": 6, "cvitem": 2, "newcommand": 2, "providecommand": 2, "renewcommand": 2,
     "titlespacing": 4, "titleformat": 5, "newlength": 1, "newcounter": 1, "stepcounter": 1,
+    "urlstyle": 1, "fcolorbox": 3,
     **{command: max(indices) + 1 for command, indices in _TEXT_ARGUMENTS.items()},
 }
 _ESCAPES = {
@@ -105,6 +108,7 @@ class Inspection:
     body: tuple[int, int] | None
     protected: list[tuple[int, int]]
     masked: str
+    content_suggestions: list[Span] | None = None
 
     @property
     def blocked(self) -> bool:
@@ -142,7 +146,14 @@ def _arguments(masked: str, start: int, braces: dict[int, int], count: int) -> l
             required += 1
         elif masked[cursor] == "[":
             end = cursor + 1
-            while end < len(masked) and masked[end] not in "]\r\n":
+            depth = 1
+            while end < len(masked):
+                if masked[end] == "]":
+                    depth -= 1
+                    if not depth:
+                        break
+                elif masked[end] == "[":
+                    depth += 1
                 end = braces[end] + 1 if end in braces else end + 1
             if end == len(masked) or masked[end] != "]":
                 break
@@ -159,6 +170,98 @@ def _overlaps(start: int, end: int, protected: list[tuple[int, int]]) -> bool:
 
 def _inside(start: int, end: int, body: tuple[int, int] | None) -> bool:
     return body is not None and body[0] <= start < end <= body[1]
+
+
+_CONTENT_CATEGORIES = {
+    "coursework": r"coursework|courses|subjects",
+    "skill": r"skills?|competenc(?:y|ies)|tools and technologies",
+    "project": r"projects?|portfolio",
+    "experience": r"experience|employment|internships?",
+    "certification": r"certifications?|credentials|licenses?",
+    "achievement": r"achievements?|awards|hono[u]?rs|accomplishments",
+}
+_PIPE_WRAPPER = re.compile(
+    r"\s*\\unskip\s*\\hspace\{[^{}\\]+\}\s*"
+    r"\{\s*\\color\{[A-Za-z][A-Za-z0-9-]*\}\s*\\textbar\s*\}\s*"
+    r"\\hspace\{[^{}\\]+\}\s*\\ignorespaces\s*"
+)
+_LITERAL_RUN = re.compile(r"(?:[^\\{}%$&#_^~<>\r\n]|\\[{}%$&#_]|"
+                          r"\\(?:textbackslash|textasciitilde|textasciicircum|textless|textgreater)\{\})+")
+_LABEL = re.compile(r"\s*(?:\\item[ \t]+|\\noindent[ \t]*)?\\textbf\{([^{}\r\n]+)\}[ \t]*")
+_IDENTITY_HEADING = re.compile(r"\b(?:contact|personal details|authorization|authorisation|objective|profile)\b", re.I)
+_FIXED_FRAME = re.compile(
+    r"^[ \t]*\\noindent[ \t]*\r?\n[ \t]*\\fcolorbox\{[A-Za-z][A-Za-z0-9-]*\}"
+    r"\{[A-Za-z][A-Za-z0-9-]*\}\{[ \t]*\r?\n[ \t]*\\parbox(?:\[[a-z0-9.]+(?:pt)?\]){0,3}"
+    r"\{\s*\\dimexpr\s*\\textwidth\s*-\s*2\\fboxsep\s*-\s*2\\fboxrule\s*\\relax\s*\}\{"
+    r"(?:(?!\r?\n[ \t]*\r?\n|\\par\b|<<FRIDAY)[\s\S]){1,1000}?"
+    r"^[ \t]*\}[ \t]*\r?\n[ \t]*\}[ \t]*\r?\n(?=[ \t]*\r?\n)",
+    re.MULTILINE,
+)
+
+
+def fixed_frame_ranges(source: str, master: str) -> tuple[tuple[int, int], ...]:
+    """Locate unchanged full-width decorative frame paragraphs from the pinned master."""
+    frames = {match[0] for match in _FIXED_FRAME.finditer(master)}
+    return tuple((source.count("\n", 0, match.start()) + 1, source.count("\n", 0, match.end()) + 1)
+                 for match in _FIXED_FRAME.finditer(source) if match[0] in frames)
+
+
+def _content_spans(source, masked, body, headings, protected, separator_names):
+    if not body or not headings:
+        return []
+    separators = re.compile(r"(?<!\\)\||\\(?:" + "|".join(sorted(separator_names | {"textbar"})) + r")(?![A-Za-z@])")
+    suggestions, counts = [], {}
+
+    def add(category, start, end):
+        local_protected = []
+        for token in _LEX.finditer(masked, start, end):
+            # Exclude command names from literal matching. Canonical text escapes remain intact.
+            if token[0] not in _UNESCAPES and not any(masked.startswith(escape, token.start()) for escape in _UNESCAPES):
+                local_protected.append(token.span())
+        for match in _LITERAL_RUN.finditer(source, start, end):
+            text = match[0].strip(" \t")
+            a = match.start() + len(match[0]) - len(match[0].lstrip(" \t"))
+            b = a + len(text)
+            if (not any(char.isalnum() for char in text) or SLOT.search(text) or literal_text(text) is None
+                    or _overlaps(a, b, protected) or _overlaps(a, b, local_protected)):
+                continue
+            counts[category] = counts.get(category, 0) + 1
+            suggestions.append(Span(f"{category}-{counts[category]}", a, b))
+
+    for heading, next_start in zip(headings, [*(item.start for item in headings[1:]), body[1]]):
+        title = heading.key.casefold()
+        if _IDENTITY_HEADING.search(title):
+            continue
+        category = next((key for key, pattern in _CONTENT_CATEGORIES.items() if re.search(rf"\b(?:{pattern})\b", title)), None)
+        offset = heading.end
+        pending = None
+        for line in masked[offset:next_start].splitlines(keepends=True):
+            start, end = offset, offset + len(line.rstrip("\r\n"))
+            offset += len(line)
+            label = _LABEL.match(line)
+            matched_coursework = bool(label and re.search(r"\b(?:coursework|courses)\b", label[1], re.I))
+            pipe = list(separators.finditer(masked, start, end))
+            bullet = re.match(r"\s*\\item(?:\[[^\]\r\n]*\])?(?=\s|\\|$)\s*", line)
+            if matched_coursework or pending == "coursework":
+                target = "coursework"
+            elif (pending == "skill" or category == "skill" and (pipe or label or bullet)
+                  or category is None and any(part[0][1:] in separator_names for part in pipe)):
+                target = "skill"
+            elif bullet and category in _CONTENT_CATEGORIES:
+                target = category
+            else:
+                pending = None
+                continue
+            text_start = start + (label.end() if label and (matched_coursework or target == "skill") else bullet.end() if bullet else 0)
+            before = len(suggestions)
+            for separator in pipe:
+                if separator.start() >= text_start:
+                    add(target, text_start, separator.start())
+                    text_start = separator.end()
+            add(target, text_start, end)
+            continuation = bool(pipe and not masked[pipe[-1].end():end].strip())
+            pending = target if (label and len(suggestions) == before) or continuation else None
+    return suggestions[:MAX_SLOTS]
 
 
 def inspect_source(source: str) -> Inspection:
@@ -226,6 +329,7 @@ def inspect_source(source: str) -> Inspection:
     env_stack: list[tuple[str, int]] = []
     nested: list[tuple[int, int]] = []
     declared: dict[str, tuple[int, set[int]]] = {}
+    separator_names: set[str] = set()
     class_count = 0
     for token in commands:
         name = token[0][1:]
@@ -258,6 +362,8 @@ def inspect_source(source: str) -> Inspection:
                     body_text,
                 ) else set()
                 declared[target[1]] = (count, editable)
+                if not options and _PIPE_WRAPPER.fullmatch(body_text):
+                    separator_names.add(target[1])
             else:
                 report("unsupported", token.start(), "Use a simple named macro with an explicit definition.")
         elif name not in _COMMANDS and name not in declared:
@@ -281,6 +387,8 @@ def inspect_source(source: str) -> Inspection:
                     report("unsafe", a, "Package or class paths are blocked.")
         if name in ("href", "url", "nolinkurl") and not re.fullmatch(r"(?:https://|mailto:|tel:)[^{}\\\s]+", first):
             report("unsupported", token.start(), "Use a literal HTTPS, mailto, or telephone link destination.")
+        if name == "urlstyle" and first not in {"same", "rm", "sf", "tt"}:
+            report("unsupported", token.start(), "Use a built-in URL font style.")
         if name in ("begin", "end"):
             if first.casefold() in _BANNED:
                 report("unsafe", token.start(), "File-backed or executable environments are blocked.")
@@ -311,7 +419,7 @@ def inspect_source(source: str) -> Inspection:
         if key in seen or len(seen) >= MAX_SLOTS:
             report("syntax", start, "Slot names must be unique, with at most 64 slots.")
         elif (not _inside(start, end, body) or _overlaps(start, end, protected)
-              or re.search(r"\\[A-Za-z]*$", masked[max(0, start - 80):start])):
+              or re.search(r"\\[A-Za-z@]*\Z", masked[max(0, start - 80):start])):
             report("syntax", start, "Place slots in document text, separated from commands and layout arguments.")
         else:
             slots.append(Span(key, start, end))
@@ -333,7 +441,7 @@ def inspect_source(source: str) -> Inspection:
             else:
                 report("syntax", start, "Keep section markers on their own lines at document level.")
         elif top_level and (heading := _HEADING.fullmatch(line)):
-            headings.append(Span(heading[1].strip(), start, end))
+            headings.append(Span(literal_text(heading[1].strip()) or heading[1].strip(), start, end))
         elif _inside(start, end, body) and (item := _ITEM.fullmatch(line)):
             a, b = start + item.start("text"), start + item.end("text")
             if not _overlaps(a, b, protected) and literal_text(source[a:b]) is not None:
@@ -351,7 +459,9 @@ def inspect_source(source: str) -> Inspection:
                 end = next_marker[2]
                 heading = _HEADING.match(source[start:end].splitlines(keepends=True)[0]) if end > start else None
                 sections.append(Section(key or "", heading[1].strip() if heading else key or "", start, end))
-    return Inspection(issues, slots, sections, region, suggestions[:MAX_SLOTS], headings, body, protected, masked)
+    unavailable = [*protected, *((slot.start, slot.end) for slot in slots)]
+    return Inspection(issues, slots, sections, region, suggestions[:MAX_SLOTS], headings, body, protected, masked,
+                      _content_spans(source, masked, body, headings, unavailable, separator_names))
 
 
 def compose(source: str, analysis: Inspection, content: dict[str, str], order: list[str], included: set[str]) -> str:

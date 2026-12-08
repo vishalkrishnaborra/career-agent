@@ -27,7 +27,22 @@ timeout -k 1s 18s pdflatex -no-shell-escape -halt-on-error -interaction=nonstopm
     if grep -Eq 'LaTeX Error: File .* not found' engine.log; then exit 42; fi
     exit 43
 }
-if grep -Eq 'Overfull .[hv]box' engine.log; then exit 44; fi
+# A pinned decorative frame can contribute one interword space to its own paragraph.
+# All editable overflow, vertical overflow, and larger warnings remain errors.
+if ! awk -v frames="$*" '
+    BEGIN { count = split(frames, allowed, " ") }
+    /Overfull .[hv]box/ {
+        if ($2 != "\\hbox" || $3 !~ /^\([0-9]+([.][0-9]+)?pt$/ ||
+            $4 != "too" || $5 != "wide)" || $(NF-1) != "lines") { failed = 1; next }
+        width = $3
+        sub(/^\(/, "", width)
+        sub(/pt$/, "", width)
+        match_line = 0
+        for (i = 1; i <= count; i++) if ($NF == allowed[i]) match_line = 1
+        if (!match_line || width + 0 > 4) failed = 1
+    }
+    END { exit failed ? 1 : 0 }
+' engine.log; then exit 44; fi
 test -s resume.pdf
 cat resume.pdf
 SCRIPT

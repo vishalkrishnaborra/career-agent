@@ -157,6 +157,10 @@ python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
 
 Use a locally generated token of at least 32 characters. Start the existing frontend on Windows and connect to the backend at `http://127.0.0.1:8000`.
 
+Creating a working template from a private master automatically maps recognizable coursework, skill lists, experience and project bullets, certifications, and achievements. The working copy defaults to one page. Review the proposed slots before locking the template. The original stays in its private library. Automatic conversion preserves the original source when the original slot values are reapplied. Manual selection remains available for layouts the converter cannot safely recognize.
+
+The offline compiler supports multiline `geometry` options and the safe formatting commands used for pipe-separated lists and framed banners. Rebuild the compiler image after updating. A small horizontal warning is accepted only for a byte-identical, full-width framed paragraph from the pinned master. Editable overflow, vertical overflow, and larger warnings remain errors. PDF validation allows only an internal page view as an opening action.
+
 ### Inspecting application forms
 
 In Debian on WSL 2 with WSLg, install the distribution's free Chromium and Playwright's runtime library once with `sudo apt-get install --no-install-recommends chromium libatomic1`. The existing backend requirements install the Playwright Python package. FRIDAY uses the distribution browser with its sandbox enabled, so a separate Playwright browser download is unnecessary. Run the backend as the regular Debian user with access to the WSLg display. Docker is used for resume compilation and is optional for form inspection.

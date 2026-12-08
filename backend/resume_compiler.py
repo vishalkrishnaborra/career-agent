@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import os
 import shutil
 import subprocess
@@ -8,7 +9,7 @@ from io import BytesIO
 from uuid import uuid4
 
 from pypdf import PdfReader
-from pypdf.generic import ArrayObject, DictionaryObject, IndirectObject
+from pypdf.generic import ArrayObject, DictionaryObject, FloatObject, IndirectObject, NameObject, NullObject, NumberObject
 
 from backend.resume_templates import TemplateError
 
@@ -17,7 +18,7 @@ MAX_PDF = 4 * 1024 * 1024
 _active = threading.Lock()
 
 
-def compile_latex(source: bytes) -> bytes:
+def compile_latex(source: bytes, *, fixed_frames: tuple[tuple[int, int], ...] = ()) -> bytes:
     docker = shutil.which("docker")
     if not docker:
         raise TemplateError(503, "Isolated LaTeX compilation requires a local Linux Docker engine and the FRIDAY compiler image.")
@@ -37,7 +38,7 @@ def compile_latex(source: bytes) -> bytes:
                 "--security-opt=no-new-privileges", "--user=65534:65534", "--pids-limit=16",
                 "--memory=256m", "--memory-swap=256m", "--cpus=1", "--log-driver=none",
                 "--ipc=none", "--tmpfs=/work:rw,noexec,nosuid,nodev,size=24m,uid=65534,gid=65534,mode=0700",
-                IMAGE,
+                IMAGE, *(f"{start}--{end}" for start, end in fixed_frames),
             ], input=source, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=25,
                creationflags=flags, env=environment)
         except subprocess.TimeoutExpired:
@@ -64,6 +65,20 @@ def compile_latex(source: bytes) -> bytes:
     return result.stdout
 
 
+def _local_open_view(action, reader) -> bool:
+    if not isinstance(action, DictionaryObject) or set(action) != {"/S", "/D"} or action.get("/S") != "/GoTo":
+        return False
+    destination = action.get("/D")
+    if not isinstance(destination, ArrayObject) or len(destination) < 2:
+        return False
+    page, view, *coordinates = destination
+    lengths = {"/Fit": 0, "/FitB": 0, "/FitH": 1, "/FitV": 1, "/FitBH": 1, "/FitBV": 1, "/FitR": 4, "/XYZ": 3}
+    return (isinstance(page, IndirectObject) and any(page == item.indirect_reference for item in reader.pages)
+            and isinstance(view, NameObject) and lengths.get(view) == len(coordinates)
+            and all(isinstance(value, NullObject) or isinstance(value, (NumberObject, FloatObject))
+                    and math.isfinite(float(value)) for value in coordinates))
+
+
 def validate_pdf(pdf: bytes) -> int:
     if len(pdf) > MAX_PDF or not pdf.startswith(b"%PDF-"):
         raise TemplateError(422, "The compiler output is missing, too large, or invalid.")
@@ -75,7 +90,7 @@ def validate_pdf(pdf: bytes) -> int:
         seen = set()
         remaining = 20_000
         blocked = {
-            "/AA", "/OpenAction", "/JavaScript", "/JS", "/Launch", "/AcroForm", "/EmbeddedFiles",
+            "/AA", "/JavaScript", "/JS", "/Launch", "/AcroForm", "/EmbeddedFiles",
             "/EF", "/AF", "/RichMedia", "/XFA", "/SubmitForm", "/Movie", "/Sound", "/Rendition",
         }
         while objects:
@@ -90,6 +105,8 @@ def validate_pdf(pdf: bytes) -> int:
                     objects.append(value.get_object())
             elif isinstance(value, DictionaryObject):
                 if blocked.intersection(value) or ("/F" in value and "/Length" in value):
+                    raise ValueError
+                if "/OpenAction" in value and (value is not reader.root_object or not _local_open_view(value["/OpenAction"], reader)):
                     raise ValueError
                 if "/A" in value:
                     action = value["/A"]

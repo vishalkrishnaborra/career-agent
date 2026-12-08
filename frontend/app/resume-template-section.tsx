@@ -7,7 +7,7 @@ type Issue = { kind: string; line: number; message: string };
 type Section = { key: string; title: string };
 type Inspection = {
   status: "ready" | "draft" | "blocked"; issues: Issue[]; slots: string[]; sections: Section[];
-  suggestions: { key: string; start: number; end: number }[]; can_group_headings: boolean;
+  suggestions: { key: string; start: number; end: number }[]; content_suggestions: number; can_group_headings: boolean;
 };
 type Snapshot = {
   name: string; description: string; page_limit: number; source: string; values: Record<string, string>;
@@ -186,7 +186,9 @@ export default function ResumeTemplateSection({ backendUrl }: { backendUrl: stri
       }
       const result = await request<Conversion>("/convert", "POST", {
         source: draft.source, values: draft.values, selections: selectionOnly ? [range] : [],
-        auto_items: !selectionOnly && autoItems, group_headings: !selectionOnly && groupHeadings,
+        auto_content: !selectionOnly && autoItems && !!inspection?.content_suggestions,
+        auto_items: !selectionOnly && autoItems && !inspection?.content_suggestions,
+        group_headings: !selectionOnly && groupHeadings,
       });
       changeDraft({ source: result.source, values: result.values });
       setInspection(result.inspection);
@@ -265,16 +267,18 @@ export default function ResumeTemplateSection({ backendUrl }: { backendUrl: stri
           <p>{masterView.name} · Master revision {masterView.version}</p>
           <button className={button} type="button" disabled={busy || !!dirty}
             onClick={() => void run(async () => {
-              await change("", "POST", { name: masterView.name, source: masterView.source, master: { id: masterView.id, version: masterView.version } });
-              setMessage("Working template created. Convert its editable text, save, then lock it.");
+              const result = await request<Conversion>("/convert", "POST", { source: masterView.source, auto_content: true });
+              await change("", "POST", { name: masterView.name, source: result.source, values: result.values, page_limit: 1,
+                master: { id: masterView.id, version: masterView.version } });
+              setMessage("Working template created with suggested content slots. Review and lock it when ready.");
             })}>Create working template from master</button>
           {selected && !selected.locked && <button className={button} type="button" disabled={busy || !!dirty}
             onClick={() => void run(async () => {
-              const report = await request<Inspection>("/inspect", "POST", { source: masterView.source });
-              changeDraft({ source: masterView.source, master: { id: masterView.id, version: masterView.version }, values: {},
-                section_order: null, included_sections: null, optional_sections: [], allow_reorder: false });
-              setInspection(report);
-              setMessage("Master loaded into the working copy. Convert and save it as a new template revision.");
+              const result = await request<Conversion>("/convert", "POST", { source: masterView.source, auto_content: true });
+              changeDraft({ source: result.source, master: { id: masterView.id, version: masterView.version }, values: result.values,
+                page_limit: 1, section_order: null, included_sections: null, optional_sections: [], allow_reorder: false });
+              setInspection(result.inspection);
+              setMessage("Master converted in the working copy. Review and save it as a new template revision.");
             })}>Load master into selected template</button>}
           <details><summary>Master source and revision history</summary>
             <label>Master revision<select className={input} value={masterView.version} onChange={(event) => {
@@ -334,8 +338,9 @@ export default function ResumeTemplateSection({ backendUrl }: { backendUrl: stri
               <button className={button} type="button" onClick={() => convert(true)}>Map selected text</button>
             </div>
             {inspection && <div className="space-y-2">
-              <label className="profile-check"><input type="checkbox" checked={autoItems} disabled={!inspection.suggestions.length}
-                onChange={(event) => setAutoItems(event.target.checked)} />Map {inspection.suggestions.length} suggested bullet items</label>
+              <label className="profile-check"><input type="checkbox" checked={autoItems}
+                disabled={!(inspection.content_suggestions || inspection.suggestions.length)}
+                onChange={(event) => setAutoItems(event.target.checked)} />Map {inspection.content_suggestions || inspection.suggestions.length} suggested content slots</label>
               <label className="profile-check"><input type="checkbox" checked={groupHeadings} disabled={!inspection.can_group_headings}
                 onChange={(event) => setGroupHeadings(event.target.checked)} />Group standalone section headings</label>
               <button className={button} type="button" disabled={!autoItems && !groupHeadings} onClick={() => convert(false)}>Apply suggested mappings</button>

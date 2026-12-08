@@ -22,6 +22,7 @@ from backend.job_workspace import JobWorkspace
 from backend.knowledge import KnowledgeBase
 from backend.profile import CareerPreferences
 from backend.resume_compiler import compile_latex, pdf_text, validate_pdf
+from backend.template_latex import fixed_frame_ranges
 from backend.resume_templates import (
     Identifier, Name, Presentation, SlotValues, TemplateError, TemplateModel, TemplateStore, VersionGuard, compose_snapshot,
 )
@@ -871,18 +872,23 @@ class TailoringStore:
             self._append(db, identifier, guard.expected_version + 1, content)
         return self.detail(identifier)
 
-    def preview(self, identifier, version, *, original=False):
+    def preview(self, identifier, version, *, original=False, compiler_details=False):
         with self._db() as db:
             row = self._draft(db, identifier)
             content = self._content(db, row, version)
         template = self.templates.get(UUID(row["template_id"]), row["template_version"])
         snapshot = template.snapshot
         policy = self.policies.pinned(content.policy)
-        if original and snapshot.master:
-            source = self.templates.master(snapshot.master.id, snapshot.master.version)["source"]
+        master = self.templates.master(snapshot.master.id, snapshot.master.version)["source"] if snapshot.master and (
+            original or compiler_details) else None
+        if original and master is not None:
+            source = master
         else:
             source = compose_snapshot(snapshot, _presentation(snapshot, content, original=original))
-        return {"source": source, "page_limit": min(snapshot.page_limit, policy.max_pages) if policy and not original else snapshot.page_limit}
+        result = {"source": source, "page_limit": min(snapshot.page_limit, policy.max_pages) if policy and not original else snapshot.page_limit}
+        if compiler_details and master is not None and (frames := fixed_frame_ranges(source, master)):
+            result["fixed_frames"] = frames
+        return result
 
     def comparison_pdf(self, identifier, version, *, original):
         if not original:
@@ -892,8 +898,8 @@ class TailoringStore:
                                     (row["id"], version)).fetchone()
                 if output:
                     return self._render_parts(db, row, output)[1]
-        preview = self.preview(identifier, version, original=original)
-        pdf = compile_latex(preview["source"].encode("utf-8"))
+        preview = self.preview(identifier, version, original=original, compiler_details=True)
+        pdf = compile_latex(preview["source"].encode("utf-8"), **({"fixed_frames": preview["fixed_frames"]} if "fixed_frames" in preview else {}))
         validate_pdf(pdf)
         return pdf
 
@@ -910,11 +916,11 @@ class TailoringStore:
                                             (row["id"], row["version"])).fetchone()
         if existing:
             return self.detail(identifier)
-        preview = self.preview(identifier, guard.expected_version)
+        preview = self.preview(identifier, guard.expected_version, compiler_details=True)
         source = preview["source"].encode("utf-8")
         if permit:
             permit()
-        pdf = compile_latex(source)
+        pdf = compile_latex(source, **({"fixed_frames": preview["fixed_frames"]} if "fixed_frames" in preview else {}))
         pages = validate_pdf(pdf)
         render_id = str(uuid4())
         with self._db(write=True) as db:

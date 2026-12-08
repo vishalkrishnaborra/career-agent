@@ -8,11 +8,13 @@ from uuid import uuid4
 import httpx
 import pytest
 from pypdf import PdfReader, PdfWriter
-from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject, TextStringObject
+from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, NameObject, TextStringObject
 
 from backend import resume_compiler, resume_tailoring
 from backend.jobs import JobStore
-from backend.resume_templates import Presentation, Snapshot, TemplateError, compose_snapshot
+from backend.resume_templates import Conversion, Presentation, Snapshot, TemplateError, _convert, compose_snapshot
+from backend.template_latex import fixed_frame_ranges
+from test_resume_templates import SYNTHETIC_MASTER
 from test_resume_tailoring import TOKEN, create, make_app, review, seed, send
 
 
@@ -79,6 +81,33 @@ def test_pdf_validation_rejects_invalid_and_active_documents():
     writer.write(data)
     with pytest.raises(TemplateError, match="could not be validated"):
         resume_compiler.validate_pdf(data.getvalue())
+    view = DictionaryObject({NameObject("/S"): NameObject("/GoTo"),
+                             NameObject("/D"): ArrayObject([writer.pages[0].indirect_reference, NameObject("/Fit")])})
+    writer.root_object[NameObject("/OpenAction")] = view
+    data = io.BytesIO()
+    writer.write(data)
+    assert resume_compiler.validate_pdf(data.getvalue()) == 1
+    view[NameObject("/Next")] = DictionaryObject({NameObject("/S"): NameObject("/Launch")})
+    data = io.BytesIO()
+    writer.write(data)
+    with pytest.raises(TemplateError, match="could not be validated"):
+        resume_compiler.validate_pdf(data.getvalue())
+
+
+@pytest.mark.skipif(os.getenv("FRIDAY_TEST_COMPILER") != "1", reason="requires the provisioned local Linux compiler image")
+def test_real_auto_converted_master_keeps_fixed_frame_and_rejects_editable_overflow():
+    conversion = _convert(Conversion(source=SYNTHETIC_MASTER, auto_content=True))
+    snapshot = Snapshot(name="Synthetic source", source=conversion.source, values=conversion.values)
+    composed = compose_snapshot(snapshot, Presentation(values=conversion.values))
+    frames = fixed_frame_ranges(composed, SYNTHETIC_MASTER)
+    assert composed == SYNTHETIC_MASTER and len(frames) == 1
+    pdf = resume_compiler.compile_latex(composed.encode(), fixed_frames=frames)
+    assert resume_compiler.validate_pdf(pdf) == 1
+    assert "Fictional authorization banner" in resume_compiler.pdf_text(pdf)
+    assert not fixed_frame_ranges(composed.replace("Fictional authorization banner", "Different frame"), SYNTHETIC_MASTER)
+    overflow = composed.replace(r"Julia\par", r"\mbox{" + "Excess" * 200 + r"}\par")
+    with pytest.raises(TemplateError, match="Text exceeds a LaTeX box"):
+        resume_compiler.compile_latex(overflow.encode(), fixed_frames=fixed_frame_ranges(overflow, SYNTHETIC_MASTER))
 
 
 def test_render_version_approval_encryption_and_page_limit(tmp_path, monkeypatch):

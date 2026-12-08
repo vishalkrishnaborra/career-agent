@@ -191,3 +191,73 @@ def test_ciphertexts_bound_to_record_and_version(tmp_path):
     with pytest.raises(VaultError):
         store.get(b.id)
     assert store.get(a.id).version == 1
+
+SYNTHETIC_MASTER = r"""\documentclass[10pt,letterpaper]{article}
+\usepackage[
+  margin=.75in,
+]{geometry}
+\usepackage{sourcesanspro}
+\usepackage{xcolor,hyperref}
+\renewcommand{\familydefault}{\sfdefault}
+\urlstyle{same}
+\hypersetup{pdfstartview=Fit}
+\raggedbottom
+\hyphenpenalty=10000
+\exhyphenpenalty=10000
+\emergencystretch=1em
+\newcommand{\separator}{\unskip\hspace{.3em}{\color{blue}\textbar}\hspace{.3em}\ignorespaces}
+\begin{document}
+\noindent\textbf{Synthetic Candidate}\par
+
+\noindent
+\fcolorbox{blue}{white}{
+\parbox[c][14pt][c]{
+\dimexpr\textwidth-2\fboxsep-2\fboxrule\relax
+}{
+\centering\textbf{Fictional authorization banner}
+}
+}
+
+\section*{Education}
+\begin{itemize}
+\item \textbf{Coursework:} Numerical Methods \& Statistics
+\end{itemize}
+\section*{Technical Skills}
+\noindent\textbf{Languages:}
+Python \separator
+Julia\par
+\section*{Experience}
+\begin{itemize}
+\item Reduced processing time.
+\end{itemize}
+\section*{Research \& Projects}
+\begin{itemize}
+\item Built a synthetic simulation.
+\end{itemize}
+\section*{Certifications}
+\begin{itemize}
+\item Fictional certificate.
+\end{itemize}
+\section*{Achievements}
+\begin{itemize}
+\item Fictional award.
+\end{itemize}
+\end{document}
+"""
+
+
+def test_category_conversion_round_trip_protects_fixed_text(tmp_path):
+    source = SYNTHETIC_MASTER.replace("\n", "\r\n")
+    preview = _convert(Conversion(source=source, auto_content=True))
+    assert preview.inspection["status"] == "ready"
+    assert set(preview.values) == {
+        "coursework-1", "skill-1", "skill-2", "experience-1", "project-1", "certification-1", "achievement-1",
+    }
+    assert "Synthetic Candidate" in preview.source
+    assert "Fictional authorization banner" in preview.source
+    store = TemplateStore(tmp_path)
+    template = store.create(Snapshot(name="Synthetic master conversion", source=preview.source, values=preview.values))
+    assert store.preview(template.id, 1, Presentation())["source"] == source
+    changed = store.preview(template.id, 1, Presentation(values={"skill-2": "R"}))["source"]
+    assert changed == source.replace("Julia", "R")
+    assert inspect_source(source.replace("margin=.75in", r"foo=../../private")).blocked

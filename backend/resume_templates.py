@@ -145,6 +145,7 @@ class Selection(TemplateModel):
 class Conversion(SourceInput, SlotValues):
     selections: list[Selection] = Field(default_factory=list, max_length=MAX_SLOTS)
     auto_items: StrictBool = False
+    auto_content: StrictBool = False
     group_headings: StrictBool = False
 
 
@@ -161,6 +162,7 @@ def _report(result: Inspection) -> dict:
         "slots": [slot.key for slot in result.slots],
         "sections": [{"key": section.key, "title": section.title} for section in result.sections],
         "suggestions": [dict(key=item.key, start=item.start, end=item.end) for item in result.suggestions],
+        "content_suggestions": len(result.content_suggestions or ()),
         "can_group_headings": bool(result.body and not result.region and 1 <= len(result.headings) <= 24),
     }
 
@@ -213,13 +215,19 @@ def _convert(payload: Conversion) -> ConversionPreview:
     keys = {slot.key for slot in analysis.slots}
     edits = []
     selected = sorted(payload.selections, key=lambda value: value.start)
-    if payload.auto_items:
-        for suggestion in analysis.suggestions:
-            if not any(suggestion.start < item.end and suggestion.end > item.start for item in selected):
-                key = f"item-{len(keys) + len(selected) + 1}"
-                while key in keys or any(item.key == key for item in selected):
-                    key += "-x"
-                selected.append(Selection(key=key, start=suggestion.start, end=suggestion.end))
+    suggestions = (analysis.content_suggestions or ()) if payload.auto_content else analysis.suggestions if payload.auto_items else ()
+    for suggestion in suggestions:
+        if len(keys) + len(selected) >= MAX_SLOTS:
+            break
+        if any(suggestion.start < item.end and suggestion.end > item.start for item in [*selected, *analysis.slots]):
+            continue
+        base = suggestion.key if payload.auto_content else f"item-{len(keys) + len(selected) + 1}"
+        key = base
+        suffix = 2
+        while key in keys or any(item.key == key for item in selected):
+            key = f"{base}-{suffix}"
+            suffix += 1
+        selected.append(Selection(key=key, start=suggestion.start, end=suggestion.end))
     if len(keys) + len(selected) > MAX_SLOTS:
         raise TemplateError(422, "The converted template would exceed 64 slots.")
     previous_end = 0
@@ -263,6 +271,10 @@ def _convert(payload: Conversion) -> ConversionPreview:
             or payload.group_headings and len(result.sections) != len(analysis.headings)):
         raise TemplateError(422, "A selection crosses a LaTeX command or section boundary. Adjust the selected text.",
                             _report(result)["issues"])
+    if payload.auto_content and not analysis.slots and not payload.group_headings and result.ready:
+        if compose(source, result, values, [section.key for section in result.sections],
+                   {section.key for section in result.sections}) != payload.source:
+            raise TemplateError(422, "Automatic conversion could not reproduce the original LaTeX source.")
     return ConversionPreview(source=source, values=values, inspection=_report(result))
 
 
