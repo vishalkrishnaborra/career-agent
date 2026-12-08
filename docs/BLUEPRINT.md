@@ -98,6 +98,13 @@ The roadmap gives direction only; milestone-specific instructions and architect 
 - Reveal locally available numbered sections without invoking employer page actions. Never run untrusted form scripts alongside private data or automate agreement acceptance or submission.
 - Before assisted handoff, confirm the reviewed scope explicitly and recheck the selected link, staged answers, and PDF approvals. Use manual entry and upload in the separate employer tab where remote behavior cannot be verified. Approved local PDF downloads use the existing protected document endpoints.
 
+### M5.4 live execution
+
+- Live submission is opt-in by exact HTTPS origin and requires a portal that implements the supported submission and receipt contract. Use the Playwright preview for control validation while keeping employer scripts separate from private data.
+- Review the exact destination, answers, PDF hashes, and omitted fields. Require separate submission authorization, recheck the portal and approval scope, and reserve the application before sending one multipart request.
+- Store redacted status and a matching receipt. Treat incomplete or unverified outcomes as uncertain and prevent another automated attempt. A restart recovers interrupted dispatches as uncertain.
+- Leave gated, restricted, consent-dependent, or unsupported workflows to manual handling. Cancellation and emergency stop can stop a dispatch before data leaves the local system.
+
 ## Operational limitations
 
 - BYOK does not remove provider quotas or availability limits.

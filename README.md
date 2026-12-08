@@ -169,6 +169,26 @@ Select **Prepare filled local preview** to populate supported controls with conf
 
 For an assisted handoff, review the destination and authorize use of the prepared answers and attachments. FRIDAY rechecks them and opens the employer page in a separate tab. Complete any entries or uploads yourself using the approved PDF downloads as needed. The automated preview has no connection to the employer form and cannot submit it.
 
+### Submitting to a compatible portal
+
+Live submission is disabled by default. Enable an exact origin only if the portal operator permits automation and implements the contract below. Set `FRIDAY_LIVE_APPLICATION_ORIGINS` in the backend environment to a comma-separated list of exact public HTTPS origins, with no paths or trailing slashes.
+
+1. Open the filled local preview for the selected application.
+2. In **Live application submission**, confirm the portal permits automation and select **Review live submission**.
+3. Review the destination, answers, exact PDF hashes, and omitted fields. Required fields must be resolved. Explicitly authorize and select **Submit authorized application**.
+4. Check the saved outcome and receipt. For uncertain results, check directly with the portal. FRIDAY will block another automated attempt. Cancellation and the emergency stop can prevent dispatch before the request begins. Once it begins, the portal may already have received it.
+
+The compatible portal provides a public HTML page and accepts submission at that exact URL. It exposes one form with `data-friday-application="1"`, `method="post"`, `enctype="multipart/form-data"`, and `action=""`. Use named native controls with visible labels. Select options use their displayed text as values. Radio groups use `yes` and `no`, and a checked standalone checkbox uses `on`. Supported steps are already present as consecutive numbered `data-step` sections. Optional unanswered controls are omitted. Authentication, hidden state tokens, consent, embedded frames, and JavaScript-driven transitions require manual handling.
+
+The portal reads the `Idempotency-Key` request header, processes each key once, and returns one of these JSON responses. The two IDs are UUIDs. The request ID must echo the header.
+
+| Result | HTTP status | Body |
+|---|---:|---|
+| Confirmed | 201 | `{"request_id":"<uuid>","receipt_id":"<uuid>"}` |
+| Definitively rejected | 422 | `{"request_id":"<uuid>","status":"rejected"}` |
+
+The backend uses verified TLS and does not follow redirects. Other outcomes become uncertain after transmission starts. General Greenhouse, Lever, and Ashby forms continue to use inspection and manual handoff.
+
 For a Windows backend with an existing Windows Docker client backed by a Linux engine, use the same local pipe that FRIDAY uses:
 
 ```powershell

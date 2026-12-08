@@ -41,6 +41,12 @@ type BrowserInspection = {
     standard: string | null; availability: string; fill_status?: string;
   }[] } | null;
 };
+type Execution = { status: string; receipt?: string | null };
+type LiveReview = {
+  status: string; review_id?: string; destination?: string; can_submit?: boolean;
+  items?: { label: string; value?: string | boolean; file?: string; sha256?: string }[];
+  unresolved?: { label: string; required: boolean }[];
+};
 
 const button = "retry-button rounded-lg border px-4 py-2";
 const input = "profile-input mt-1 w-full rounded-lg border p-2";
@@ -105,6 +111,11 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
   const [inspection, setInspection] = useState<BrowserInspection | null>(null);
   const [sitePermitted, setSitePermitted] = useState(false);
   const [handoffAuthorized, setHandoffAuthorized] = useState(false);
+  const [livePermitted, setLivePermitted] = useState(false);
+  const [liveAuthorized, setLiveAuthorized] = useState(false);
+  const [liveReview, setLiveReview] = useState<LiveReview | null>(null);
+  const [execution, setExecution] = useState<Execution | null>(null);
+  const [dispatching, setDispatching] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const runKey = useRef<{ scope: string; id: string } | null>(null);
@@ -169,6 +180,10 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
     if (detail?.id !== identifier) {
       setInspection(null);
       setHandoffAuthorized(false);
+      setLiveReview(null);
+      setLiveAuthorized(false);
+      setLivePermitted(false);
+      setExecution(await request<Execution | null>("/" + identifier + "/execution"));
     }
     if (detail?.id !== identifier || detail.application_link !== next.application_link) setSitePermitted(false);
     setDetail(next);
@@ -182,6 +197,26 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
     }
     setInspection(null);
     setHandoffAuthorized(false);
+    setLiveReview(null);
+    setLiveAuthorized(false);
+  }
+
+  async function submitLive(application: Application, review: LiveReview) {
+    setDispatching(true);
+    setMessage("");
+    try {
+      setExecution(await request<Execution>("/" + application.id + "/execution", "POST", {
+        review_id: review.review_id, expected_version: application.version,
+        expected_link: application.application_link, authorize: liveAuthorized,
+      }));
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Refresh submission status before taking further action.");
+      try { setExecution(await request<Execution | null>("/" + application.id + "/execution")); } catch {}
+    } finally {
+      setDispatching(false);
+      setLiveReview(null);
+      setLiveAuthorized(false);
+    }
   }
 
   async function handoff(application: Application) {
@@ -284,6 +319,7 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
     </form> : <div className="mt-4 space-y-5">
       <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
         event.preventDefault();
+        if (dispatching) return;
         const form = new FormData(event.currentTarget);
         void act(async () => {
           const created = await request<Application>("", "POST", { job_id: field(form, "job"), career_id: field(form, "career") || null });
@@ -305,10 +341,10 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
             {workspace.careers.map((career) => <option value={career.id} key={career.id}>{career.name}</option>)}
           </select>
         </label>
-        <button className={button} type="submit" disabled={busy}>Open or create application</button>
+        <button className={button} type="submit" disabled={busy || dispatching}>Open or create application</button>
       </form>
       <label className="block max-w-xl">Application record
-        <select className={input} value={detail?.id ?? ""} disabled={busy} onChange={(event) => {
+        <select className={input} value={detail?.id ?? ""} disabled={busy || dispatching} onChange={(event) => {
           const id = event.target.value;
           if (id) void act(() => open(id));
           else void act(async () => { await closeInspection(); setDetail(null); });
@@ -332,7 +368,10 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
         </details>}
         {detail.missing_qualifications.length > 0 && <p>Missing qualifications · {detail.missing_qualifications.join(", ")}</p>}
         <div className="flex flex-wrap gap-2">
-          <button className={button} type="button" disabled={busy} onClick={() => void act(() => open(detail.id))}>Refresh readiness</button>
+          <button className={button} type="button" disabled={busy || dispatching} onClick={() => void act(async () => {
+            await open(detail.id);
+            setExecution(await request<Execution | null>(path + "/execution"));
+          })}>Refresh readiness</button>
           <button className={button} type="button" disabled={busy} onClick={() => void act(async () => {
             const scope = detail.id + ":" + detail.version;
             if (runKey.current?.scope !== scope) runKey.current = { scope, id: crypto.randomUUID() };
@@ -363,18 +402,20 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
                 }));
                 setSitePermitted(false);
               })}>Start browser inspection</button>
-            {inspection && browserActive(inspection) && <button className={button} type="button" disabled={busy}
+            {inspection && browserActive(inspection) && <button className={button} type="button" disabled={busy || dispatching}
               onClick={() => void act(async () => {
                 setInspection(await request<BrowserInspection>(path + "/browser/" + inspection.id, "DELETE"));
               })}>Cancel inspection</button>}
-            {(inspection?.status === "preview" || inspection?.status === "filled_preview") && <button className={button} type="button" disabled={busy || !detail.application_link}
+            {(inspection?.status === "preview" || inspection?.status === "filled_preview") && <button className={button} type="button" disabled={busy || dispatching || !detail.application_link}
               onClick={() => void act(async () => {
                 setHandoffAuthorized(false);
+                setLiveReview(null);
+                setLiveAuthorized(false);
                 setInspection(await request<BrowserInspection>(path + "/browser/" + inspection.id + "/fill", "POST", {
                   expected_version: detail.version, expected_link: detail.application_link,
                 }));
               })}>{inspection.status === "filled_preview" ? "Refresh filled local preview" : "Prepare filled local preview"}</button>}
-            <button className={button} type="button" disabled={busy || !detail.application_link ||
+            <button className={button} type="button" disabled={busy || dispatching || !detail.application_link ||
               (inspection?.status === "filled_preview" && !handoffAuthorized)}
               onClick={() => void act(() => handoff(detail))}>Take over in my browser</button>
           </div>
@@ -407,6 +448,51 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
               {fillLabels[item.fill_status ?? ""] ?? label(item.fill_status ?? item.availability)}
             </li>)}</ul>
           </details>}
+        </section>
+        <section className="space-y-2 rounded-lg border p-3" aria-label="Live application submission">
+          <h4 className="font-medium">Live application submission</h4>
+          {execution && <p role="status">{({
+            submitted: "Submitted and confirmed", failed: "Submission failed",
+            uncertain: "Submission outcome unknown. Check with the portal before taking further action.",
+            manual_intervention: "This portal needs manual handling",
+            dispatching: "Submission in progress",
+          } as Record<string, string>)[execution.status] ?? execution.status}</p>}
+          {execution?.receipt && <p>Receipt {execution.receipt}</p>}
+          {inspection?.status === "filled_preview" && (!execution || execution.status === "manual_intervention") && !dispatching && <>
+            <label className="profile-check">
+              <input type="checkbox" checked={livePermitted} onChange={(event) => setLivePermitted(event.target.checked)} />
+              I confirmed that this portal permits automated submission.
+            </label>
+            <button className={button} type="button" disabled={busy || !livePermitted}
+              onClick={() => void act(async () => {
+                setLiveAuthorized(false);
+                const review = await request<LiveReview>(path + "/execution/review", "POST", {
+                  expected_version: detail.version, expected_link: detail.application_link, permitted: livePermitted,
+                });
+                setLiveReview(review.status === "review" ? review : null);
+                if (review.status !== "review") setExecution(review);
+              })}>Review live submission</button>
+          </>}
+          {liveReview && !dispatching && <div className="space-y-2">
+            <p className="break-all">Destination {liveReview.destination}</p>
+            <ul className="list-disc pl-5 break-words">{liveReview.items?.map((item, index) =>
+              <li key={index}><bdi>{item.label}</bdi>{" · "}{item.file ?? answerText(item.value)}
+                {item.sha256 && <div className="text-xs">SHA-256 {item.sha256}</div>}</li>)}</ul>
+            {liveReview.unresolved?.map((item, index) => <p key={index}><bdi>{item.label}</bdi>
+              {item.required ? " · Required and unresolved" : " · Optional and omitted"}</p>)}
+            <label className="profile-check">
+              <input type="checkbox" checked={liveAuthorized} disabled={!liveReview.can_submit}
+                onChange={(event) => setLiveAuthorized(event.target.checked)} />
+              I authorize sending these exact answers and documents and submitting this application.
+            </label>
+            <button className={button} type="button" disabled={busy || !liveAuthorized || !liveReview.can_submit}
+              onClick={() => void submitLive(detail, liveReview)}>Submit authorized application</button>
+          </div>}
+          {(dispatching || liveReview) && <button className={button} type="button" onClick={() => void act(async () => {
+            setExecution(await request<Execution | null>(path + "/execution", "DELETE"));
+            setLiveReview(null);
+            setLiveAuthorized(false);
+          })}>Cancel live submission</button>}
         </section>
         <details>
           <summary>Application context and standard fields</summary>
@@ -572,7 +658,7 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
           </div>)}
         </div>}
       </div>
-      <button className={button} type="button" disabled={busy} onClick={() => void act(async () => {
+      <button className={button} type="button" disabled={busy || dispatching} onClick={() => void act(async () => {
         await closeInspection();
         setWorkspace(null); setToken(""); setDetail(null); setQueue(null); setAnswers(null);
         setEditor(blank); setHistory(null); setQuestion(null); setMessage(""); setWorkflowId("");

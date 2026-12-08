@@ -78,6 +78,7 @@ from backend.resume_tailoring import (
 from backend.cover_letters import LetterEdit
 from backend.application_answers import AnswerEdit, AnswerUpdate
 from backend.browser_inspection import BrowserHandoff, BrowserSessions, BrowserStart, BrowserTarget
+from backend.live_applications import LiveApplications, LiveReview, LiveSubmit
 from backend.applications import ApplicationDocuments, ApplicationRun, ApplicationScope, ApplicationStart, ApplicationUpdate, QuestionEdit
 from backend.resume_preparation import PreparationCommand
 from backend.tailoring_policy import PolicyFeedback, PolicyRestore, PolicySave, PolicyScope
@@ -145,6 +146,7 @@ def create_app(
         try:
             workflows.store.recover()
             browsers.recover()
+            live_applications.recover()
             yield
         finally:
             await browsers.close()
@@ -176,7 +178,9 @@ def create_app(
     preparation_service = workflows.preparation
     applications = workflows.applications
     browsers = BrowserSessions(applications, workflows.store)
+    live_applications = LiveApplications(browsers)
     app.state.browser_sessions = browsers
+    app.state.live_applications = live_applications
     configured_token = (
         local_auth_token
         if local_auth_token is not None
@@ -579,7 +583,9 @@ def create_app(
 
     @application.delete("/{application_id}/browser/{session_id}")
     async def cancel_browser(application_id: UUID, session_id: UUID):
-        return await browsers.cancel(application_id, session_id)
+        result = await browsers.cancel(application_id, session_id)
+        live_applications.cancel(application_id)
+        return result
 
     @application.post("/{application_id}/browser/{session_id}/fill")
     async def fill_browser(application_id: UUID, session_id: UUID, request: Request):
@@ -590,6 +596,24 @@ def create_app(
     async def takeover_browser(application_id: UUID, request: Request):
         command = await _body(request, BrowserHandoff, label="browser handoff")
         return await browsers.takeover(application_id, command)
+
+    @application.get("/{application_id}/execution")
+    async def application_execution(application_id: UUID):
+        return live_applications.status(application_id)
+
+    @application.post("/{application_id}/execution/review")
+    async def review_application_execution(application_id: UUID, request: Request):
+        command = await _body(request, LiveReview, label="submission review")
+        return await live_applications.stage(application_id, command)
+
+    @application.post("/{application_id}/execution")
+    async def submit_application_execution(application_id: UUID, request: Request):
+        command = await _body(request, LiveSubmit, label="submission authorization")
+        return await live_applications.submit(application_id, command)
+
+    @application.delete("/{application_id}/execution")
+    async def cancel_application_execution(application_id: UUID):
+        return live_applications.cancel(application_id)
 
     app.include_router(application)
 

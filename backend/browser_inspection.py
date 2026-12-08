@@ -84,7 +84,7 @@ def public_address(host):
     return addresses[0]
 
 
-def _get(host, address, path, deadline):
+def pinned_request(host, address, path, deadline, *, body=None, content_type=None, permit=None, request_id=None):
     context = ssl.create_default_context()
     with socket.create_connection((address, 443), timeout=max(.1, deadline - monotonic())) as connection:
         with context.wrap_socket(connection, server_hostname=host) as secured:
@@ -98,21 +98,38 @@ def _get(host, address, path, deadline):
             timer.daemon = True
             timer.start()
             try:
-                secured.sendall(f"GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: {AGENT}\r\n"
-                                "Accept: text/html, text/plain\r\nConnection: close\r\n\r\n".encode("ascii"))
+                headers = f"Host: {host}\r\nUser-Agent: {AGENT}\r\nConnection: close\r\n"
+                if body is None:
+                    headers += "Accept: text/html, text/plain\r\n"
+                else:
+                    headers += (f"Accept: application/json\r\nContent-Type: {content_type}\r\n"
+                                f"Content-Length: {len(body)}\r\nIdempotency-Key: {request_id}\r\n")
+                method = "GET" if body is None else "POST"
+                if permit:
+                    permit()
+                secured.sendall(f"{method} {path} HTTP/1.1\r\n{headers}\r\n".encode("ascii"))
+                if body is not None:
+                    secured.sendall(body)
                 with http.client.HTTPResponse(secured) as response:
                     response.begin()
                     mime = response.headers.get_content_type()
-                    if response.status != 200 or mime not in ("text/html", "text/plain"):
+                    accepted = response.status == 200 and mime in ("text/html", "text/plain") if body is None else (
+                        response.status in (201, 422) and mime == "application/json")
+                    if not accepted:
                         return response.status, mime, b""
-                    body = response.read(LIMIT + 1)
+                    limit = LIMIT if body is None else 4096
+                    payload = response.read(limit + 1)
                     if monotonic() >= deadline:
                         raise TimeoutError
-                    if len(body) > LIMIT:
+                    if len(payload) > limit:
                         raise InspectionBlocked("unsupported")
-                    return response.status, mime, body
+                    return response.status, mime, payload
             finally:
                 timer.cancel()
+
+
+def _get(host, address, path, deadline):
+    return pinned_request(host, address, path, deadline)
 
 
 def fetch_application(url, permit):
@@ -210,7 +227,7 @@ async def inspect_fields(page, selector):
             const required = node.required || node.getAttribute('aria-required') === 'true' || /\*$/.test(label)
             node.setAttribute('data-friday-control', String(index))
             const item = {label: (type === 'radio' && context) || label, context, type, required,
-                          control: index, explicit: Boolean(named || node.getAttribute('aria-label') || labels || context),
+                          control: index, name: node.name || '', explicit: Boolean(named || node.getAttribute('aria-label') || labels || context),
                           custom_validation: node.hasAttribute('data-friday-pattern'),
                           autocomplete: node.getAttribute('autocomplete') || '', members: [{index, label}]}
             const groupKey = node.name && group && type === 'radio' && context ? node.name : null
@@ -318,6 +335,7 @@ class BrowserSessions:
         self.report = None
         self.preview = None
         self.fill_scope = None
+        self.live_fields = None
         self.fill_lock = asyncio.Lock()
 
     def permitted(self):
@@ -355,7 +373,7 @@ class BrowserSessions:
 
     @staticmethod
     def _public_report(report):
-        internal = {"control", "members", "autocomplete", "explicit", "document_kind", "custom_validation"}
+        internal = {"control", "members", "autocomplete", "explicit", "document_kind", "custom_validation", "name"}
         return {**report, "fields": [{key: value for key, value in field.items() if key not in internal}
                                     for field in report["fields"]]}
 
@@ -399,6 +417,7 @@ class BrowserSessions:
                     attached = {field["document_kind"] for field in report["fields"] if field["fill_status"] == "attached"}
                     self.fill_scope = (filled, self._answer_digest(filled, values),
                                        {kind: digest for kind, digest in documents.items() if kind in attached})
+                    self.live_fields = report["fields"]
                     self.report = self._public_report(report)
                     self._update(str(session), "filled_preview")
                     self.supervisor.append_event(AuditEvent(event="browser_filled", workflow_id=str(session), agent="application"))
@@ -505,6 +524,7 @@ class BrowserSessions:
         finally:
             self.preview = None
             self.fill_scope = None
+            self.live_fields = None
             if status not in ("closed", "timed_out"):
                 self.report = None
             self._update(session, status)
