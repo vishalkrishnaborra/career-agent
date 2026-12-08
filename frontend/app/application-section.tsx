@@ -43,6 +43,8 @@ const labels: Record<string, string> = {
   country_conflict: "The country conflicts with the listing", uncertain: "Eligibility needs review",
   ineligible: "Eligibility requirements are unmet", missing_qualifications: "Qualifications need review",
   duplicate_listing: "Multiple records refer to a merged listing",
+  resume_outdated: "The attached resume needs a current approval",
+  letter_outdated: "The attached cover letter needs a current approval",
 };
 const label = (key: string) => labels[key] ?? key;
 const title = (item: Pick<Job, "title" | "company">) => [item.title ?? "Untitled listing", item.company].filter(Boolean).join(" · ");

@@ -37,6 +37,12 @@ type KnowledgeEntry = {
 };
 
 type FieldKind = "text" | "textarea" | "select" | "date" | "number" | "list";
+const metricDimensions = ["time", "speed", "scale", "volume", "accuracy", "efficiency", "reliability"];
+type Metric = { dimension: string; value: string; unit: string; measurement: string; outcome: string; action: string };
+const emptyMetric: Metric = { dimension: "time", value: "", unit: "", measurement: "", outcome: "", action: "" };
+const metricFields = { value: "Measured value", unit: "Unit", measurement: "What was measured", outcome: "Outcome", action: "Action you took" };
+const metricCategories = ["experience", "project", "achievement"];
+const savedMetrics = (entry: KnowledgeEntry) => Array.isArray(entry.data.metrics) ? entry.data.metrics as Metric[] : [];
 type FieldDefinition = {
   key: string;
   label: string;
@@ -294,6 +300,7 @@ export default function KnowledgeSection({ backendUrl }: KnowledgeSectionProps) 
     emptyForm("skill"),
   );
   const [confirmed, setConfirmed] = useState(false);
+  const [metrics, setMetrics] = useState<Metric[]>([]);
   const [confirmOverwrite, setConfirmOverwrite] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -343,6 +350,7 @@ export default function KnowledgeSection({ backendUrl }: KnowledgeSectionProps) 
   function startNewEntry(): void {
     setSelected(null);
     setForm(emptyForm(category));
+    setMetrics([]);
     setConfirmed(false);
     setConfirmOverwrite(false);
     setMessage("");
@@ -352,6 +360,7 @@ export default function KnowledgeSection({ backendUrl }: KnowledgeSectionProps) 
     setSelected(entry);
     setCategory(entry.category);
     setForm(entryForm(entry));
+    setMetrics(savedMetrics(entry));
     setConfirmed(entry.confirmation_status === "user_confirmed");
     setConfirmOverwrite(false);
     setMessage("");
@@ -367,6 +376,7 @@ export default function KnowledgeSection({ backendUrl }: KnowledgeSectionProps) 
     setMessage("");
     try {
       const data = dataFromForm(category, form);
+      if (metricCategories.includes(category)) data.metrics = metrics;
       const existingEvidence = selected?.evidence ?? [];
       const response = await fetch(
         selected
@@ -399,6 +409,7 @@ export default function KnowledgeSection({ backendUrl }: KnowledgeSectionProps) 
       setEntries(await fetchEntries());
       setSelected(updated);
       setForm(entryForm(updated));
+      setMetrics(savedMetrics(updated));
       setConfirmed(updated.confirmation_status === "user_confirmed");
       setConfirmOverwrite(false);
       setMessage("Professional information saved.");
@@ -600,6 +611,7 @@ export default function KnowledgeSection({ backendUrl }: KnowledgeSectionProps) 
                 const nextCategory = event.target.value as KnowledgeCategory;
                 setCategory(nextCategory);
                 setForm(emptyForm(nextCategory));
+                setMetrics([]);
               }}
             >
               {categories.map((item) => (
@@ -657,6 +669,29 @@ export default function KnowledgeSection({ backendUrl }: KnowledgeSectionProps) 
               )}
             </label>
           ))}
+          {metricCategories.includes(category) && <fieldset className="space-y-3">
+            <legend className="font-medium">Measured accomplishments</legend>
+            <p className="supporting-text">Enter the exact measurement and its context, then confirm it with the knowledge entry.</p>
+            {metrics.map((metric, index) => <div key={index} className="grid gap-2 rounded-lg border p-3 sm:grid-cols-2">
+              <label>Metric dimension<select className="profile-input mt-1 w-full rounded-lg border p-2" value={metric.dimension}
+                onChange={(event) => {
+                  setMetrics(metrics.map((item, i) => i === index ? { ...item, dimension: event.target.value } : item));
+                  setConfirmed(false);
+                }}>{metricDimensions.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
+              {(Object.keys(metricFields) as (keyof typeof metricFields)[]).map((key) => <label key={key}>{metricFields[key]}
+                <input className="profile-input mt-1 w-full rounded-lg border p-2" value={metric[key]} required
+                  maxLength={key === "value" ? 24 : key === "unit" ? 40 : key === "measurement" ? 120 : 160}
+                  onChange={(event) => {
+                    setMetrics(metrics.map((item, i) => i === index ? { ...item, [key]: event.target.value } : item));
+                    setConfirmed(false);
+                  }} /></label>)}
+              <button className="underline text-left" type="button" disabled={busy} onClick={() => {
+                setMetrics(metrics.filter((_, i) => i !== index)); setConfirmed(false);
+              }}>Remove metric</button>
+            </div>)}
+            <button className="retry-button rounded-lg border px-4 py-2" type="button" disabled={busy || metrics.length >= 8}
+              onClick={() => { setMetrics([...metrics, { ...emptyMetric }]); setConfirmed(false); }}>Add measured accomplishment</button>
+          </fieldset>}
           <label className="profile-field flex items-center gap-2">
             <input
               type="checkbox"

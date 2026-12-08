@@ -13,6 +13,7 @@ from backend.job_matching import evaluate
 from backend.job_models import JobError, OpportunitySearch
 from backend.resume_tailoring import TailoringStore, _clean, _job_digest, _phrase
 from backend.resume_templates import TemplateError, TemplateModel, VersionGuard
+from backend.tailoring_policy import PolicyPin
 from backend.vault import VaultError
 
 MAX_PREPARATIONS = 6
@@ -45,6 +46,7 @@ class PreparationTarget(TemplateModel):
     template_id: UUID | None = None
     template_version: int | None = None
     listing_digest: str | None = None
+    policy: PolicyPin | None = Field(default=None, exclude_if=lambda value: value is None)
     issue: PreparationIssue | None = None
 
 
@@ -126,6 +128,7 @@ class Preparation:
                         target.issue = "template_required"
                     else:
                         target.template_id, target.template_version = template.id, template.version
+                        target.policy = self.tailoring.policies.effective(career.id)[0]
             targets.append(target)
         return targets
 
@@ -137,6 +140,8 @@ class Preparation:
         template = self.tailoring.configured_template(career)
         if (template.id, template.version) != (target.template_id, target.template_version):
             raise TemplateError(409, "The template changed after planning.")
+        if self.tailoring.policies.effective(career.id)[0] != target.policy:
+            raise TemplateError(409, "The effective tailoring policy changed after planning.")
         return job, career, template
 
     def evaluate(self, target):
@@ -148,12 +153,13 @@ class Preparation:
     def prepare(self, target, progress, permit):
         job, career, template = self._inputs(target)
         identifier = uuid5(NAMESPACE_URL, "friday:preparation:" + target.model_dump_json())
-        version = self.tailoring.prepare_draft(identifier, job.id, career, template, target.listing_digest, permit)
+        version = self.tailoring.prepare_draft(identifier, job.id, career, template, target.listing_digest, permit, policy_pin=target.policy)
         progress.draft_id = identifier
         try:
             resume = self.tailoring.render(identifier, VersionGuard(expected_version=version), permit=permit, reuse=True)
             checks = resume["render"]["checks"]
-            if not checks["page_limit_met"] or not checks["text_extractable"] or checks["missing_text_slots"]:
+            if (not checks["page_limit_met"] or not checks["text_extractable"] or checks["missing_text_slots"]
+                    or resume["policy_issues"] or resume["stale_reasons"]):
                 progress.issues.append("resume_validation")
         except (TemplateError, VaultError):
             progress.issues.append("resume_failed")

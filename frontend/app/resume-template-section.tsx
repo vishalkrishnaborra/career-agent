@@ -12,7 +12,10 @@ type Inspection = {
 type Snapshot = {
   name: string; description: string; page_limit: number; source: string; values: Record<string, string>;
   allow_reorder: boolean; optional_sections: string[]; section_order: string[] | null; included_sections: string[] | null;
+  master?: { id: string; version: number } | null;
 };
+type MasterSummary = { id: string; version: number; name: string };
+type Master = MasterSummary & { source: string; history: { version: number; created: string }[] };
 type Summary = {
   id: string; name: string; description: string; page_limit: number; version: number; locked: boolean;
   is_default: boolean; status: "draft" | "ready"; updated_at: string;
@@ -48,6 +51,9 @@ function Diagnostics({ issues }: { issues: Issue[] }) {
 export default function ResumeTemplateSection({ backendUrl }: { backendUrl: string }) {
   const [token, setToken] = useState("");
   const [templates, setTemplates] = useState<Summary[] | null>(null);
+  const [masters, setMasters] = useState<MasterSummary[]>([]);
+  const [masterId, setMasterId] = useState("");
+  const [masterView, setMasterView] = useState<Master | null>(null);
   const [selected, setSelected] = useState<Details | null>(null);
   const [draft, setDraft] = useState<Snapshot | null>(null);
   const [inspection, setInspection] = useState<Inspection | null>(null);
@@ -102,10 +108,11 @@ export default function ResumeTemplateSection({ backendUrl }: { backendUrl: stri
   }
 
   async function open() {
-    const items = await request<Summary[]>();
+    const [items, masterList] = await Promise.all([request<Summary[]>(), request<MasterSummary[]>("/masters")]);
     const first = items.find((item) => item.is_default) ?? items[0];
     if (first) show(await request<Details>("/" + first.id));
     setTemplates(items);
+    setMasters(masterList);
   }
 
   async function change(path: string, method: string, payload?: object) {
@@ -127,11 +134,24 @@ export default function ResumeTemplateSection({ backendUrl }: { backendUrl: stri
       let source: string;
       try { source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await file.arrayBuffer()); }
       catch { throw new Error("Save the LaTeX source as UTF-8 and import it again."); }
-      await change("", "POST", { name: importName, source });
+      const submitter = (event.nativeEvent as SubmitEvent).submitter;
+      if (submitter?.getAttribute("value") === "template") {
+        await change("", "POST", { name: importName, source });
+        setFile(null); setImportName("");
+        if (fileInput.current) fileInput.current.value = "";
+        setMessage("Working template imported. Review its syntax and editable slots.");
+        return;
+      }
+      const replacement = masters.find((item) => item.id === masterId);
+      const saved = await request<Master>("/masters" + (replacement ? "/" + replacement.id : ""),
+        replacement ? "PUT" : "POST", { name: importName, source, ...(replacement ? { expected_version: replacement.version } : {}) });
+      setMasters(await request<MasterSummary[]>("/masters"));
+      setMasterId(saved.id);
+      setMasterView(saved);
       setFile(null);
       setImportName("");
       if (fileInput.current) fileInput.current.value = "";
-      setMessage("Template imported. Review the syntax and conversion status.");
+      setMessage("Master saved privately. Build or replace its working template when ready.");
     });
   }
 
@@ -212,12 +232,23 @@ export default function ResumeTemplateSection({ backendUrl }: { backendUrl: stri
           setToken(""); setTemplates(null); setSelected(null); setDraft(null); setInspection(null);
           setPreviewSource(null); setHistoryView(null); setFile(null); setImportName(""); setCopyName("");
           setSlotName(""); setMessage(""); setIssues([]);
+          setMasters([]); setMasterId(""); setMasterView(null);
         }}>Lock template workspace</button>
       </div>
       {dirty && <p className="supporting-text">Unsaved edits <button className="underline" type="button" disabled={busy}
         onClick={() => { if (selected) show(selected); }}>Discard edits</button></p>}
       <details className="space-y-3">
-        <summary className="font-medium">Import a LaTeX template</summary>
+        <summary className="font-medium">Master resumes and LaTeX import</summary>
+        <div className="flex flex-wrap items-end gap-2">
+          <label>Saved master<select className={input} value={masterId} disabled={busy || !!dirty} onChange={(event) => {
+            setMasterId(event.target.value); setMasterView(null);
+          }}>
+            <option value="">New master resume</option>
+            {masters.map((item) => <option key={item.id} value={item.id}>{item.name} · v{item.version}</option>)}
+          </select></label>
+          <button className={button} type="button" disabled={busy || !masterId || !!dirty}
+            onClick={() => void run(async () => setMasterView(await request<Master>("/masters/" + masterId)))}>Load saved master</button>
+        </div>
         <form className="grid items-end gap-2 md:grid-cols-3" onSubmit={importFile}>
           <label>LaTeX source file<input ref={fileInput} className={input} type="file" accept=".tex" required disabled={busy || !!dirty}
             onChange={(event) => {
@@ -225,10 +256,34 @@ export default function ResumeTemplateSection({ backendUrl }: { backendUrl: stri
               setFile(chosen);
               if (chosen) setImportName(chosen.name.replace(/\.tex$/i, "").slice(0, 100));
             }} /></label>
-          <label>Imported template name<input className={input} required maxLength={100} disabled={busy || !!dirty}
+          <label>Master name<input className={input} required maxLength={100} disabled={busy || !!dirty}
             value={importName} onChange={(event) => setImportName(event.target.value)} /></label>
-          <button className={button} type="submit" disabled={busy || !!dirty}>Import .tex file</button>
+          <button className={button} type="submit" disabled={busy || !!dirty}>{masterId ? "Replace master with .tex file" : "Import master .tex file"}</button>
+          <button className={button} type="submit" value="template" disabled={busy || !!dirty}>Import a working template</button>
         </form>
+        {masterView && <div className="space-y-2">
+          <p>{masterView.name} · Master revision {masterView.version}</p>
+          <button className={button} type="button" disabled={busy || !!dirty}
+            onClick={() => void run(async () => {
+              await change("", "POST", { name: masterView.name, source: masterView.source, master: { id: masterView.id, version: masterView.version } });
+              setMessage("Working template created. Convert its editable text, save, then lock it.");
+            })}>Create working template from master</button>
+          {selected && !selected.locked && <button className={button} type="button" disabled={busy || !!dirty}
+            onClick={() => void run(async () => {
+              const report = await request<Inspection>("/inspect", "POST", { source: masterView.source });
+              changeDraft({ source: masterView.source, master: { id: masterView.id, version: masterView.version }, values: {},
+                section_order: null, included_sections: null, optional_sections: [], allow_reorder: false });
+              setInspection(report);
+              setMessage("Master loaded into the working copy. Convert and save it as a new template revision.");
+            })}>Load master into selected template</button>}
+          <details><summary>Master source and revision history</summary>
+            <label>Master revision<select className={input} value={masterView.version} onChange={(event) => {
+              const version = event.target.value;
+              void run(async () => setMasterView(await request<Master>("/masters/" + masterView.id + "?version=" + version)));
+            }}>{masterView.history.map((row) => <option value={row.version} key={row.version}>Version {row.version} · {dateLabel(row.created)}</option>)}</select></label>
+            <textarea aria-label="Original master LaTeX" className={sourceInput} readOnly rows={8} value={masterView.source} />
+          </details>
+        </div>}
         <button className={button} type="button" disabled={busy || !!dirty} onClick={() => void run(async () => {
           await change("/example", "POST");
           setMessage("Synthetic template added.");
@@ -237,6 +292,7 @@ export default function ResumeTemplateSection({ backendUrl }: { backendUrl: stri
       {selected && draft && <div className="space-y-4 border-t pt-4">
         <div className="space-y-2">
           <h3 className="font-medium">{selected.name} · Version {selected.version}</h3>
+          {draft.master && <p className="supporting-text">Linked master revision {draft.master.version}</p>}
           <p className="supporting-text">{title[selected.status]} · {selected.locked ? "Locked" : "Editable"}{selected.is_default ? " · Default" : ""}</p>
           <div className="flex flex-wrap gap-2">
             <button className={button} type="button" disabled={unavailable || !!dirty || selected.status === "draft"} onClick={() => void run(async () => {

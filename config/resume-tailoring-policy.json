@@ -1,0 +1,13 @@
+{
+  "max_pages": 1,
+  "text_only": true,
+  "writing_style": "concise",
+  "summary": "omit",
+  "allow_section_reorder": true,
+  "section_priority": ["skill", "coursework", "project", "experience", "achievement"],
+  "prefer_xyz": true,
+  "metric_dimensions": ["time", "speed", "scale", "volume", "accuracy", "efficiency", "reliability"],
+  "max_skills": 6,
+  "entry_words": 25,
+  "instructions": ""
+}

@@ -381,6 +381,9 @@ class Applications:
             concerns.append(match.eligibility)
         if match and match.missing_requirements:
             concerns.append("missing_qualifications")
+        for kind, document in documents.items():
+            if document["status"] == "outdated":
+                concerns.append(f"{kind}_outdated")
         unanswered = sum(item["required"] and item["status"] != "answered" for item in questions)
         ready = not concerns and not unanswered and all(item["status"] == "approved" for item in documents.values())
         if not privacy:

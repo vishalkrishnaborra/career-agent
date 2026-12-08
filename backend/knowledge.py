@@ -344,6 +344,24 @@ class KnowledgeBase:
                             })
         return facts
 
+    def resume_metrics(self, profile) -> list[dict]:
+        if profile is None:
+            return []
+        confirmed = set(profile.confirmed_fields)
+        result = []
+        for category in ("experience", "project", "achievement"):
+            collection, _ = _COLLECTIONS[category]
+            for index, record in enumerate(getattr(profile.professional, collection)):
+                path = self._entry_path(category, index)
+                for position, metric in enumerate(record.metrics):
+                    if confirmed & {"professional", f"professional.{collection}", path, f"{path}.metrics", f"{path}.metrics.{position}"}:
+                        result.append({
+                            "category": category, "field": f"metric:{metric.dimension}", "text": metric.accomplishment(),
+                            "entry_id": record.provenance.record_id,
+                            "sources": sorted({ref.source_type for ref in record.provenance.evidence}),
+                        })
+        return result
+
     def _validated_record(
         self,
         category: KnowledgeCategory,

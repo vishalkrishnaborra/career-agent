@@ -20,11 +20,12 @@ _BANNED = frozenset("""
     addbibresource verb verbatim verbinput lstinputlisting minted externaldocument catchfile readfile
     filecontents filecontentsdef embedfile attachfile
 """.split())
-_MACRO = {"newcommand", "providecommand"}
+_MACRO = {"newcommand", "providecommand", "renewcommand"}
+_LAYOUT_REDEFINITIONS = {"familydefault", "baselinestretch", "labelitemi", "labelitemii"}
 _CLASSES = {"article", "extarticle", "moderncv"}
 _PACKAGES = frozenset("""
     geometry xcolor color hyperref enumitem titlesec tabularx array microtype fontenc inputenc
-    lmodern helvet times mathptmx parskip ragged2e babel fancyhdr fontawesome fontawesome5
+    lmodern sourcesanspro helvet times mathptmx parskip ragged2e babel fancyhdr fontawesome fontawesome5
     amsmath amssymb charter newtxtext newtxmath multicol setspace needspace iftex
 """.split())
 _ENVIRONMENTS = frozenset("""
@@ -46,6 +47,7 @@ _COMMANDS = frozenset("""
     pagestyle thispagestyle pagenumbering fancyhf fancyhead fancyfoot thepage
     titlespacing titleformat titlerule textwidth linewidth paperwidth paperheight textheight tabcolsep
     parindent parskip itemsep topsep leftmargin arraystretch headrulewidth footrulewidth
+    familydefault sfdefault rmdefault ttdefault baselinestretch
     href url nolinkurl protect LaTeX TeX textendash textemdash textbullet textbackslash
     textasciitilde textasciicircum textbar textless textgreater textunderscore
     quad qquad enspace thinspace ldots dots cdot circ bullet ensuremath
@@ -57,7 +59,7 @@ _TEXT_ARGUMENTS = {
 _ARGUMENT_COUNTS = {
     **dict.fromkeys("documentclass usepackage RequirePackage begin end geometry hypersetup color hspace vspace section subsection subsubsection paragraph title author date moderncvstyle moderncvcolor moderncvicons pagestyle thispagestyle pagenumbering url nolinkurl ensuremath linebreak nopagebreak pagebreak setlist labelenumi labelitemi labelitemii cline fancyhf fancyhead fancyfoot titleformat titlespacing".split(), 1),
     **dict.fromkeys("name phone email social setlength addtolength setcounter rule fontsize".split(), 2),
-    "definecolor": 3, "address": 3, "cventry": 6, "cvitem": 2, "newcommand": 2, "providecommand": 2,
+    "definecolor": 3, "address": 3, "cventry": 6, "cvitem": 2, "newcommand": 2, "providecommand": 2, "renewcommand": 2,
     "titlespacing": 4, "titleformat": 5, "newlength": 1, "newcounter": 1, "stepcounter": 1,
     **{command: max(indices) + 1 for command, indices in _TEXT_ARGUMENTS.items()},
 }
@@ -223,7 +225,7 @@ def inspect_source(source: str) -> Inspection:
     body_start = None
     env_stack: list[tuple[str, int]] = []
     nested: list[tuple[int, int]] = []
-    declared: set[str] = set()
+    declared: dict[str, tuple[int, set[int]]] = {}
     class_count = 0
     for token in commands:
         name = token[0][1:]
@@ -232,7 +234,8 @@ def inspect_source(source: str) -> Inspection:
         if name.casefold() in _BANNED or name.casefold().startswith(("pdfextension", "shell", "openout", "directlua")):
             report("unsafe", token.start(), f"Blocked LaTeX command \\{name}.")
             continue
-        args = _arguments(masked, token.end(), braces, _ARGUMENT_COUNTS.get(name, 8 if name in declared else 0))
+        count, text_arguments = declared.get(name, (_ARGUMENT_COUNTS.get(name, 0), _TEXT_ARGUMENTS.get(name, set())))
+        args = _arguments(masked, token.end(), braces, count)
         required = [(a, b) for a, b, optional in args if not optional]
         first = masked[slice(*required[0])].strip() if required else ""
         environment_arguments = {"minipage": 2, "tabular": 2, "tabularx": 3, "multicols": 2, "adjustwidth": 3}
@@ -241,15 +244,27 @@ def inspect_source(source: str) -> Inspection:
             required = [(a, b) for a, b, optional in args if not optional]
         if name in _MACRO and body_start is None:
             target = re.fullmatch(r"\\([A-Za-z]+)", first)
-            if target and target[1] not in _COMMANDS | _MACRO and target[1].casefold() not in _BANNED and len(required) >= 2:
-                declared.add(target[1])
+            if name == "renewcommand":
+                if not target or target[1] not in _LAYOUT_REDEFINITIONS or len(required) != 2 or any(optional for _, _, optional in args):
+                    report("unsupported", token.start(), "Only fixed layout commands may be redefined.")
+            elif (target and target[1] not in _COMMANDS | _MACRO and target[1] not in declared
+                    and target[1].casefold() not in _BANNED and len(required) >= 2):
+                body_text = masked[slice(*required[1])]
+                options = [masked[start:end].strip() for start, end, optional in args if optional]
+                count = int(options[0]) if options and re.fullmatch(r"[0-9]", options[0]) else 0
+                wrapper = r"\\(?:textbf|textit|textsc|textsf|textnormal|emph|mbox)\s*\{\s*#1\s*\}"
+                editable = {0} if count == 1 and len(options) == 1 and re.fullmatch(
+                    rf"\s*(?:\\item\s*)?(?:{wrapper}|\\textcolor\s*\{{[A-Za-z][A-Za-z0-9-]*\}}\s*\{{\s*{wrapper}\s*\}})\s*",
+                    body_text,
+                ) else set()
+                declared[target[1]] = (count, editable)
             else:
                 report("unsupported", token.start(), "Use a simple named macro with an explicit definition.")
         elif name not in _COMMANDS and name not in declared:
             report("unsupported", token.start(), f"Unsupported LaTeX command \\{name}.")
         index = 0
         for start, end, optional in args:
-            if optional or index not in _TEXT_ARGUMENTS.get(name, set()):
+            if optional or index not in text_arguments:
                 protected.append((start, end))
             index += int(not optional)
         if name == "documentclass":

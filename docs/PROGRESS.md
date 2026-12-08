@@ -26,6 +26,7 @@
 | M4.3 — LaTeX compilation and PDF generation | Completed |
 | M4.4 — Resume validation, comparison and version management | Completed |
 | M4.5 — Resume tailoring agent and workflow integration | Completed |
+| M4.6 — Adaptive resume tailoring policy and evaluation | Completed |
 | M5.1 — Application preparation and intelligent answer bank | Completed |
 
 ## M0.5 verified results
@@ -208,5 +209,13 @@
 - The dashboard supports application creation, document selection, questions, answer revisions, readiness, and the consolidated review queue. The supervisor delegates authorized preparation to the Application Agent using the existing permission, approval, and redacted audit controls. Preparation is deterministic. No dependencies were added.
 - All 172 backend tests passed with real compilation enabled. Frontend type checking, production build, and `pip check` passed. The npm production dependency audit reported zero vulnerabilities. Chrome exercised confirmed fields, scoped supervisor approval, exact PDF attachment, evidence suggestions, answer confirmation and history, manual consent review, and locking. Live HTTP verified authorization, no-store responses, CORS, encrypted answer contents, and queue and audit redaction.
 - The Debian inspection backend was restarted with its existing token and data directory. The Windows inspection frontend stayed running.
+
+## M4.6 verified results
+
+- Added encrypted global and career-specific policy revisions, feedback proposals with explicit confirmation, conflict checks, and restoration as a new revision. The starter policy sets a one-page text-only target and can be activated separately from the existing standard behavior.
+- Added a private master LaTeX library with replacement history and linked working templates. Conversion verifies that the working copy reproduces the saved master before applying changes. The compiler image provides offline Source Sans Pro support.
+- Added confirmed structured metrics to the professional knowledge base, targeted metric questions, and deterministic evidence selection and section ordering. Policy-aware checks enforce the page cap and protect unchanged template formatting. Selected evidence and relevant policy or master changes invalidate exact resume approval and flag the existing application attachment.
+- All 175 backend tests passed with real compilation enabled. Evaluation cases covered factuality, job-specific skill ordering, unchanged optimal wording, concise entries, exact metric values, and formatting fidelity. Synthetic PDFs verified US Letter geometry, embedded Source Sans Pro, coloured small-cap headings, pipe-separated skills, and the unchanged authorization banner.
+- Frontend type checking, production build, and `pip check` passed. The npm production dependency audit reported zero vulnerabilities. Production Chrome verified local master import, policy confirmation, real PDF comparison, approval, and the stale application flag. Live security checks verified local authorization, no-store responses, CORS, encrypted master storage, and the rebuilt compiler's sandbox. Validation used synthetic data.
 
 This file records milestone status only; it does not define requirements for pending work.

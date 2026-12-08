@@ -166,6 +166,27 @@ class Education(ProfessionalRecord):
     relevant_coursework: list[str] = Field(default_factory=list)
 
 
+class ProfessionalMetric(StrictModel):
+    dimension: Literal["time", "speed", "scale", "volume", "accuracy", "efficiency", "reliability"]
+    value: str = Field(strict=True, pattern=r"^[+-]?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?$", max_length=24)
+    unit: str = Field(min_length=1, max_length=40)
+    measurement: str = Field(min_length=1, max_length=120)
+    outcome: str = Field(min_length=1, max_length=160)
+    action: str = Field(min_length=1, max_length=160)
+
+    @field_validator("unit", "measurement", "outcome", "action")
+    @classmethod
+    def clean_text(cls, text):
+        text = " ".join(text.split())
+        if not text or any(ord(char) < 32 or 0x7f <= ord(char) < 0xa0 or 0xd800 <= ord(char) <= 0xdfff for char in text):
+            raise ValueError("Use readable metric wording.")
+        return text
+
+    def accomplishment(self):
+        quantity = self.value + ("" if self.unit in ("%", "×") else " ") + self.unit
+        return f"{self.outcome.rstrip('.')} as measured by {quantity} {self.measurement.rstrip('.')}, by {self.action.rstrip('.')}."
+
+
 class Experience(ProfessionalRecord):
     kind: Literal["work", "internship", "research"]
     organization: str
@@ -176,6 +197,7 @@ class Experience(ProfessionalRecord):
     currently_working: bool | None = None
     summary: str | None = None
     accomplishments: list[str] = Field(default_factory=list)
+    metrics: list[ProfessionalMetric] = Field(default_factory=list, max_length=8, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def validate_date_range(self) -> Experience:
@@ -191,6 +213,7 @@ class Project(ProfessionalRecord):
     url: AnyHttpUrl | None = None
     start_date: date | None = None
     end_date: date | None = None
+    metrics: list[ProfessionalMetric] = Field(default_factory=list, max_length=8, exclude_if=lambda value: not value)
 
 
 class Certification(ProfessionalRecord):
@@ -233,6 +256,7 @@ class ProfessionalAchievement(ProfessionalRecord):
     issuer: str | None = None
     achieved_on: date | None = None
     details: str | None = None
+    metrics: list[ProfessionalMetric] = Field(default_factory=list, max_length=8, exclude_if=lambda value: not value)
 
 
 class ProfessionalProfile(StrictModel):

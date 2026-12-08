@@ -6,7 +6,7 @@ FRIDAY (`career-agent`) is a personal-first project for career research and appl
 
 ## Status
 
-**M5.1 — Local application preparation and answer bank.**
+**M5.1 application preparation and M4.6 adaptive resume tailoring.**
 
 The local app supports encrypted profile details, document review, a professional knowledge base, and guided onboarding. The dashboard includes public job-board discovery, manual listings, specialist workflows, provider settings, approvals, and execution history. Model generation is off by default.
 
@@ -165,11 +165,19 @@ $env:FRIDAY_TEST_COMPILER = "1"
 .\.venv\Scripts\python.exe -m pytest -q tests/test_resume_compiler.py
 ```
 
-The image installs Debian's recommended LaTeX packages, Latin Modern, and CM-Super fonts at build time. CM-Super supplies fonts pdfLaTeX can load directly from the read-only image. Templates using additional classes, fonts, or packages need an explicitly provisioned image. FRIDAY uses the local Docker socket and requires the prebuilt image, Linux seccomp, and container resource limits. Each render uses the original locked template and escaped values, with a read-only container, no network or host mounts, and a temporary in-memory work directory. Shell escapes and on-demand package downloads are disabled.
+The image installs LaTeX packages, Latin Modern, CM-Super, and Debian's Source Sans Pro files at build time. Rebuild the image after updating FRIDAY to use Source Sans Pro offline. FRIDAY uses the local Docker socket and requires the prebuilt image, Linux seccomp, and container resource limits. Each render uses the original locked template and escaped values, with a read-only container, no network or host mounts, and a temporary in-memory work directory. Shell escapes and on-demand package downloads are disabled. [Debian TeX Live font package](https://packages.debian.org/bookworm/texlive-fonts-extra)
 
 Use **Compile PDF**, **Preview PDF**, and **Approve this rendered PDF** after content review. Download the exact PDF or LaTeX used for that render. The review displays the actual page count. If text exceeds the page limit or a LaTeX box, choose shorter confirmed wording or omit a slot, save a new version, and compile again. FRIDAY preserves the locked formatting and leaves all content changes for explicit review. A new render, draft edit, or template revision invalidates prior rendered approval. Rendered documents remain in the encrypted local vault. Downloaded copies are ordinary files in the selected folder.
 
 ### Compare and manage resume versions
+
+Open **Resume templates → Master resumes and LaTeX import** to import a private UTF-8 `.tex` file into the encrypted master library. Create a working template from it and select literal wording for editable slots. FRIDAY checks that the converted source reproduces the imported master before tailoring. Lock the working template and select it as the default or on the relevant career profile. To replace a master, select it in the same panel and upload a new revision. Create or update its working template and select the new locked revision before generating a new draft. Older masters and linked drafts remain available for comparison. Standalone working-template import is still available for sources that already have FRIDAY slots. The offline compiler supports pdfLaTeX's `sourcesanspro` package, Letter geometry, custom text wrappers, compact spacing, and coloured small-cap headings. External assets and file-backed commands remain blocked.
+
+In **Resume preparation → Tailoring policies**, load the global policy or a career profile's full override. Use the one-page starter settings and explicitly confirm and save them to activate adaptive tailoring. Existing workspaces retain standard tailoring until a policy is saved. A career profile can inherit the global policy. Feedback produces a proposal and requires confirmation before saving. Custom `prefer:` and `avoid:` lines affect selection of evidence-backed wording. `note:` lines are review notes. Restore a saved policy as a new revision.
+
+In **Knowledge base**, add measured accomplishments to experience, project, or achievement entries. Confirm the exact value, unit, measurement, outcome, and action. FRIDAY can use that measurement in XYZ-style wording without recalculating its value. Unmeasured content can prompt questions in Resume preparation. Tailoring uses the stricter saved page limit, changes wording only in editable slots, and reorders only sections the template and policy both allow. Long or unavailable evidence and incompatible template rules may still need manual review. Original static text remains available for review and is preserved.
+
+Relevant policy, master, template, and evidence changes can make a resume stale. Regenerate or create a draft from the current locked template and review the new PDF. Applications flag stale attached resumes and keep the existing association until you choose a newly approved PDF.
 
 Find drafts by career profile, company, and target job in **Resume preparation**. Choose a revision from **Version history**, then choose **Compare against** and open **Compare PDFs side by side**. The original preview is compiled from the pinned template's original saved values. It remains available when you edit, restore, or duplicate the tailored resume. Comparison marks added, removed, and changed wording and shows the order of visible sections. A template can permit section movement while keeping its formatting locked. Each move saves a new pending version.
 

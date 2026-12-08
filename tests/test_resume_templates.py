@@ -88,12 +88,12 @@ def test_blocks_file_and_execution_constructs(texture, tmp_path):
 
 
 def test_slot_placement_unknown_constructs_and_escaping(tmp_path):
-    source = legacy_source()
+    source = legacy_source().replace(r"\begin{document}", "\\newcommand{\\fixedspace}[1]{\\vspace{#1}}\n" + r"\begin{document}")
     for snippet in (
         r"\vspace{<<FRIDAY:size>>}",
         r"\section{<<FRIDAY:heading>>}",
         r"\href{<<FRIDAY:link>>}{Label}",
-        r"\fixedtitle{<<FRIDAY:macro-arg>>}",
+        r"\fixedspace{<<FRIDAY:macro-arg>>}",
         r"\stepcounter{<<FRIDAY:counter>>}",
         r"\makebox[<<FRIDAY:width>>]{A heading}",
         r"{\large <<FRIDAY incomplete>>}",

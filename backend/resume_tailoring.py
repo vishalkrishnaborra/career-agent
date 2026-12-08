@@ -7,11 +7,13 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 from typing import Literal, get_args
 from uuid import UUID, uuid4
 
 from pydantic import Field, ValidationError
+from pypdf import PdfReader
 
 from backend.config import CONFIG_DIR, PROJECT_ROOT
 from backend.job_matching import JobMatching, confirmed_skill_labels, evaluate, listing_requirements
@@ -24,6 +26,7 @@ from backend.resume_templates import (
     Identifier, Name, Presentation, SlotValues, TemplateError, TemplateModel, TemplateStore, VersionGuard, compose_snapshot,
 )
 from backend.template_latex import inspect_source
+from backend.tailoring_policy import METRIC_QUESTIONS, PolicyConfig, PolicyPin, TailoringPolicies
 from backend.vault import Vault
 
 Section = Literal["summary", "skill", "experience", "project", "education", "coursework", "certification", "achievement", "keep"]
@@ -133,6 +136,9 @@ class DraftContent(TemplateModel):
     job_digest: str | None = None
     section_order: list[str] | None = None
     included_sections: list[str] | None = None
+    policy: PolicyPin | None = Field(default=None, exclude_if=lambda value: value is None)
+    metric_stamp: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    career_basis: str | None = Field(default=None, exclude_if=lambda value: value is None)
     origin: Literal["generated", "edited", "regenerated", "local_model", "duplicated", "restored"] = "generated"
 
 
@@ -182,7 +188,7 @@ def _job_digest(job: JobData) -> str:
 
 def _qualified_facts(knowledge: KnowledgeBase, profile) -> list[tuple[str, Wording]]:
     facts = []
-    for fact in knowledge.resume_facts(profile, _FIELDS) if profile else []:
+    for fact in [*knowledge.resume_facts(profile, _FIELDS), *knowledge.resume_metrics(profile)] if profile else []:
         text = re.sub(r"^[-•]\s+", "", _clean(fact.pop("text")))
         if not text or len(text) > 800 or any(
             ord(char) < 32 or 0x7F <= ord(char) < 0xA0 or 0xD800 <= ord(char) <= 0xDFFF for char in text
@@ -194,9 +200,84 @@ def _qualified_facts(knowledge: KnowledgeBase, profile) -> list[tuple[str, Wordi
     return facts
 
 
-def _generate(job: JobData, career: CareerView, template, matching: JobMatching, knowledge: KnowledgeBase) -> DraftContent:
+def _metric_stamp(content, facts):
+    relevant = {ref.entry_id for options in content.choices.values() for wording in options for ref in wording.evidence}
+    items = sorted(_evidence_key(ref) for _, wording in facts for ref in wording.evidence
+                   if ref.entry_id in relevant and ref.field.startswith("metric:"))
+    return sha256(repr(items).encode()).hexdigest()
+
+
+def _career_basis(career):
+    return sha256(repr((career.preferences.target_roles, sorted(career.slots.items()))).encode()).hexdigest()
+
+
+def _adaptive(pool, category, original, policy, score, keywords):
+    avoid = policy.terms("avoid")
+    if category == "summary" and policy.summary == "omit":
+        return []
+    if category == "summary" and policy.summary == "keep" and original:
+        return []
+    pool = [item for item in pool if not any(_phrase(term, item.text.casefold()) for term in avoid)]
+    if category == "skill":
+        delimiter = re.search(r"[ \t]*\|[ \t]*", original)
+        separator = delimiter.group() if delimiter else ", "
+        original_parts = [_clean(value).casefold() for value in re.split(r"\|" if delimiter else ",", original)]
+        positions = {value: index for index, value in enumerate(original_parts)}
+        pool = sorted(pool, key=lambda item: (-score(item.text), positions.get(item.text.casefold(), len(positions))))
+        relevant = [item for item in pool if score(item.text) > 0]
+        selected = (relevant or pool)[:policy.max_skills]
+        if not selected:
+            return []
+        if len(selected) == 1:
+            return selected
+        ordered = [item.text.casefold() for item in selected]
+        combined = original if original_parts == ordered else separator.join(item.text for item in selected)
+        return [Wording(text=combined, evidence=[ref for item in selected for ref in item.evidence]), *selected]
+    limit = policy.entry_words if policy.writing_style == "concise" else max(policy.entry_words, 45)
+    pool = [item for item in pool if len(item.text.split()) <= limit]
+    if category == "summary" and policy.summary == "relevant":
+        pool = [item for item in pool if any(_phrase(term, item.text.casefold()) for term in keywords)]
+    if not pool:
+        return []
+    # Existing relevant, evidence-backed wording wins an equal relevance score.
+    return sorted(pool, key=lambda item: (
+        -score(item.text),
+        not (policy.prefer_xyz and any(ref.field.startswith("metric:") for ref in item.evidence)),
+        item.text != original,
+        not any(ref.field in ("accomplishments", "summary", "details") for ref in item.evidence),
+        len(item.text.split()) if policy.writing_style == "concise" else 0,
+    ))
+
+
+def _policy_layout(template, career, policy, analysis):
+    snapshot = template.snapshot
+    natural = [section.key for section in analysis.sections]
+    original_order = snapshot.section_order or natural
+    included = list(snapshot.included_sections if snapshot.included_sections is not None else natural)
+    assignments = {}
+    for section in analysis.sections:
+        categories = [career.slots.get(slot.key, _section(slot.key))
+                      for slot in analysis.slots if section.start <= slot.start < section.end]
+        assignments[section.key] = categories or [_section(section.key)]
+    if policy.summary == "omit":
+        included = [key for key in included if key not in snapshot.optional_sections or set(assignments[key]) != {"summary"}]
+    priorities = {section: index for index, section in enumerate(policy.section_priority)}
+    if snapshot.allow_reorder and policy.allow_section_reorder:
+        # Keep fixed areas in their original positions and move only opted-in sections.
+        ranked = {key: min((priorities[category] for category in assignments[key] if category in priorities), default=len(priorities))
+                  for key in original_order}
+        reordered = iter(sorted((key for key in original_order if ranked[key] < len(priorities)), key=ranked.get))
+        order = [next(reordered) if ranked[key] < len(priorities) else key for key in original_order]
+    else:
+        order = original_order
+    return order, included
+
+
+def _generate(job: JobData, career: CareerView, template, matching: JobMatching, knowledge: KnowledgeBase,
+              pin=None, policy: PolicyConfig | None = None) -> DraftContent:
     profile = knowledge.profile_store.get_profile(include_evidence=True)
     facts = _qualified_facts(knowledge, profile)
+    available = [item for item in facts if not item[1].evidence[0].field.startswith("metric:") or (policy and policy.prefer_xyz)]
     rules = listing_requirements(job)
     stated = list(dict.fromkeys([*(rules.requirements.required_skills or []), *rules.requirements.preferred_skills]))
     listing = _clean(" ".join(filter(None, (job.title, job.description)))).casefold()
@@ -205,8 +286,15 @@ def _generate(job: JobData, career: CareerView, template, matching: JobMatching,
     keywords = list(dict.fromkeys([*stated, *overlaps]))[:24]
     role_terms = [word for role in career.preferences.target_roles for word in re.findall(r"[\w+#.]{3,}", role)][:24]
     ranked_terms = [*keywords, *role_terms]
-    ranked = sorted(facts, key=lambda item: (
-        -sum(_phrase(term, item[1].text.casefold()) for term in ranked_terms),
+    preferred = policy.terms("prefer") if policy else []
+    required = rules.requirements.required_skills or []
+    def score(text):
+        normalized = text.casefold()
+        return (sum(_phrase(term, normalized) for term in ranked_terms) +
+                (sum(3 * _phrase(term, normalized) for term in required) +
+                 sum(2 * _phrase(term, normalized) for term in preferred) if policy else 0))
+    ranked = sorted(available, key=lambda item: (
+        -score(item[1].text),
         -int(len(item[1].text) > 30), item[1].text.casefold(), item[1].evidence[0].entry_id,
     ))
     moment = datetime.now(UTC)
@@ -218,6 +306,9 @@ def _generate(job: JobData, career: CareerView, template, matching: JobMatching,
     before = {slot: template.snapshot.values.get(slot, "") for slot in template.inspection["slots"]}
     analysis = inspect_source(template.snapshot.source)
     included = template.snapshot.included_sections
+    order = None
+    if policy:
+        order, included = _policy_layout(template, career, policy, analysis)
     hidden = [section for section in analysis.sections if included is not None and section.key not in included]
     visible = [slot.key for slot in analysis.slots if not any(
         section.start <= slot.start < section.end for section in hidden
@@ -245,36 +336,48 @@ def _generate(job: JobData, career: CareerView, template, matching: JobMatching,
                             evidence=[ref for fact in relevant for ref in fact.evidence]),
                     *pool,
                 ]
-        if category == "skill" and pool:
+        if policy:
+            pool = _adaptive(pool, category, before[slot], policy, score, keywords)
+        elif category == "skill" and pool:
             highlighted = [fact for fact in pool if any(_phrase(term, fact.text.casefold()) for term in keywords)][:5] or pool[:1]
             pool = [Wording(text=", ".join(fact.text for fact in highlighted),
                             evidence=[ref for fact in highlighted for ref in fact.evidence]), *pool]
         unique = list({fact.text: fact for fact in reversed(pool[:3])}.values())[::-1]
         if not unique:
-            values[slot] = ""
-            concerns.append(f"No confirmed evidence is available for the {slot} slot.")
+            remove = not policy or (category == "summary" and policy.summary != "keep") or (
+                policy is not None and category != "summary" and
+                any(_phrase(term, before[slot].casefold()) for term in policy.terms("avoid"))
+            )
+            values[slot] = "" if remove else before[slot]
+            if category != "summary" or not policy or policy.summary == "relevant":
+                concerns.append(f"No confirmed wording meeting the current rules is available for {slot}.")
             continue
         try:
             SlotValues(values=values | {slot: unique[0].text})
         except ValidationError:
-            values[slot] = ""
+            values[slot] = before[slot] if policy else ""
             concerns.append(f"Confirmed wording for the {slot} slot exceeds the template content limits.")
             continue
         first = unique[0]
         prefix = _LABELS.get(first.evidence[0].field, _LABELS.get(category, "Evidence"))
         alternate = Wording(text=f"{prefix}: {first.text}", evidence=first.evidence)
-        choices[slot] = [first, alternate, *[item for item in unique[1:2] if item.text != alternate.text]]
+        choices[slot] = unique if policy else [first, alternate, *[item for item in unique[1:2] if item.text != alternate.text]]
         values[slot] = first.text
         used = assigned.setdefault(category, set())
         used.update(fact.text.casefold() for _, fact in ranked if any(ref in first.evidence for ref in fact.evidence)
                     and _phrase(fact.text, first.text.casefold()))
     if not choices:
         concerns.append("Map relevant template slots and confirm knowledge entries to generate tailored wording.")
-    return DraftContent(
+    content = DraftContent(
         job_title=job.title or "Untitled listing", company=job.company, career_name=career.name, before=before,
         values=values, choices=choices, keywords=keywords, missing=match.missing_requirements, concerns=concerns,
-        visible_slots=visible, job_digest=_job_digest(job),
+        visible_slots=visible, job_digest=_job_digest(job), policy=pin,
+        section_order=order, included_sections=included if policy else None,
+        career_basis=_career_basis(career) if policy else None,
     )
+    if policy and (policy.prefer_xyz or policy.metric_dimensions):
+        content.metric_stamp = _metric_stamp(content, facts)
+    return content
 
 
 def _changes(content: DraftContent, baseline: DraftContent | None = None) -> list[dict]:
@@ -348,6 +451,7 @@ class TailoringStore:
         root = data_dir / "tailoring"
         self.path = root / "tailoring.sqlite3"
         self.vault = Vault(root / "private" / "tailoring.key")
+        self.policies = TailoringPolicies(self)
 
     def _current_evidence(self) -> set[tuple[str, str, str, str, tuple[str, ...]]]:
         profile = self.knowledge.profile_store.get_profile(include_evidence=True)
@@ -369,6 +473,10 @@ class TailoringStore:
                 db.executescript("""
                     CREATE TABLE IF NOT EXISTS careers (
                         id TEXT PRIMARY KEY, version INTEGER NOT NULL, data BLOB NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS tailoring_policies (
+                        scope TEXT NOT NULL, version INTEGER NOT NULL, created TEXT NOT NULL, data BLOB NOT NULL,
+                        PRIMARY KEY(scope, version)
                     );
                     CREATE TABLE IF NOT EXISTS drafts (
                         id TEXT PRIMARY KEY, job_id TEXT NOT NULL, career_id TEXT NOT NULL REFERENCES careers(id),
@@ -415,7 +523,8 @@ class TailoringStore:
 
     @staticmethod
     def _has_data(db) -> bool:
-        return bool(db.execute("SELECT EXISTS(SELECT 1 FROM careers) OR EXISTS(SELECT 1 FROM draft_versions)").fetchone()[0])
+        return bool(db.execute("""SELECT EXISTS(SELECT 1 FROM careers) OR EXISTS(SELECT 1 FROM draft_versions)
+                                  OR EXISTS(SELECT 1 FROM tailoring_policies)""").fetchone()[0])
 
     def _seal(self, db, purpose, identifier, version, model):
         return self.vault.encrypt(model.model_dump_json().encode(), encrypted_data_exists=lambda: self._has_data(db),
@@ -476,7 +585,8 @@ class TailoringStore:
         if set(career.slots) - set(template.inspection["slots"]):
             raise TemplateError(409, "The career profile uses slots absent from this pinned template.")
         job = self.workspace.jobs.get(str(job_id))
-        return _generate(job.details, career, template, self.workspace.matching, self.knowledge)
+        pin, policy = self.policies.effective(career.id)
+        return _generate(job.details, career, template, self.workspace.matching, self.knowledge, pin, policy)
 
     def configured_careers(self):
         with self._db() as db:
@@ -487,18 +597,19 @@ class TailoringStore:
         if template_id is None:
             raise TemplateError(409, "Select a locked template in the career profile or set a locked default.")
         template = self.templates.get(template_id)
-        if not template.locked or template.status != "ready" or set(career.slots) - set(template.inspection["slots"]):
+        if (not template.locked or template.status != "ready" or set(career.slots) - set(template.inspection["slots"])
+                or not self.templates.current_master(template.snapshot.master)):
             raise TemplateError(409, "Select a locked, validated template with the configured slots.")
         return template
 
-    def prepare_draft(self, identifier, job_id, career, template, digest, guard):
+    def prepare_draft(self, identifier, job_id, career, template, digest, guard, *, policy_pin=None):
         with self._db() as db:
             prior = db.execute("SELECT version FROM drafts WHERE id = ?", (str(identifier),)).fetchone()
         if prior:
             return prior["version"]
         content = self._generated(job_id, career, template)
-        if content.job_digest != digest:
-            raise TemplateError(409, "The target listing changed.")
+        if content.job_digest != digest or content.policy != policy_pin:
+            raise TemplateError(409, "The target listing or tailoring policy changed.")
         guard()
         with self._db(write=True) as db:
             guard()
@@ -531,6 +642,77 @@ class TailoringStore:
                 "career_name": content.career_name, "status": ("preliminary_approved" if decision["decision"] == "approve"
                 else "rejected") if decision else "pending", "review": dict(decision) if decision else None}
 
+    def _staleness(self, row, content, career, *, db=None):
+        current = self.templates.get(UUID(row["template_id"]))
+        issues = []
+        if (current.version != row["template_version"] or not current.locked
+                or (career.template_id != current.id if career.template_id else not current.is_default)
+                or not self.templates.current_master(current.snapshot.master)):
+            issues.append("The selected template or master resume changed.")
+        if content.policy != self.policies.effective(row["career_id"], db=db)[0]:
+            issues.append("The effective tailoring policy changed.")
+        if content.career_basis and content.career_basis != _career_basis(career):
+            issues.append("Career goals or slot assignments changed.")
+        if content.metric_stamp is not None:
+            profile = self.knowledge.profile_store.get_profile(include_evidence=True)
+            if content.metric_stamp != _metric_stamp(content, _qualified_facts(self.knowledge, profile)):
+                issues.append("Confirmed metrics changed for the selected evidence.")
+        return issues
+
+    @staticmethod
+    def _policy_issues(content, career, snapshot, policy):
+        if not policy:
+            return []
+        issues = []
+        for slot in content.visible_slots:
+            category = career.slots.get(slot, _section(slot))
+            if category == "keep":
+                continue
+            value = content.values[slot]
+            if category == "summary" and policy.summary == "omit" and value.strip():
+                issues.append(f"The {slot} slot conflicts with the no-summary policy.")
+            if any(_phrase(term, value.casefold()) for term in policy.terms("avoid")):
+                issues.append(f"The {slot} slot contains wording excluded by the policy.")
+            if value != content.before[slot] and category != "skill":
+                limit = policy.entry_words if policy.writing_style == "concise" else max(policy.entry_words, 45)
+                if len(value.split()) > limit:
+                    issues.append(f"The {slot} slot exceeds the policy word limit.")
+        baseline, tailored = _presentation(snapshot, content, original=True), _presentation(snapshot, content)
+        if not policy.allow_section_reorder and _layout(snapshot, baseline)[1] != _layout(snapshot, tailored)[1]:
+            issues.append("Section ordering conflicts with the tailoring policy.")
+        if policy.text_only and re.search(r"\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\]\s*)?\{[^}]*\bfontawesome5?\b", snapshot.source):
+            issues.append("The template uses an icon font while the policy requires text-only output.")
+        return issues
+
+    @staticmethod
+    def _policy_pdf_ok(policy, pdf):
+        if not policy or not policy.text_only:
+            return True
+        try:
+            return all(not len(page.images) for page in PdfReader(BytesIO(pdf), strict=True).pages)
+        except Exception:
+            return False
+
+    @staticmethod
+    def _metric_prompts(changes, evidence, policy):
+        if not policy or not policy.metric_dimensions:
+            return []
+        seen = set()
+        prompts = []
+        measured = {entry_id for entry_id, field, *_ in evidence if field.startswith("metric:")}
+        for change in changes:
+            for ref in change["evidence"]:
+                if (ref.entry_id in seen or ref.entry_id in measured or
+                        ref.field not in ("accomplishments", "summary", "details") or
+                        ref.category not in ("experience", "project", "achievement")):
+                    continue
+                seen.add(ref.entry_id)
+                prompts.append({"entry_id": ref.entry_id, "quote": ref.quote,
+                                "questions": [METRIC_QUESTIONS[key] for key in policy.metric_dimensions]})
+                if len(prompts) == 2:
+                    return prompts
+        return prompts
+
     def detail(self, identifier, version=None, against=None):
         with self._db() as db:
             row = self._draft(db, identifier)
@@ -550,6 +732,9 @@ class TailoringStore:
             career = self._career(db, row["career_id"])
         template = self.templates.get(UUID(row["template_id"]), row["template_version"])
         snapshot = template.snapshot
+        policy = self.policies.pinned(content.policy)
+        stale_reasons = self._staleness(row, content, career)
+        policy_issues = self._policy_issues(content, career, snapshot, policy)
         before = _presentation(snapshot, baseline or content, original=baseline is None)
         after = _presentation(snapshot, content)
         before_visible, _, before_order = _layout(snapshot, before)
@@ -572,12 +757,14 @@ class TailoringStore:
         evidence = self._current_evidence()
         unsupported = [item["slot"] for item in changes if item["unsupported"]]
         stale = [item["slot"] for item in changes if any(_evidence_key(ref) not in evidence for ref in item["evidence"])]
+        if stale:
+            stale_reasons.append("Confirmed evidence used in this draft changed.")
         rendered = None
         if render is not None:
-            current_template = self.templates.get(UUID(row["template_id"]))
-            current = (version == row["version"] and current_template.version == row["template_version"]
-                       and current_template.locked and job is not None and content.job_digest == _job_digest(job.details))
-            approved = bool(approval and current and not stale and not unsupported and job and
+            if not self._policy_pdf_ok(policy, pdf):
+                policy_issues.append("The PDF does not meet the text-only policy.")
+            current = (version == row["version"] and not stale_reasons and job is not None and content.job_digest == _job_digest(job.details))
+            approved = bool(approval and current and not policy_issues and not unsupported and job and
                             approval["digest"] == self._approval_digest(row, content, render, pdf, job))
             rendered = {**{key: render[key] for key in ("id", "pages", "page_limit")}, "current": current,
                         "approved": approved, "checks": _checks(content, pdf, render["pages"], render["page_limit"])}
@@ -586,9 +773,12 @@ class TailoringStore:
                 "keywords": content.keywords, "missing": content.missing, "concerns": content.concerns,
                 "origin": content.origin, "fit_before": coverage(before_values), "fit_after": coverage(after_values),
                 "scores": scores, "unsupported_slots": unsupported, "stale_evidence_slots": stale,
+                "policy": content.policy, "policy_issues": policy_issues, "stale_reasons": stale_reasons,
+                "metric_questions": self._metric_prompts(changes, evidence, policy),
                 "comparison": comparison, "against": against,
                 "layout": {"before": before_order, "after": after_order, "order": order,
-                           "allow_reorder": snapshot.allow_reorder, "optional": snapshot.optional_sections}}
+                           "allow_reorder": snapshot.allow_reorder and (not policy or policy.allow_section_reorder),
+                           "optional": snapshot.optional_sections}}
 
     def _job(self, row):
         try:
@@ -672,9 +862,9 @@ class TailoringStore:
             career = self._career(db, row["career_id"])
             previous = self._content(db, row)
         template = self.templates.get(UUID(row["template_id"]), row["template_version"])
-        content = self._generated(row["job_id"], career, template).model_copy(update={
-            "origin": "regenerated", "section_order": previous.section_order, "included_sections": previous.included_sections,
-        })
+        content = self._generated(row["job_id"], career, template).model_copy(update={"origin": "regenerated"})
+        if content.policy == previous.policy:
+            content.section_order, content.included_sections = previous.section_order, previous.included_sections
         content.visible_slots = _layout(template.snapshot, _presentation(template.snapshot, content))[0]
         with self._db(write=True) as db:
             self._draft(db, identifier, guard.expected_version)
@@ -687,8 +877,12 @@ class TailoringStore:
             content = self._content(db, row, version)
         template = self.templates.get(UUID(row["template_id"]), row["template_version"])
         snapshot = template.snapshot
-        return {"source": compose_snapshot(snapshot, _presentation(snapshot, content, original=original)),
-                "page_limit": snapshot.page_limit}
+        policy = self.policies.pinned(content.policy)
+        if original and snapshot.master:
+            source = self.templates.master(snapshot.master.id, snapshot.master.version)["source"]
+        else:
+            source = compose_snapshot(snapshot, _presentation(snapshot, content, original=original))
+        return {"source": source, "page_limit": min(snapshot.page_limit, policy.max_pages) if policy and not original else snapshot.page_limit}
 
     def comparison_pdf(self, identifier, version, *, original):
         if not original:
@@ -711,11 +905,11 @@ class TailoringStore:
     def render(self, identifier: UUID, guard: VersionGuard, *, permit=None, reuse=False):
         with self._db() as db:
             row = self._draft(db, identifier, guard.expected_version)
+            self._require_current_inputs(db, row, self._content(db, row))
             existing = reuse and db.execute("SELECT 1 FROM draft_renders WHERE draft_id = ? AND version = ?",
                                             (row["id"], row["version"])).fetchone()
         if existing:
             return self.detail(identifier)
-        self._require_current_template(row)
         preview = self.preview(identifier, guard.expected_version)
         source = preview["source"].encode("utf-8")
         if permit:
@@ -727,7 +921,7 @@ class TailoringStore:
             if permit:
                 permit()
             row = self._draft(db, identifier, guard.expected_version)
-            self._require_current_template(row)
+            self._require_current_inputs(db, row, self._content(db, row))
             binding = self._render_binding(row, guard.expected_version, render_id, pages, preview["page_limit"])
             data = self.vault.encrypt(len(source).to_bytes(4, "big") + source + pdf,
                                       encrypted_data_exists=lambda: self._has_data(db), associated_data=binding)
@@ -738,10 +932,12 @@ class TailoringStore:
             db.execute("DELETE FROM render_approvals WHERE draft_id = ? AND version = ?", (row["id"], guard.expected_version))
         return self.detail(identifier)
 
-    def _require_current_template(self, row):
-        current = self.templates.get(UUID(row["template_id"]))
-        if current.version != row["template_version"] or not current.locked:
-            raise TemplateError(409, "The template has changed. Create a new draft from the updated locked template.")
+    def _require_current_inputs(self, db, row, content):
+        career = self._career(db, row["career_id"])
+        stale_reasons = self._staleness(row, content, career, db=db)
+        if stale_reasons:
+            raise TemplateError(409, " ".join(stale_reasons) + " Regenerate the draft or select the current locked template.")
+        return career
 
     @staticmethod
     def _render_row(db, row, version, render_id):
@@ -787,8 +983,8 @@ class TailoringStore:
         ))).hexdigest()
 
     def _approval_scope(self, db, row, output, evidence):
-        self._require_current_template(row)
         content = self._content(db, row)
+        career = self._require_current_inputs(db, row, content)
         changes = _changes(content)
         if any(item["unsupported"] for item in changes):
             raise TemplateError(409, "Replace unsupported wording before approving the PDF.")
@@ -800,8 +996,16 @@ class TailoringStore:
             raise TemplateError(409, "The target listing changed or is unavailable. Regenerate before approval.")
         source, pdf = self._render_parts(db, row, output)
         expected = self.templates.get(UUID(row["template_id"]), row["template_version"]).snapshot
+        policy = self.policies.pinned(content.policy, db=db)
+        policy_issues = self._policy_issues(content, career, expected, policy)
+        if policy_issues:
+            raise TemplateError(409, " ".join(policy_issues))
+        if not self._policy_pdf_ok(policy, pdf):
+            raise TemplateError(409, "The PDF does not meet the text-only policy.")
         if source != compose_snapshot(expected, _presentation(expected, content)).encode():
             raise TemplateError(409, "The render does not match the locked source. Compile it again.")
+        if policy and output["page_limit"] != min(policy.max_pages, expected.page_limit):
+            raise TemplateError(409, "Compile the resume with the current policy page limit.")
         checks = _checks(content, pdf, output["pages"], output["page_limit"])
         if not checks["page_limit_met"]:
             raise TemplateError(409, "Shorten the resume and render a new version within the page limit.")
@@ -851,6 +1055,9 @@ class TailoringStore:
                 row = self._draft(db, scope.draft_id, scope.version)
                 content = self._content(db, row)
                 if request.decision == "approve":
+                    career = self._career(db, row["career_id"])
+                    if content.policy is not None or self.policies.effective(row["career_id"], db=db)[0] is not None:
+                        self._require_current_inputs(db, row, content)
                     changes = _changes(content)
                     if any(item["unsupported"] for item in changes):
                         raise TemplateError(409, "Replace unsupported wording with a confirmed option or regenerate from confirmed evidence.")
@@ -858,6 +1065,9 @@ class TailoringStore:
                     pinned = self.templates.get(UUID(row["template_id"]), row["template_version"])
                     if pinned.status != "ready":
                         raise TemplateError(409, "The pinned template version must pass source validation.")
+                    issues = self._policy_issues(content, career, pinned.snapshot, self.policies.pinned(content.policy, db=db))
+                    if issues:
+                        raise TemplateError(409, " ".join(issues))
                 identity = f"{scope.draft_id}:{scope.version}:{row['template_id']}:{row['template_version']}:"
                 digest = sha256((identity + content.model_dump_json()).encode()).hexdigest()
                 db.execute("INSERT INTO draft_reviews (draft_id, version, digest, decision, created) VALUES (?, ?, ?, ?, ?)",

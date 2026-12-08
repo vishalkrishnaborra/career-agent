@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import TailoringPolicyEditor from "./tailoring-policy-editor";
 import type { FormEvent } from "react";
 
 type Career = {
@@ -21,6 +22,9 @@ type Detail = Entry & {
   current_version: number; changes: Change[]; options: Record<string, string[]>;
   history: { version: number; created: string }[]; keywords: string[]; missing: string[]; concerns: string[];
   fit_before: number; fit_after: number;
+  policy: { scope: string; version: number } | null;
+  policy_issues: string[]; stale_reasons: string[];
+  metric_questions: { entry_id: string; quote: string; questions: string[] }[];
   against: number | null; comparison: Change[];
   scores: { before: number; after: number } | null;
   unsupported_slots: string[]; stale_evidence_slots: string[];
@@ -211,7 +215,8 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
   }
 
   const versionQuery = detail ? "?version=" + detail.version : "";
-  const blocked = !!detail?.changes.some((item) => item.unsupported);
+  const stale = !!detail?.stale_reasons?.length;
+  const blocked = !!detail?.changes.some((item) => item.unsupported) || !!detail?.policy_issues?.length || stale;
   const overflow = !!rendered && rendered.pages > rendered.page_limit;
   const textFailed = !!rendered && (!rendered.checks.text_extractable || !!rendered.checks.missing_text_slots.length);
   const canApproveRender = !!detail && !!rendered?.current && !overflow && !textFailed && !blocked
@@ -289,6 +294,8 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
         onChange={(event) => setToken(event.target.value)} required disabled={busy} /></label>
       <button className={button} type="submit" disabled={busy}>Open resume preparation</button>
     </form> : <div className="mt-4 space-y-5">
+      <TailoringPolicyEditor careers={space.careers} request={request} busy={busy || dirty || letterDirty}
+        act={act} changed={async () => { if (detail) await change(draftPath); }} />
       {requestedDraft && <button className={button} type="button" disabled={busy || dirty || letterDirty} onClick={() => void act(async () => {
         await change("/drafts/" + requestedDraft);
         setRequestedDraft("");
@@ -398,6 +405,16 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
         {detail.keywords.length > 0 && <p className="supporting-text">Job terms · {detail.keywords.join(", ")}</p>}
         {detail.missing.length > 0 && <p>Missing or unconfirmed qualifications · {detail.missing.join(", ")}</p>}
         {detail.concerns.length > 0 && <ul className="list-disc pl-5">{detail.concerns.map((item) => <li key={item}>{item}</li>)}</ul>}
+        {detail.policy && <p>Tailoring policy revision {detail.policy.version} · {detail.policy.scope === "global" ? "Global" : "Career profile"}</p>}
+        {[...(detail.stale_reasons ?? []), ...(detail.policy_issues ?? [])].map((issue) => <p role="alert" key={issue}>{issue}</p>)}
+        {!!detail.metric_questions?.length && <details>
+          <summary>Questions about missing metrics</summary>
+          {detail.metric_questions.map((entry) => <div key={entry.entry_id} className="mt-2 space-y-2">
+            <p>{entry.quote}</p>
+            <ul className="list-disc pl-5">{entry.questions.map((question) => <li key={question}>{question}</li>)}</ul>
+            <p className="supporting-text">Confirm measurements in the knowledge base for entry {entry.entry_id}.</p>
+          </div>)}
+        </details>}
         <p>Factual review · {detail.unsupported_slots.length || detail.stale_evidence_slots.length
           ? "Resolve unsupported wording or changed evidence before approval."
           : "Changed claims use confirmed evidence. Review retained original claims separately."}</p>
@@ -480,7 +497,7 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
           <div className="flex flex-wrap gap-2">
             <button className={button} type="button" disabled={busy || dirty}
               onClick={() => void act(comparePdfs)}>Compare PDFs side by side</button>
-            {!historical && <button className={button} type="button" disabled={busy || dirty}
+            {!historical && <button className={button} type="button" disabled={busy || dirty || stale}
               onClick={() => void act(() => change(draftPath + "/render", "POST", { expected_version: detail.version }))}>Compile PDF</button>}
             {rendered && <>
               <button className={button} type="button" disabled={busy || dirty} onClick={() => void act(() => renderFile("pdf"))}>Preview PDF</button>

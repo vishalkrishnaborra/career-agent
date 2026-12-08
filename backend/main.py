@@ -79,6 +79,7 @@ from backend.cover_letters import LetterEdit
 from backend.application_answers import AnswerEdit, AnswerUpdate
 from backend.applications import ApplicationDocuments, ApplicationRun, ApplicationScope, ApplicationStart, ApplicationUpdate, QuestionEdit
 from backend.resume_preparation import PreparationCommand
+from backend.tailoring_policy import PolicyFeedback, PolicyRestore, PolicySave, PolicyScope
 
 
 class AISettingsUpdate(BaseModel):
@@ -350,6 +351,22 @@ def create_app(
     @preparation.get("")
     def preparation_workspace(draft_offset: int = Query(default=0, ge=0, le=2_000_000_000)):
         return tailoring.bootstrap(draft_offset)
+
+    @preparation.get("/policies/{scope}")
+    def tailoring_policy(scope: PolicyScope):
+        return tailoring.policies.view(scope)
+
+    @preparation.put("/policies/{scope}")
+    async def save_tailoring_policy(scope: PolicyScope, request: Request):
+        return await run_in_threadpool(tailoring.policies.save, scope, await _body(request, PolicySave, label="policy"))
+
+    @preparation.post("/policies/{scope}/restore")
+    async def restore_tailoring_policy(scope: PolicyScope, request: Request):
+        return await run_in_threadpool(tailoring.policies.restore, scope, await _body(request, PolicyRestore, label="policy"))
+
+    @preparation.post("/policies/{scope}/feedback")
+    async def propose_tailoring_policy(scope: PolicyScope, request: Request):
+        return await run_in_threadpool(tailoring.policies.propose, scope, await _body(request, PolicyFeedback, label="policy feedback"))
 
     @preparation.post("/careers", status_code=201)
     async def create_career(request: Request):

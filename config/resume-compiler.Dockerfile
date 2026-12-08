@@ -1,6 +1,15 @@
 FROM debian:bookworm-slim
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends texlive-latex-recommended lmodern cm-super \
+    && apt-get install -y --no-install-recommends texlive-latex-extra lmodern cm-super \
+    && cd /tmp \
+    && apt-get download texlive-fonts-extra \
+    && dpkg-deb --fsys-tarfile texlive-fonts-extra_*.deb \
+        | tar -x -C / --wildcards './usr/share/texlive/texmf-dist/*/sourcesanspro/*' \
+            './usr/share/texlive/texmf-dist/tex/latex/mweights/*' './usr/share/texlive/texmf-dist/tex/latex/ly1/*' \
+            './usr/share/doc/texlive-fonts-extra/copyright' \
+    && rm texlive-fonts-extra_*.deb \
+    && mktexlsr \
+    && updmap-sys --enable Map=SourceSansPro.map \
     && rm -rf /var/lib/apt/lists/*
 ENV openin_any=p openout_any=p shell_escape=f HOME=/work
 COPY <<'SCRIPT' /usr/local/bin/friday-compile

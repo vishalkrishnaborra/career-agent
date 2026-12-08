@@ -69,16 +69,30 @@ class Presentation(SlotValues):
     included_sections: list[Identifier] | None = Field(default=None, max_length=24)
 
 
+class MasterRef(TemplateModel):
+    id: UUID
+    version: int = Field(strict=True, ge=1, le=2_000_000_000)
+
+
 class Snapshot(SourceInput, Presentation):
     name: Name
     description: str = Field(default="", max_length=1200)
     page_limit: int = Field(default=1, strict=True, ge=1, le=10)
     allow_reorder: StrictBool = False
     optional_sections: list[Identifier] = Field(default_factory=list, max_length=24)
+    master: MasterRef | None = None
 
 
 class VersionGuard(TemplateModel):
     expected_version: int = Field(strict=True, ge=1, le=2_000_000_000)
+
+
+class MasterSource(SourceInput):
+    name: Name
+
+
+class MasterReplace(MasterSource, VersionGuard):
+    pass
 
 
 class TemplateEdit(Snapshot, VersionGuard):
@@ -187,6 +201,11 @@ def compose_snapshot(snapshot: Snapshot, options: Presentation) -> str:
     return compose(snapshot.source, source, values, order, included)
 
 
+def _master_text(source: str) -> str:
+    marker = re.compile(r"^\s*%\s*FRIDAY:(?:sections|end-sections|section [a-z][a-z0-9_-]{0,39})\s*$")
+    return "\n".join(line for line in source.replace("\r\n", "\n").replace("\r", "\n").split("\n") if not marker.fullmatch(line))
+
+
 def _convert(payload: Conversion) -> ConversionPreview:
     source = payload.source
     analysis = _check_source(source)
@@ -273,6 +292,13 @@ class TemplateStore:
                     CREATE TABLE IF NOT EXISTS template_default (
                         id INTEGER PRIMARY KEY CHECK(id = 1), template_id TEXT NOT NULL REFERENCES templates(id)
                     );
+                    CREATE TABLE IF NOT EXISTS resume_masters (
+                        id TEXT PRIMARY KEY, version INTEGER NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS resume_master_versions (
+                        master_id TEXT NOT NULL REFERENCES resume_masters(id), version INTEGER NOT NULL,
+                        created TEXT NOT NULL, data BLOB NOT NULL, PRIMARY KEY(master_id, version)
+                    );
                 """)
                 connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                 with connection:
@@ -300,7 +326,7 @@ class TemplateStore:
 
     @staticmethod
     def _has_versions(db) -> bool:
-        return db.execute("SELECT 1 FROM template_versions LIMIT 1").fetchone() is not None
+        return bool(db.execute("SELECT EXISTS(SELECT 1 FROM template_versions) OR EXISTS(SELECT 1 FROM resume_master_versions)").fetchone()[0])
 
     @staticmethod
     def _aad(template_id: str, version: int) -> bytes:
@@ -321,12 +347,76 @@ class TemplateStore:
             raise TemplateError(409, "Clear or change the default before saving a draft version.")
         if analysis.ready:
             _settings(snapshot, analysis, snapshot)
+        if snapshot.master is not None:
+            original = self._read_master(db, snapshot.master.id, snapshot.master.version)
+            source = compose_snapshot(snapshot, Presentation(values=snapshot.values)) if analysis.ready else snapshot.source
+            if _master_text(original["source"]) != _master_text(source):
+                raise TemplateError(422, "The template must reproduce the saved master before tailoring. Keep formatting commands outside the editable slots.")
         ciphertext = self.vault.encrypt(snapshot.model_dump_json().encode("utf-8"),
                                        encrypted_data_exists=lambda: self._has_versions(db),
                                        associated_data=self._aad(template_id, version))
         db.execute("INSERT INTO template_versions VALUES (?, ?, ?, ?, ?)",
                    (template_id, version, datetime.now(UTC).isoformat(), status, ciphertext))
         db.execute("UPDATE templates SET version = ? WHERE id = ?", (version, template_id))
+
+    @staticmethod
+    def _master_binding(master_id, version):
+        return f"friday:resume-master:{master_id}:{version}".encode()
+
+    def _read_master(self, db, identifier, version=None):
+        head = db.execute("SELECT version FROM resume_masters WHERE id = ?", (str(identifier),)).fetchone()
+        if not head:
+            raise TemplateError(404, "Master resume not found.")
+        selected = head["version"] if version is None else version
+        row = db.execute("SELECT * FROM resume_master_versions WHERE master_id = ? AND version = ?",
+                         (str(identifier), selected)).fetchone()
+        if not row:
+            raise TemplateError(404, "Master resume revision not found.")
+        payload = self.vault.decrypt(row["data"], encrypted_data_exists=lambda: self._has_versions(db),
+                                     associated_data=self._master_binding(identifier, selected))
+        master = MasterSource.model_validate_json(payload)
+        return {"id": identifier, "version": selected, "current_version": head["version"], "created": row["created"], **master.model_dump()}
+
+    def masters(self):
+        with self._connection() as db:
+            return [{key: value for key, value in self._read_master(db, row["id"]).items() if key != "source"}
+                    for row in db.execute("SELECT id FROM resume_masters ORDER BY rowid DESC")]
+
+    def master(self, identifier, version=None):
+        with self._connection() as db:
+            view = self._read_master(db, identifier, version)
+            view["history"] = [dict(row) for row in db.execute(
+                "SELECT version, created FROM resume_master_versions WHERE master_id = ? ORDER BY version DESC", (str(identifier),)
+            )]
+            return view
+
+    def save_master(self, payload, identifier=None):
+        _check_source(payload.source)
+        with self._connection(write=True) as db:
+            if identifier is None:
+                identifier, version = uuid4(), 1
+                db.execute("INSERT INTO resume_masters VALUES (?, 1)", (str(identifier),))
+            else:
+                head = db.execute("SELECT version FROM resume_masters WHERE id = ?", (str(identifier),)).fetchone()
+                if not head:
+                    raise TemplateError(404, "Master resume not found.")
+                if head["version"] != payload.expected_version:
+                    raise TemplateError(409, "The master resume changed. Review its latest revision.")
+                version = head["version"] + 1
+            original = MasterSource(name=payload.name, source=payload.source)
+            data = self.vault.encrypt(original.model_dump_json().encode(), encrypted_data_exists=lambda: self._has_versions(db),
+                                      associated_data=self._master_binding(identifier, version))
+            db.execute("INSERT INTO resume_master_versions VALUES (?, ?, ?, ?)",
+                       (str(identifier), version, datetime.now(UTC).isoformat(), data))
+            db.execute("UPDATE resume_masters SET version = ? WHERE id = ?", (version, str(identifier)))
+        return self.master(identifier)
+
+    def current_master(self, reference: MasterRef | None) -> bool:
+        if reference is None:
+            return True
+        with self._connection() as db:
+            row = db.execute("SELECT version FROM resume_masters WHERE id = ?", (str(reference.id),)).fetchone()
+            return bool(row and row["version"] == reference.version)
 
     @staticmethod
     def _summary(row, snapshot: Snapshot, version, default: str | None) -> TemplateSummary:
@@ -470,6 +560,22 @@ def template_router(store: TemplateStore, authorize: Callable) -> APIRouter:
             values={"name": "Sample Candidate", "focus": "Engineering portfolio", "project": "Synthetic mapping project",
                     "skill": "Technical writing and data analysis"},
         ))
+
+    @router.get("/masters")
+    def list_masters():
+        return store.masters()
+
+    @router.post("/masters", status_code=201)
+    async def import_master(request: Request):
+        return await run_in_threadpool(store.save_master, await _body(request, MasterSource, label="master resume"))
+
+    @router.get("/masters/{master_id}")
+    def read_master(master_id: UUID, version: int | None = None):
+        return store.master(master_id, version)
+
+    @router.put("/masters/{master_id}")
+    async def replace_master(master_id: UUID, request: Request):
+        return await run_in_threadpool(store.save_master, await _body(request, MasterReplace, label="master resume"), master_id)
 
     @router.put("/default")
     async def set_default(request: Request) -> dict:
