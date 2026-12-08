@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
 type Issue = { kind: string; line: number; message: string };
@@ -58,6 +58,7 @@ export default function ResumeTemplateSection({ backendUrl }: { backendUrl: stri
   const [draft, setDraft] = useState<Snapshot | null>(null);
   const [inspection, setInspection] = useState<Inspection | null>(null);
   const [previewSource, setPreviewSource] = useState<string | null>(null);
+  const [previewPdf, setPreviewPdf] = useState<string | null>(null);
   const [historyView, setHistoryView] = useState<Details | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [importName, setImportName] = useState("");
@@ -72,18 +73,24 @@ export default function ResumeTemplateSection({ backendUrl }: { backendUrl: stri
   const fileInput = useRef<HTMLInputElement>(null);
   const dirty = draft && selected && !selected.locked && JSON.stringify(draft) !== JSON.stringify(selected.snapshot);
 
-  async function request<T>(path = "", method = "GET", payload?: object): Promise<T> {
+  useEffect(() => () => { if (previewPdf) URL.revokeObjectURL(previewPdf); }, [previewPdf]);
+
+  async function responseFor(path = "", method = "GET", payload?: object) {
     const response = await fetch(backendUrl + "/api/templates" + path, {
       method, cache: "no-store",
       headers: { Authorization: "Bearer " + token.trim(), ...(payload ? { "Content-Type": "application/json" } : {}) },
       body: payload ? JSON.stringify(payload) : undefined,
     });
-    const body = await response.json().catch(() => ({}));
     if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
       if (Array.isArray(body.issues)) setIssues(body.issues);
       throw new Error(typeof body.detail === "string" ? body.detail : "The template request failed.");
     }
-    return body;
+    return response;
+  }
+
+  async function request<T>(path = "", method = "GET", payload?: object): Promise<T> {
+    return (await responseFor(path, method, payload)).json();
   }
 
   async function run(action: () => Promise<void>) {
@@ -100,6 +107,7 @@ export default function ResumeTemplateSection({ backendUrl }: { backendUrl: stri
     setDraft(details.snapshot);
     setInspection(details.inspection);
     setPreviewSource(null);
+    setPreviewPdf(null);
     setHistoryView(null);
     setCopyName(details.name.slice(0, 95) + " copy");
     setSlotName("");
@@ -109,7 +117,7 @@ export default function ResumeTemplateSection({ backendUrl }: { backendUrl: stri
 
   async function open() {
     const [items, masterList] = await Promise.all([request<Summary[]>(), request<MasterSummary[]>("/masters")]);
-    const first = items.find((item) => item.is_default) ?? items[0];
+    const first = items.find((item) => item.is_default) ?? items.find((item) => item.status === "ready") ?? items[0];
     if (first) show(await request<Details>("/" + first.id));
     setTemplates(items);
     setMasters(masterList);
@@ -123,6 +131,7 @@ export default function ResumeTemplateSection({ backendUrl }: { backendUrl: stri
   function changeDraft(properties: Partial<Snapshot>) {
     setDraft((current) => current && { ...current, ...properties });
     setPreviewSource(null);
+    setPreviewPdf(null);
   }
 
   function importFile(event: FormEvent<HTMLFormElement>) {
@@ -232,7 +241,7 @@ export default function ResumeTemplateSection({ backendUrl }: { backendUrl: stri
         </label>
         <button className={button} type="button" disabled={busy || !!dirty} onClick={() => {
           setToken(""); setTemplates(null); setSelected(null); setDraft(null); setInspection(null);
-          setPreviewSource(null); setHistoryView(null); setFile(null); setImportName(""); setCopyName("");
+          setPreviewSource(null); setPreviewPdf(null); setHistoryView(null); setFile(null); setImportName(""); setCopyName("");
           setSlotName(""); setMessage(""); setIssues([]);
           setMasters([]); setMasterId(""); setMasterView(null);
         }}>Lock template workspace</button>
@@ -267,11 +276,9 @@ export default function ResumeTemplateSection({ backendUrl }: { backendUrl: stri
           <p>{masterView.name} · Master revision {masterView.version}</p>
           <button className={button} type="button" disabled={busy || !!dirty}
             onClick={() => void run(async () => {
-              const result = await request<Conversion>("/convert", "POST", { source: masterView.source, auto_content: true });
-              await change("", "POST", { name: masterView.name, source: result.source, values: result.values, page_limit: 1,
-                master: { id: masterView.id, version: masterView.version } });
-              setMessage("Working template created with suggested content slots. Review and lock it when ready.");
-            })}>Create working template from master</button>
+              await change("/masters/" + masterView.id + "/working-template", "POST", { expected_version: masterView.version });
+              setMessage("Working template saved. Review the content slots and PDF before locking it.");
+            })}>Open or convert working template</button>
           {selected && !selected.locked && <button className={button} type="button" disabled={busy || !!dirty}
             onClick={() => void run(async () => {
               const result = await request<Conversion>("/convert", "POST", { source: masterView.source, auto_content: true });
@@ -394,7 +401,15 @@ export default function ResumeTemplateSection({ backendUrl }: { backendUrl: stri
             });
             setPreviewSource(result.source);
           })}>Preview composed LaTeX</button>
+          <button className={button} type="button" disabled={busy || selected.status !== "ready" || !!dirty} onClick={() => void run(async () => {
+            const response = await responseFor("/" + selected.id + "/preview-pdf?version=" + selected.version);
+            setPreviewPdf(URL.createObjectURL(await response.blob()));
+          })}>Preview saved PDF</button>
         </div>
+        {previewPdf && <div className="space-y-2">
+          <iframe title="Saved template PDF" src={previewPdf} className="h-[70vh] w-full rounded border" />
+          <button className={button} type="button" onClick={() => setPreviewPdf(null)}>Close PDF preview</button>
+        </div>}
         {previewSource !== null && <div className="space-y-2">
           <label className="block">Composed source<textarea className={sourceInput} readOnly rows={10} value={previewSource} /></label>
           <button className={button} type="button" onClick={() => setPreviewSource(null)}>Close source preview</button>

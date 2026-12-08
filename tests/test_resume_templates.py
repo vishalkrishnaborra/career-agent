@@ -261,3 +261,19 @@ def test_category_conversion_round_trip_protects_fixed_text(tmp_path):
     changed = store.preview(template.id, 1, Presentation(values={"skill-2": "R"}))["source"]
     assert changed == source.replace("Julia", "R")
     assert inspect_source(source.replace("margin=.75in", r"foo=../../private")).blocked
+
+def test_master_action_updates_existing_working_template_without_duplicates(tmp_path):
+    from backend.resume_templates import MasterRef, MasterSource, VersionGuard
+
+    store = TemplateStore(tmp_path)
+    original = store.save_master(MasterSource(name="Synthetic working template", source=SYNTHETIC_MASTER))
+    reference = MasterRef(id=original["id"], version=1)
+    first = store.create(Snapshot(name="Older draft", master=reference, source=SYNTHETIC_MASTER))
+    current = store.create(Snapshot(name="Current draft", master=reference, source=SYNTHETIC_MASTER))
+    prepared = store.working_from_master(original["id"], VersionGuard(expected_version=1))
+    assert prepared.id == current.id and prepared.version == 2 and prepared.status == "ready"
+    assert not prepared.locked and not prepared.is_default and prepared.page_limit == 1
+    assert len(prepared.inspection["slots"]) == 7
+    assert store.preview(prepared.id, prepared.version, Presentation())["source"] == SYNTHETIC_MASTER
+    assert store.working_from_master(original["id"], VersionGuard(expected_version=1)).version == 2
+    assert store.get(first.id).version == 1 and len(store.list()) == 2

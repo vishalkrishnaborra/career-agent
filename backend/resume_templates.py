@@ -8,12 +8,12 @@ from pathlib import Path
 from typing import Annotated, Callable, Literal, TypeVar
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, Path as PathParameter, Request
+from fastapi import APIRouter, Depends, Path as PathParameter, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints, ValidationError, field_validator
 
 from backend.config import CONFIG_DIR, PROJECT_ROOT
-from backend.template_latex import KEY, MAX_SLOTS, MAX_SOURCE_BYTES, Inspection, compose, inspect_source, literal_text
+from backend.template_latex import KEY, MAX_SLOTS, MAX_SOURCE_BYTES, Inspection, compose, fixed_frame_ranges, inspect_source, literal_text
 from backend.vault import Vault
 
 _EXAMPLE = CONFIG_DIR / "templates" / "synthetic-resume.tex"
@@ -467,6 +467,44 @@ class TemplateStore:
         with self._connection(write=True) as db:
             return self._create(db, snapshot, analysis)
 
+    def working_from_master(self, master_id: UUID, guard: VersionGuard) -> TemplateDetails:
+        reference = MasterRef(id=master_id, version=guard.expected_version)
+        with self._connection(write=True) as db:
+            master = self._read_master(db, master_id, reference.version)
+            existing = None
+            for row in db.execute("SELECT * FROM templates ORDER BY rowid DESC"):
+                current, version = self._read(db, row["id"], row["version"])
+                if current.master != reference:
+                    continue
+                if version["status"] == "ready":
+                    return self._details(db, row)
+                if existing is None and not row["locked"] and current.source == master["source"] and not current.values:
+                    existing = row, current
+            conversion = _convert(Conversion(source=master["source"], auto_content=True))
+            if conversion.inspection["status"] != "ready":
+                raise TemplateError(422, "This master still needs conversion review.", conversion.inspection["issues"])
+            analysis = _check_source(conversion.source)
+            updates = {"source": conversion.source, "values": conversion.values, "page_limit": 1}
+            if existing:
+                row, current = existing
+                self._append(db, row["id"], row["version"] + 1, current.model_copy(update=updates), analysis)
+                return self._details(db, self._template(db, row["id"]))
+            return self._create(db, Snapshot(name=master["name"], master=reference, **updates), analysis)
+
+    def preview_pdf(self, template_id: UUID, version: int, *, original: bool = False) -> bytes:
+        from backend.resume_compiler import compile_latex, validate_pdf
+
+        snapshot = self.get(template_id, version).snapshot
+        master = self.master(snapshot.master.id, snapshot.master.version)["source"] if snapshot.master else None
+        if original and master is None:
+            raise TemplateError(409, "This template has no linked master.")
+        source = master if original else compose_snapshot(snapshot, snapshot)
+        frames = fixed_frame_ranges(source, master) if master is not None else ()
+        pdf = compile_latex(source.encode("utf-8"), **({"fixed_frames": frames} if frames else {}))
+        if validate_pdf(pdf) > snapshot.page_limit:
+            raise TemplateError(422, "The PDF exceeds the template page limit.")
+        return pdf
+
     def get(self, template_id: UUID, version: int | None = None) -> TemplateDetails:
         with self._connection() as db:
             return self._details(db, self._template(db, template_id), version)
@@ -589,6 +627,10 @@ def template_router(store: TemplateStore, authorize: Callable) -> APIRouter:
     async def replace_master(master_id: UUID, request: Request):
         return await run_in_threadpool(store.save_master, await _body(request, MasterReplace, label="master resume"), master_id)
 
+    @router.post("/masters/{master_id}/working-template")
+    async def working_template(master_id: UUID, request: Request) -> TemplateDetails:
+        return await run_in_threadpool(store.working_from_master, master_id, await _body(request, VersionGuard))
+
     @router.put("/default")
     async def set_default(request: Request) -> dict:
         selection = await _body(request, DefaultSelection)
@@ -622,5 +664,10 @@ def template_router(store: TemplateStore, authorize: Callable) -> APIRouter:
     @router.post("/{template_id}/preview")
     async def preview_template(template_id: UUID, version: Annotated[int, Field(ge=1)], request: Request) -> dict:
         return await run_in_threadpool(store.preview, template_id, version, await _body(request, Presentation))
+
+    @router.get("/{template_id}/preview-pdf")
+    def preview_template_pdf(template_id: UUID, version: Annotated[int, Field(ge=1)], original: bool = False) -> Response:
+        return Response(store.preview_pdf(template_id, version, original=original), media_type="application/pdf",
+                        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
     return router
