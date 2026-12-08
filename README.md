@@ -307,6 +307,14 @@ At final onboarding, enable Google Calendar API in a Google project and configur
 
 For an uncertain outcome, use **Check outcome without repeating the change**. FRIDAY reads the existing event using its stable ID. If the result cannot be verified, the record stays uncertain. Events modified externally require manual review. Rescheduling or cancellation here affects the personal calendar entry. Confirm changes with the recruiter separately.
 
+## Background scheduler
+
+Open **Workflows → Background scheduler** to select tasks, set intervals and priorities, and choose a timezone and quiet hours. Scheduler tasks start disabled. To run them, enable the tasks, resume the scheduler, and set the supervisor to **Autonomous** with workspace reads allowed. You can pause scheduling separately or use the supervisor emergency stop. A pause prevents further work at the next guarded step.
+
+Discovery refreshes enabled sources through their existing permissions and provider limits. With adaptive discovery enabled, each source uses recent dated postings grouped by inferred region to favor recurring hours. Sparse, undated or date-only feeds use the configured interval. Gmail monitoring uses the existing read-only connection. Notices for interviews, assessments, and deadlines appear within three days, with a one-day catch-up window for missed dates. Due follow-ups appear in the same local alert list.
+
+The preparation task selects shortlisted jobs above the configured estimated fit and creates pending resume and cover-letter text drafts when a career profile and a locked template apply. Open **Resume tailoring** to review them. Existing rendering and approval steps still apply. The scheduler runs while the backend is active. After downtime it resumes overdue work without replaying every skipped interval. It limits concurrent work, defers preparation when the host reports high load, and counts attempts against per-task daily UTC budgets.
+
 ## Workflows
 
 Open **Workflows** with your local profile token. Select **Career review** to run all six specialists, or select a single specialist. Review the action preview when prompted, then approve and resume. Expand each specialist's report to see tool results and deferred actions. **Sum** and **Maximum** are available as local sample workflows.

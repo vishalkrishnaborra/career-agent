@@ -290,16 +290,19 @@ class Outreach:
                 UNION
                 SELECT a.id,a.job_id,e.status,e.updated FROM applications a JOIN application_executions e
                 ON e.application_id=a.id AND e.status='submitted'"""))
-            due = [r for r in rows if self._conversation(db, r["application_id"],
-                   r["updated"] if r["status"] == "submitted" else None)["reminder_due"]]
+            due = []
+            for row in rows:
+                state = self._conversation(db, row["application_id"], row["updated"] if row["status"] == "submitted" else None)
+                if state["reminder_due"]:
+                    due.append((row, state["due_at"]))
             pending = [dict(r) for r in db.execute("""SELECT id,application_id,status FROM outreach_messages
                 WHERE status IN ('draft','approved') ORDER BY updated DESC LIMIT 50""")]
             pending_count = db.execute("SELECT count(*) FROM outreach_messages WHERE status IN ('draft','approved')").fetchone()[0]
         reminders = []
-        for row in due[:50]:
+        for row, due_at in due[:50]:
             job, _ = self.apps._job(row)
             if job:
-                reminders.append({"id": row["application_id"], "title": job.details.title, "company": job.details.company})
+                reminders.append({"id": row["application_id"], "title": job.details.title, "company": job.details.company, "due_at": due_at})
         return {"due": len(due), "drafts": pending_count, "reminders": reminders, "pending": pending}
 
     def has_activity(self):

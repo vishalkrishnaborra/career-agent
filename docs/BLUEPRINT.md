@@ -131,6 +131,12 @@ The roadmap gives direction only; milestone-specific instructions and architect 
 - Use a separate OAuth grant for events on the owner's primary Calendar. Preview the exact private event, detect conflicts, and require explicit authorization for creation, rescheduling, and cancellation.
 - Preserve uncertain changes for read-only reconciliation. Assemble preparation briefs locally from saved jobs, employer records, and confirmed professional evidence.
 
+### M6.4 scheduler and continuous discovery
+
+- Run opt-in background tasks only while the supervisor allows autonomous workspace reads. Use UTC task deadlines, local quiet hours, durable claims, bounded concurrency, and provider cooldowns.
+- Refresh permitted sources and rank their listings. Adapt source polling to recent posting hours where enough timestamped evidence exists. Monitor Gmail through the existing read-only grant, and surface local reminders for recruitment and job deadlines.
+- Prepare local text drafts for shortlisted high-fit jobs. Keep rendering, document approvals, sending, external calendar changes, submission, and cloud generation on their existing authorization paths.
+
 ## Operational limitations
 
 - BYOK does not remove provider quotas or availability limits.

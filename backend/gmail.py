@@ -6,7 +6,7 @@ import logging
 import re
 import secrets
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from urllib.parse import urlencode
 from uuid import UUID
@@ -17,6 +17,7 @@ from fastapi.responses import PlainTextResponse
 from pydantic import Field, SecretStr
 
 from backend.provider_http import read_json
+from backend.job_sources import _retry_seconds
 from backend.recruitment import analyze_mail
 from backend.resume_templates import TemplateError, TemplateModel
 
@@ -68,6 +69,12 @@ class MailRecord(TemplateModel):
 
 class _ExpiredPage(Exception):
     pass
+
+
+class GoogleCooldown(TemplateError):
+    def __init__(self, retry_after, fallback=60):
+        self.retry_after = _retry_seconds(retry_after) if retry_after else fallback
+        super().__init__(503, "Google rate-limited the request. Try again later.")
 
 
 class _OAuthLogFilter(logging.Filter):
@@ -149,7 +156,20 @@ class GmailAgent:
                     raise _ExpiredPage
                 if response.status_code == 404 and method == "GET":
                     return None
-                if response.status_code in (429, 403):
+                if response.status_code == 429 or response.status_code == 403 and response.headers.get("Retry-After"):
+                    raise GoogleCooldown(response.headers.get("Retry-After"))
+                if response.status_code == 403:
+                    failure = await read_json(response, 32768)
+                    error = failure.get("error") if isinstance(failure, dict) else None
+                    entries = error.get("errors") if isinstance(error, dict) else None
+                    reasons = {item.get("reason") for item in entries if isinstance(item, dict)
+                               and isinstance(item.get("reason"), str)} if isinstance(entries, list) else set()
+                    if reasons & {"dailyLimitExceeded", "quotaExceeded"}:
+                        at = datetime.now(UTC)
+                        tomorrow = at.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+                        raise GoogleCooldown(None, (tomorrow - at).total_seconds())
+                    if reasons & {"rateLimitExceeded", "userRateLimitExceeded"}:
+                        raise GoogleCooldown(None, 900)
                     raise TemplateError(503, "Google denied or rate-limited the request. Check access or try later.")
                 if not response.is_success:
                     raise TemplateError(409 if response.status_code in (400, 401) else 502,
@@ -261,10 +281,11 @@ class GmailAgent:
                         WHERE application_id IN (SELECT application_id FROM outreach_messages WHERE reply_key=?)""",
                                (datetime.now(UTC).isoformat(), key))
 
-    async def sync(self):
+    async def sync(self, *, guard=lambda: None):
         if self._lock.locked():
             raise TemplateError(409, "A Gmail operation is already running.")
         async with self._lock:
+            guard()
             connection = self.connection()
             if not connection or not connection.refresh_token:
                 raise TemplateError(409, "Connect Gmail before synchronizing.")
@@ -280,6 +301,7 @@ class GmailAgent:
                         self._save(connection)
 
                     async def get(path, params=None):
+                        guard()
                         return await self._request(client, "GET", GMAIL + path, headers=headers, params=params,
                                                    continuation=bool(params and params.get("pageToken")))
 
@@ -330,6 +352,7 @@ class GmailAgent:
                             remaining = True
                             break
                         message = await get("/messages/" + message_id, {"format": "full"})
+                        guard()
                         if self.stopped():
                             raise TemplateError(409, "Emergency stop is engaged.")
                         report = analyze_mail(message, candidates) if message else None
@@ -340,6 +363,7 @@ class GmailAgent:
                     if next_page is not None and (not isinstance(next_page, str) or len(next_page) > 4096):
                         raise TemplateError(502, "Gmail returned an invalid continuation.")
                     if not remaining:
+                        guard()
                         connection.page = next_page
                         if not next_page:
                             if connection.history_id:

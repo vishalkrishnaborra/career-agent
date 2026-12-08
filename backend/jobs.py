@@ -233,6 +233,12 @@ class JobStore:
                 "SELECT * FROM discovery_sources ORDER BY company COLLATE NOCASE, provider, board"
             )]
 
+    def recent_source_postings(self, source_id, since):
+        with self._connection() as db:
+            rows = db.execute("""SELECT data FROM job_observations WHERE source_id=? AND last_seen>=?
+                ORDER BY last_seen DESC LIMIT 500""", (source_id, since))
+            return [JobData.model_validate_json(row["data"]) for row in rows]
+
     def update_source(self, source_id: str, changes: SourceUpdate) -> SourceView:
         with self._connection(write=True) as db:
             row = self._source(db, source_id)

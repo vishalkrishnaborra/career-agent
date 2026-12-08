@@ -1,5 +1,7 @@
 "use client";
 
+import SchedulerPanel from "./scheduler-panel";
+
 import { useEffect, useRef, useState } from "react";
 import ExecutionControls from "./execution-controls";
 import type { Approval, Audit, Controls } from "./execution-controls";
@@ -343,6 +345,7 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
         </form>
       ) : (
         <div className="mt-4 space-y-5">
+          <SchedulerPanel backendUrl={backendUrl} token={token} />
           <form className="space-y-3 border-b pb-4" onSubmit={(event) => { event.preventDefault(); void run(submitPreparation); }}>
             <label className="profile-field block max-w-xl">Preparation command
               <input className="profile-input mt-1 w-full rounded-lg border p-2" value={command} maxLength={200}

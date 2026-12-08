@@ -42,6 +42,8 @@ from backend.job_models import (
 from backend.jobs import JobDiscovery, JobStore
 from backend.gmail import GmailAgent, gmail_router
 from backend.interviews import Interviews, calendar_router
+from backend.scheduler import Scheduler, scheduler_router
+from backend.scheduled_tasks import alert_titles, handlers as scheduled_handlers
 from backend.outreach import Outreach, outreach_router
 from backend.job_matching import AuthorizationInput, Eligibility, JobMatch, JobMatching, MatchSettings, RankedMatches, SemanticInput
 from backend.job_models import OpportunitySearch
@@ -154,8 +156,10 @@ def create_app(
             batches.recover()
             outreach.recover()
             interviews.recover()
+            scheduler.start()
             yield
         finally:
+            await scheduler.close()
             await batches.close()
             await browsers.close()
             await workflows.close()
@@ -235,6 +239,8 @@ def create_app(
     communications = GmailAgent(applications, stopped=lambda: workflows.store.policy()[1])
     outreach = Outreach(communications, workflows.store.policy)
     interviews = Interviews(applications, workflows.store.policy, communications, outreach.sender)
+    scheduler = Scheduler(profiles.data_dir, workflows.store.policy,
+                          scheduled_handlers(discovery, workspace, communications, interviews, outreach, preparation_service))
 
     def communication_summary():
         summary = communications.recruitment_summary()
@@ -251,15 +257,18 @@ def create_app(
     app.state.communications = communications
     app.state.outreach = outreach
     app.state.interviews = interviews
+    app.state.scheduler = scheduler
     app.include_router(gmail_router(communications, authorize_sensitive_operation, outreach, interviews))
     app.include_router(outreach_router(outreach, authorize_sensitive_operation))
     app.include_router(calendar_router(interviews, authorize_sensitive_operation))
+    app.include_router(scheduler_router(scheduler, authorize_sensitive_operation,
+                                       lambda alerts: alert_titles(applications, alerts)))
 
     @app.middleware("http")
     async def prevent_private_response_caching(request: Request, call_next):
         response = await call_next(request)
         if request.url.path.startswith(("/api/onboarding/", "/api/ai/", "/api/workflows", "/api/jobs", "/api/templates",
-                                        "/api/tailoring", "/api/applications", "/api/communications")):
+                                        "/api/tailoring", "/api/applications", "/api/communications", "/api/scheduler")):
             response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -267,6 +276,8 @@ def create_app(
     async def validation_error_handler(
         request: Request, error: RequestValidationError
     ) -> JSONResponse:
+        if request.url.path.startswith("/api/scheduler"):
+            return JSONResponse(status_code=422, content={"detail": "Check the scheduler frequencies, timezone, limits and quiet hours."})
         if request.url.path.startswith("/api/communications"):
             return JSONResponse(status_code=422, content={"detail": "Check the Gmail configuration or review fields."})
         if request.url.path.startswith("/api/workflows"):

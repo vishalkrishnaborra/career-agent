@@ -151,9 +151,7 @@ class Preparation:
         return len(evaluate(str(job.id), job.details, job.status, context, moment).missing_requirements)
 
     def prepare(self, target, progress, permit):
-        job, career, template = self._inputs(target)
-        identifier = uuid5(NAMESPACE_URL, "friday:preparation:" + target.model_dump_json())
-        version = self.tailoring.prepare_draft(identifier, job.id, career, template, target.listing_digest, permit, policy_pin=target.policy)
+        identifier, version = self.prepare_text(target, permit)
         progress.draft_id = identifier
         try:
             resume = self.tailoring.render(identifier, VersionGuard(expected_version=version), permit=permit, reuse=True)
@@ -171,6 +169,12 @@ class Preparation:
         except (TemplateError, VaultError):
             progress.issues.append("letter_failed")
         return progress
+
+    def prepare_text(self, target, permit):
+        job, career, template = self._inputs(target)
+        identifier = uuid5(NAMESPACE_URL, "friday:preparation:" + target.model_dump_json())
+        version = self.tailoring.prepare_draft(identifier, job.id, career, template, target.listing_digest, permit, policy_pin=target.policy)
+        return identifier, version
 
     def report(self, targets, progress):
         by_job = {item.job_id: item for item in progress}

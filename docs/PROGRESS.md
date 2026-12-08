@@ -36,6 +36,7 @@
 | M6.1 — Gmail integration and recruitment intelligence | Completed with mocked Google authorization |
 | M6.2 — Recruiter outreach and intelligent follow-ups | Completed with mocked OAuth and delivery |
 | M6.3 — Google Calendar and interview management | Completed with mocked OAuth and calendar changes |
+| M6.4 — Intelligent scheduling and continuous discovery | Completed with simulated clocks and provider tests |
 
 ## M0.5 verified results
 
@@ -296,3 +297,10 @@ This file records milestone status only; it does not define requirements for pen
 - Added separate, encrypted Calendar OAuth and exact authorization for primary-calendar writes. Checked conflicts before saving, guarded updates and cancellation with the provider's ETag, and reconciled uncertain writes by stable event ID without resending.
 - All 214 backend tests passed with real LaTeX compilation enabled. Mocked Calendar tests covered OAuth, timezone conversion and DST, conflicts, stale approvals, external edits, duplicate prevention, recovery, rescheduling, and cancellation. Frontend checks, production build, `npm audit`, and `pip check` passed. No dependencies were added.
 - Reloaded the Debian backend with its existing private data and token and verified protected no-store responses and dashboard CORS. Verified the Windows production dashboard assets. Live Google authorization remains deferred. No real Calendar changes were made.
+
+## M6.4 intelligent scheduling and continuous discovery
+
+- Verified starting checkpoint `5367953`. Added a persistent SQLite scheduler for discovery and ranking, read-only Gmail monitoring, local alerts, and unrendered application drafts from the shortlist. Controls include task priority, frequency, daily limits, quiet hours, timezone, and pause or resume.
+- Scheduler tasks require explicit opt-in and autonomous workspace-read permissions. Bounded worker claims and UTC budgets survive restart. Source discovery respects provider cooldowns and adapts only when dated observations show repeated regional posting peaks. Sparse evidence keeps the configured interval.
+- All 219 backend tests passed with real LaTeX compilation enabled. Synthetic tests covered clock and timezone changes, concurrent claims, resource pressure, daily quotas, Google cooldowns, interruption recovery, draft and alert deduplication, and mocked scheduled discovery and Gmail reads. Frontend type checking, production build, `npm audit`, and `pip check` passed. No dependencies were added.
+- Reloaded the local backend and Windows production frontend, preserving the existing data and token. Verified protected scheduler responses and dashboard assets. The live scheduler was left paused with all tasks disabled. Live Gmail monitoring requires the existing read-only Google grant.
