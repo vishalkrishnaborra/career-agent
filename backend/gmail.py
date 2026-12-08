@@ -22,6 +22,9 @@ from backend.resume_templates import TemplateError, TemplateModel
 
 SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
 CALLBACK = "http://127.0.0.1:8000/api/communications/gmail/callback"
+SEND_CALLBACK = CALLBACK.replace("/callback", "/send/callback")
+SEND_SCOPE = "openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/gmail.send"
+USERINFO = "https://openidconnect.googleapis.com/v1/userinfo"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
 BATCH = 24
@@ -41,6 +44,8 @@ class Connection(TemplateModel):
     history_id: str | None = None
     baseline: str | None = None
     page: str | None = None
+    address: str | None = None
+    synced_at: str | None = None
 
 
 class Review(TemplateModel):
@@ -64,26 +69,33 @@ class _ExpiredPage(Exception):
 
 class _OAuthLogFilter(logging.Filter):
     def filter(self, record):
-        return "/api/communications/gmail/callback" not in record.getMessage()
+        return not any(path in record.getMessage() for path in ("/api/communications/gmail/callback",
+                                                               "/api/communications/gmail/send/callback"))
 
 
 class GmailAgent:
-    def __init__(self, applications, stopped, *, transport=None):
+    def __init__(self, applications, stopped, *, transport=None, sending=False):
         self.apps, self.stopped, self.transport = applications, stopped, transport
+        self.sending = sending
+        self._table = "gmail_send_connection" if sending else "gmail_connection"
+        self._binding = "gmail_send" if sending else "gmail"
+        self._scope, self._callback = (SEND_SCOPE, SEND_CALLBACK) if sending else (SCOPE, CALLBACK)
         self._lock = asyncio.Lock()
         self._flow = None
 
     def connection(self):
         with self.apps._db() as db:
-            row = db.execute("SELECT data FROM gmail_connection WHERE singleton=1").fetchone()
-            return self.apps._open(db, "gmail", "connection", 1, row["data"], Connection) if row else None
+            row = db.execute(f"SELECT data FROM {self._table} WHERE singleton=1").fetchone()
+            return self.apps._open(db, self._binding, "connection", 1, row["data"], Connection) if row else None
 
     def _save(self, connection):
         with self.apps._db(write=True) as db:
-            data = self.apps._seal(db, "gmail", "connection", 1, connection)
-            db.execute("INSERT OR REPLACE INTO gmail_connection VALUES (1, ?)", (data,))
+            data = self.apps._seal(db, self._binding, "connection", 1, connection)
+            db.execute(f"INSERT OR REPLACE INTO {self._table} VALUES (1, ?)", (data,))
 
     def _audit(self, event, count=0):
+        if self.sending:
+            event = "send_" + event
         with self.apps._db(write=True) as db:
             db.execute("INSERT INTO gmail_audit(at,event,count) VALUES (?,?,?)",
                        (datetime.now(UTC).isoformat(), event, count))
@@ -110,8 +122,8 @@ class GmailAgent:
             self._flow = (state, verifier, time.monotonic() + 600)
             challenge = base64.urlsafe_b64encode(sha256(verifier.encode()).digest()).decode().rstrip("=")
             return {"url": "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode({
-                "client_id": connection.client_id, "redirect_uri": CALLBACK, "response_type": "code",
-                "scope": SCOPE, "access_type": "offline", "prompt": "consent", "state": state,
+                "client_id": connection.client_id, "redirect_uri": self._callback, "response_type": "code",
+                "scope": self._scope, "access_type": "offline", "prompt": "consent", "state": state,
                 "code_challenge": challenge, "code_challenge_method": "S256", "include_granted_scopes": "false",
             })}
 
@@ -145,15 +157,17 @@ class GmailAgent:
         })
         access = reply.get("access_token")
         scopes = reply.get("scope")
+        granted = {part if part != "email" else "https://www.googleapis.com/auth/userinfo.email"
+                   for part in scopes.split()} if isinstance(scopes, str) else set()
         refresh = reply.get("refresh_token")
         if (not isinstance(access, str) or not re.fullmatch(r"[!-~]{10,8192}", access)
                 or str(reply.get("token_type", "")).casefold() != "bearer"
-                or (scopes != SCOPE and (scopes is not None or grant["grant_type"] == "authorization_code"))
+                or (granted != set(self._scope.split()) and (scopes is not None or grant["grant_type"] == "authorization_code"))
                 or (refresh is not None and (not isinstance(refresh, str) or not re.fullmatch(r"[!-~]{10,8192}", refresh)))):
-            raise TemplateError(409, "Google did not grant exactly the requested Gmail read access.")
+            raise TemplateError(409, "Google did not grant exactly the requested OAuth access.")
         return {"Authorization": "Bearer " + access}, refresh
 
-    async def finish(self, state, code):
+    async def finish(self, state, code, *, expected_mailbox=None):
         async with self._lock:
             flow = self._flow
             if not flow or flow[2] <= time.monotonic() or not secrets.compare_digest(state.encode(), flow[0].encode()):
@@ -164,13 +178,18 @@ class GmailAgent:
             connection = self.connection()
             async with self._client() as client:
                 headers, refresh = await self._token(client, connection, grant_type="authorization_code", code=code,
-                                                     code_verifier=flow[1], redirect_uri=CALLBACK)
-                profile = await self._request(client, "GET", GMAIL + "/profile", headers=headers)
-            email = (profile or {}).get("emailAddress")
+                                                     code_verifier=flow[1], redirect_uri=self._callback)
+                profile = await self._request(client, "GET", USERINFO if self.sending else GMAIL + "/profile", headers=headers)
+            profile = profile or {}
+            email = profile.get("email" if self.sending else "emailAddress")
             if not refresh or not isinstance(email, str) or not email or len(email) > 320:
                 raise TemplateError(409, "Google did not return a durable Gmail grant.")
             connection.refresh_token = refresh
             connection.account = sha256(email.casefold().encode()).hexdigest()
+            if self.sending:
+                if profile.get("email_verified") is not True or connection.account != expected_mailbox:
+                    raise TemplateError(409, "Authorize sending for the same verified mailbox used for reading.")
+                connection.address = email
             self._save(connection)
             self._audit("connected")
 
@@ -209,7 +228,7 @@ class GmailAgent:
                                    "receipt": row["receipt"]})
         return candidates
 
-    def _record(self, identifier, report):
+    def _record(self, identifier, report, *, message=None, account=None):
         with self.apps._db(write=True) as db:
             if report:
                 data = self.apps._seal(db, "recruitment", identifier, 1, MailRecord(**report))
@@ -217,6 +236,15 @@ class GmailAgent:
                     identifier, report["received"], report["application_id"], report["kind"], report["decision"], data))
             else:
                 db.execute("INSERT OR IGNORE INTO recruitment_mail(id) VALUES (?)", (identifier,))
+            if message and account and not set(message.get("labelIds", [])) & {"SENT", "DRAFT", "SPAM", "TRASH"}:
+                refs = " ".join(header["value"][:4096] for header in (message.get("payload") or {}).get("headers", [])[:100]
+                                if header.get("name", "").casefold() in {"in-reply-to", "references"}
+                                and isinstance(header.get("value"), str))
+                for ref in set(re.findall(r"<([a-f0-9]{32}@friday\.invalid)>", refs)):
+                    key = sha256(f"{account}:{ref}".encode()).hexdigest()
+                    db.execute("""UPDATE outreach_conversations SET reply_at=COALESCE(reply_at,?)
+                        WHERE application_id IN (SELECT application_id FROM outreach_messages WHERE reply_key=?)""",
+                               (datetime.now(UTC).isoformat(), key))
 
     async def sync(self):
         if self._lock.locked():
@@ -225,6 +253,8 @@ class GmailAgent:
             connection = self.connection()
             if not connection or not connection.refresh_token:
                 raise TemplateError(409, "Connect Gmail before synchronizing.")
+            connection.synced_at = None
+            self._save(connection)
             processed = found = 0
             try:
                 async with asyncio.timeout(60), self._client() as client:
@@ -288,7 +318,7 @@ class GmailAgent:
                         if self.stopped():
                             raise TemplateError(409, "Emergency stop is engaged.")
                         report = analyze_mail(message, candidates) if message else None
-                        self._record(identifier, report)
+                        self._record(identifier, report, message=message, account=connection.account)
                         processed += 1
                         found += bool(report)
                     next_page = listing.get("nextPageToken")
@@ -297,6 +327,8 @@ class GmailAgent:
                     if not remaining:
                         connection.page = next_page
                         if not next_page:
+                            if connection.history_id:
+                                connection.synced_at = datetime.now(UTC).isoformat()
                             connection.history_id = (_history_id(listing.get("historyId")) if connection.history_id
                                                      else connection.baseline)
                             connection.baseline = None
@@ -343,25 +375,38 @@ def _history_id(value):
     return value
 
 
-def gmail_router(agent, authorize):
+def gmail_router(agent, authorize, outreach=None):
     router = APIRouter(prefix="/api/communications")
     private = APIRouter(dependencies=[Depends(authorize)])
     logger = logging.getLogger("uvicorn.access")
     if not any(isinstance(item, _OAuthLogFilter) for item in logger.filters):
         logger.addFilter(_OAuthLogFilter())
 
-    @router.get("/gmail/callback")
-    async def callback(request: Request):
+    async def complete(request, target, **options):
         try:
             values = request.query_params
             if any(len(values.getlist(key)) > 1 for key in ("state", "code", "error")):
                 raise TemplateError(409, "Invalid authorization response.")
-            await agent.finish(values.get("state", ""), "" if "error" in values else values.get("code", ""))
+            await target.finish(values.get("state", ""), "" if "error" in values else values.get("code", ""), **options)
         except TemplateError as error:
             return PlainTextResponse("Gmail authorization did not finish. Return to FRIDAY to retry.",
                                      status_code=error.status, headers={"Referrer-Policy": "no-referrer"})
         return PlainTextResponse("Gmail is connected. Close this tab and refresh Gmail status in FRIDAY.",
                                  headers={"Referrer-Policy": "no-referrer"})
+
+    @router.get("/gmail/callback")
+    async def callback(request: Request):
+        return await complete(request, agent)
+
+    if outreach:
+        @router.get("/gmail/send/callback")
+        async def send_callback(request: Request):
+            async with agent._lock:
+                read = agent.connection()
+                send = outreach.sender.connection()
+                return await complete(request, outreach.sender,
+                                      expected_mailbox=read.account if read and read.refresh_token and send
+                                      and read.client_id != send.client_id else None)
 
     @private.get("/gmail")
     def status():

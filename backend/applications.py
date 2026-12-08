@@ -112,6 +112,24 @@ class Applications:
                     CREATE TABLE IF NOT EXISTS gmail_connection (
                         singleton INTEGER PRIMARY KEY CHECK(singleton = 1), data BLOB NOT NULL
                     );
+                    CREATE TABLE IF NOT EXISTS gmail_send_connection (
+                        singleton INTEGER PRIMARY KEY CHECK(singleton = 1), data BLOB NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS outreach_conversations (
+                        application_id TEXT PRIMARY KEY REFERENCES applications(id),
+                        interval_days INTEGER NOT NULL, closed INTEGER NOT NULL DEFAULT 0,
+                        snoozed_until TEXT, reply_at TEXT
+                    );
+                    CREATE TABLE IF NOT EXISTS outreach_messages (
+                        id TEXT PRIMARY KEY, application_id TEXT NOT NULL REFERENCES outreach_conversations(application_id),
+                        kind TEXT NOT NULL, version INTEGER NOT NULL, status TEXT NOT NULL, updated TEXT NOT NULL,
+                        approval BLOB, delivery BLOB, fingerprint TEXT UNIQUE, reply_key TEXT UNIQUE
+                    );
+                    CREATE INDEX IF NOT EXISTS outreach_by_application ON outreach_messages(application_id,updated);
+                    CREATE TABLE IF NOT EXISTS outreach_versions (
+                        id TEXT NOT NULL REFERENCES outreach_messages(id), version INTEGER NOT NULL,
+                        created TEXT NOT NULL, data BLOB NOT NULL, PRIMARY KEY(id,version)
+                    );
                     CREATE TABLE IF NOT EXISTS recruitment_mail (
                         id TEXT PRIMARY KEY, received TEXT, application_id TEXT REFERENCES applications(id),
                         kind TEXT, decision TEXT, data BLOB
@@ -149,7 +167,8 @@ class Applications:
     @staticmethod
     def _has_data(db):
         return bool(db.execute("""SELECT EXISTS(SELECT 1 FROM applications) OR EXISTS(SELECT 1 FROM answer_versions)
-            OR EXISTS(SELECT 1 FROM gmail_connection) OR EXISTS(SELECT 1 FROM recruitment_mail WHERE data IS NOT NULL)""").fetchone()[0])
+            OR EXISTS(SELECT 1 FROM gmail_connection) OR EXISTS(SELECT 1 FROM gmail_send_connection)
+            OR EXISTS(SELECT 1 FROM outreach_versions) OR EXISTS(SELECT 1 FROM recruitment_mail WHERE data IS NOT NULL)""").fetchone()[0])
 
     @staticmethod
     def _binding(kind, identifier, version):

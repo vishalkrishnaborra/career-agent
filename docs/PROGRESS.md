@@ -33,6 +33,8 @@
 | M5.4 — Live application execution and submission authorization | Completed for compatible, permitted portals |
 | M5.5 — Batch application execution and platform coverage | Completed for compatible portals with assisted fallback |
 | M5.6 — Real-world application compatibility | Completed with native-form support and assisted fallback |
+| M6.1 — Gmail integration and recruitment intelligence | Completed with mocked Google authorization |
+| M6.2 — Recruiter outreach and intelligent follow-ups | Completed with mocked OAuth and delivery |
 
 ## M0.5 verified results
 
@@ -278,3 +280,11 @@ This file records milestone status only; it does not define requirements for pen
 - All 208 backend tests passed in Debian WSL with real LaTeX compilation enabled. Mocked Gmail tests exercised scope and state validation, credential encryption, interrupted and expired-history sync, duplicate prevention, classification, matching, and review decisions. Frontend type checking, production build, `npm audit`, and `pip check` passed. No dependencies were added.
 - Reloaded the Debian backend with the existing data directory and vault keys. Windows-to-Debian checks verified protected-route access, unauthenticated rejection, dashboard CORS, no-store Gmail responses, and the previously published internship search fix. The prior process token could not be reused. Its replacement was copied to the Windows clipboard. Any dashboard forms using the old token need to be unlocked again.
 - Outstanding personal onboarding includes confirming identity and contact fields, target roles and work modes, education and experience, and the queued professional evidence. Private resume rewriting requires the local model under the existing privacy rules. The prior public synthetic Gemini attempt was paused with uncertain delivery. No additional Gemini requests were made in M6.1.
+
+## M6.2 recruiter outreach and intelligent follow-ups
+
+- Verified starting checkpoint `ed424b2`. Added application-linked encrypted drafts, revision history, exact approvals, follow-up reminders, and a manual LinkedIn workflow. Generation uses saved job context and confirmed professional evidence. No model provider receives communications data.
+- Added a distinct Gmail sending OAuth client for the same verified mailbox. A send reserves one attempt before contacting Gmail. An API receipt or a unique exact match in Sent verifies Gmail acceptance. Uncertain attempts block further contact and are never automatically retried.
+- Follow-ups pause for tracked replies, recruitment outcomes, possible rejection matches, and closed conversations. The dashboard and Communication Agent show outstanding drafts and due reminders. LinkedIn replies and other off-platform activity need manual review.
+- All 212 backend tests passed with real LaTeX compilation enabled. Mocked Google and synthetic communications verified separate OAuth scopes, mailbox binding, approval invalidation, suppression, duplicate prevention, accepted and rejected sends, and read-only reconciliation. Frontend type checking, the production build, `npm audit`, and `pip check` passed. No dependencies were added.
+- Reloaded the Debian backend with the existing local token and data. Verified protected outreach and Gmail send status endpoints. Restarted the Windows production frontend and verified its dashboard assets. No actual Google authorization or sending took place. Gmail authorization remains deferred to final onboarding.

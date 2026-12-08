@@ -119,6 +119,12 @@ The roadmap gives direction only; milestone-specific instructions and architect 
 - Permit a configured ordinary native form to use the existing reviewed dispatch and batch controls without requiring FRIDAY markup or a JSON receipt contract. Bind the exact action, answers, and approved document bytes to separate transfer and submission authorizations. Verify the configured HTML confirmation marker and reserve ambiguous attempts.
 - Use manual handling for login, CAPTCHA, consent, hidden state, external scripts or application APIs that the public renderer cannot safely load, and steps requiring remote interaction.
 
+### M6.2 recruiter outreach and follow-ups
+
+- Draft outreach locally using the saved role and employer, user-confirmed contacts, and confirmed professional evidence. Keep versioned previews, approvals, reminder preferences, and delivery history linked to the application.
+- Hold follow-ups when replies or recruitment outcomes are detected, when a conversation is closed, or while a prior delivery is uncertain. Require a recent inbox sync for Gmail follow-ups.
+- Use a distinct Gmail send OAuth client for the same mailbox. Bind sending to the approved revision and sender. Reserve an attempt before dispatch and reconcile uncertain outcomes through a read-only Sent search. Keep LinkedIn assisted.
+
 ## Operational limitations
 
 - BYOK does not remove provider quotas or availability limits.

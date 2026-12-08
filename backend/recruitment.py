@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 from backend.job_sources import _description
 
 _SIGNALS = {
-    "rejected": r"we (?:will not|won['’]t|are not able to) (?:be )?mov(?:e|ing) forward|your application (?:was|has been) unsuccessful|you (?:were|have) not been selected|we (?:have )?(?:decided|chosen) to (?:pursue|proceed with|move forward with) other candidates",
+    "rejected": r"we (?:will not|won['’]t|are not able to|(?:have )?decided not to) (?:be )?mov(?:e|ing) forward|your application (?:was|has been) unsuccessful|you (?:were not|have not been) selected|we (?:have )?(?:decided|chosen) to (?:pursue|proceed with|move forward with) other candidates",
     "offer": r"pleased to offer you|offer of employment|job offer|offer letter",
     "interview": r"interview invitation|invite you to (?:an |a )?interview|schedule (?:your |an )?interview|interview scheduled",
     "assessment": r"coding (?:challenge|assessment)|online assessment|technical assessment|complete (?:the|your) assessment",

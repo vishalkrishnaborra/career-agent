@@ -33,6 +33,8 @@ def email(subject, body, *, sender="recruiter@employer.example", verified=True):
 @pytest.mark.parametrize(("subject", "body", "expected"), [
     ("Application received", "", "acknowledged"),
     ("Application update", "We will not move forward with your application", "rejected"),
+    ("Application update", "You were not selected for this position.", "rejected"),
+    ("Application update", "We have decided not to move forward with your application.", "rejected"),
     ("Interview invitation", "Your interview is 2027-01-20T10:00:00+05:30", "interview"),
     ("Next steps", "Complete your online assessment by January 21, 2027", "assessment"),
     ("Offer letter", "Review the offer in our portal", "offer"),

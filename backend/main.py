@@ -41,6 +41,7 @@ from backend.job_models import (
 )
 from backend.jobs import JobDiscovery, JobStore
 from backend.gmail import GmailAgent, gmail_router
+from backend.outreach import Outreach, outreach_router
 from backend.job_matching import AuthorizationInput, Eligibility, JobMatch, JobMatching, MatchSettings, RankedMatches, SemanticInput
 from backend.job_models import OpportunitySearch
 from backend.job_workspace import BulkJobs, JobWorkspace, NaturalSearch, OpportunityDetail, OpportunityPage, SavedSearch, SavedSearchInput, interpret_search
@@ -150,6 +151,7 @@ def create_app(
             browsers.recover()
             live_applications.recover()
             batches.recover()
+            outreach.recover()
             yield
         finally:
             await batches.close()
@@ -229,10 +231,21 @@ def create_app(
 
     app.include_router(template_router(templates, authorize_sensitive_operation))
     communications = GmailAgent(applications, stopped=lambda: workflows.store.policy()[1])
-    specialist_tools.register_recruitment(lambda: communications.connection() is not None,
-                                          communications.recruitment_summary)
+    outreach = Outreach(communications, workflows.store.policy)
+
+    def communication_summary():
+        summary = communications.recruitment_summary()
+        reminders = outreach.overview()
+        if reminders["drafts"] or reminders["due"]:
+            summary.update(outreach_drafts=reminders["drafts"], follow_ups_due=reminders["due"])
+        return summary
+
+    specialist_tools.register_recruitment(lambda: communications.connection() is not None or outreach.has_activity(),
+                                         communication_summary)
     app.state.communications = communications
-    app.include_router(gmail_router(communications, authorize_sensitive_operation))
+    app.state.outreach = outreach
+    app.include_router(gmail_router(communications, authorize_sensitive_operation, outreach))
+    app.include_router(outreach_router(outreach, authorize_sensitive_operation))
 
     @app.middleware("http")
     async def prevent_private_response_caching(request: Request, call_next):
