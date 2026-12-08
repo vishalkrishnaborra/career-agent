@@ -63,6 +63,7 @@ const toolLabels = {
   document_inventory: "Document inventory",
   job_catalogue: "Local job listings",
   job_matching: "Local job matching",
+  recruitment_summary: "Recruitment review counts",
   refresh_job_source: "Refresh job source",
   rank_opportunities: "Rank opportunities",
   evaluate_preparation_job: "Evaluate target job",
@@ -82,7 +83,8 @@ type ToolResult =
   | { kind: "professional_evidence"; categories: { category: string; entries: number; confirmed: number; confirmed_with_evidence: number }[] }
   | { kind: "document_inventory"; category: string; by_status: Record<string, number> }
   | { kind: "job_catalogue"; open: number; expired: number; unknown: number; enabled_sources: number }
-  | { kind: "job_matching"; eligible: number; uncertain: number; ineligible: number; best_score: number | null };
+  | { kind: "job_matching"; eligible: number; uncertain: number; ineligible: number; best_score: number | null }
+  | { kind: "recruitment_summary"; pending: number; matched: number };
 type Report = {
   agent: Agent;
   deferred: keyof typeof deferredLabels | null;
@@ -134,6 +136,8 @@ const button = "retry-button rounded-lg border px-4 py-2";
 
 function ToolDetails({ result }: { result: ToolResult }) {
   switch (result.kind) {
+    case "recruitment_summary":
+      return <p className="supporting-text">Matched {result.matched} · Needs review {result.pending}</p>;
     case "job_matching":
       return <p className="supporting-text">Recent listings · Eligible {result.eligible} · Uncertain {result.uncertain} · Ineligible {result.ineligible}
         {result.best_score !== null && ` · Highest local fit ${result.best_score}/100`}. Private authorization checks are available in <a className="underline" href="#ranked-matches">Job matching</a>.</p>;

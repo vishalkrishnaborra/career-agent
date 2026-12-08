@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import ApplicationBatchPanel from "./application-batch-panel";
+import RecruitmentPanel from "./recruitment-panel";
 
 type Career = { id: string; name: string };
 type Job = { id: string; title: string | null; company: string | null };
@@ -19,6 +20,7 @@ type Entry = {
   career_id: string | null; prepared: string | null;
 };
 type Application = Entry & {
+  recruitment?: { kind: string; received: string } | null;
   application_link: string | null;
   context: Scope; country_override: string | null; ready: boolean; concerns: string[]; unanswered: number;
   questions: Question[]; standard_fields: string[];
@@ -326,6 +328,8 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
       </label>
       <button className={button} type="submit" disabled={busy}>Open applications</button>
     </form> : <div className="mt-4 space-y-5">
+      <RecruitmentPanel backendUrl={backendUrl} token={token} applications={workspace.applications}
+        onReview={async () => { if (detail) await open(detail.id); }} />
       <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
         event.preventDefault();
         if (dispatching) return;
@@ -370,6 +374,7 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
       {detail && <article className="space-y-4 rounded-lg border p-4">
         <h3 className="font-medium">{title(detail)}</h3>
         <p>{detail.ready ? "Ready for your review" : "Preparation needs attention"} · {detail.unanswered} required questions unresolved</p>
+        {detail.recruitment && <p>Recruitment status · {detail.recruitment.kind} · {new Date(detail.recruitment.received).toLocaleString()}</p>}
         {detail.prepared && <p>Last supervisor preparation · {new Date(detail.prepared).toLocaleString()}</p>}
         {detail.concerns.length > 0 && <ul className="list-disc pl-5">{detail.concerns.map((issue) => <li key={issue}>{label(issue)}</li>)}</ul>}
         {detail.eligibility_checks.length > 0 && <details><summary>Eligibility checks</summary>

@@ -40,6 +40,7 @@ from backend.job_models import (
     JobError, JobStatus, JobSummary, JobView, ManualJob, RefreshResult, SourceInput, SourceUpdate, SourceView,
 )
 from backend.jobs import JobDiscovery, JobStore
+from backend.gmail import GmailAgent, gmail_router
 from backend.job_matching import AuthorizationInput, Eligibility, JobMatch, JobMatching, MatchSettings, RankedMatches, SemanticInput
 from backend.job_models import OpportunitySearch
 from backend.job_workspace import BulkJobs, JobWorkspace, NaturalSearch, OpportunityDetail, OpportunityPage, SavedSearch, SavedSearchInput, interpret_search
@@ -171,8 +172,9 @@ def create_app(
     credentials = CredentialStore(app.state.profile_store.data_dir)
     router = ModelRouter(providers, credentials, generation_enabled=True, require_approval=True)
     discovery = JobDiscovery(jobs, stopped=lambda: workflows.store.policy()[1])
+    specialist_tools = ToolRegistry(profiles, knowledge, documents, jobs, matching=matching)
     workflows = WorkflowEngine(
-        profiles.data_dir, tools=ToolRegistry(profiles, knowledge, documents, jobs, matching=matching), approved_router=router,
+        profiles.data_dir, tools=specialist_tools, approved_router=router,
         matching=matching, discovery=discovery, workspace=workspace, tailoring=tailoring,
     )
     app.state.job_discovery = discovery
@@ -226,12 +228,17 @@ def create_app(
             )
 
     app.include_router(template_router(templates, authorize_sensitive_operation))
+    communications = GmailAgent(applications, stopped=lambda: workflows.store.policy()[1])
+    specialist_tools.register_recruitment(lambda: communications.connection() is not None,
+                                          communications.recruitment_summary)
+    app.state.communications = communications
+    app.include_router(gmail_router(communications, authorize_sensitive_operation))
 
     @app.middleware("http")
     async def prevent_private_response_caching(request: Request, call_next):
         response = await call_next(request)
         if request.url.path.startswith(("/api/onboarding/", "/api/ai/", "/api/workflows", "/api/jobs", "/api/templates",
-                                        "/api/tailoring", "/api/applications")):
+                                        "/api/tailoring", "/api/applications", "/api/communications")):
             response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -239,6 +246,8 @@ def create_app(
     async def validation_error_handler(
         request: Request, error: RequestValidationError
     ) -> JSONResponse:
+        if request.url.path.startswith("/api/communications"):
+            return JSONResponse(status_code=422, content={"detail": "Check the Gmail configuration or review fields."})
         if request.url.path.startswith("/api/workflows"):
             return JSONResponse(status_code=422, content={"detail": "Invalid workflow request."})
         if request.url.path.startswith("/api/jobs"):

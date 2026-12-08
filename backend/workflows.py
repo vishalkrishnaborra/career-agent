@@ -136,7 +136,8 @@ class WorkflowEngine:
             kind=kind, objective=state.objective, agents=agents,
             tools=planned_tools(agents, bool(state.plan and state.plan.job_catalogue), bool(state.plan and state.plan.job_matching),
                                 discovery_refresh=bool(state.discovery.source_ids) if state.discovery is not None else None,
-                                preparation=state.preparation is not None, application=state.application is not None),
+                                preparation=state.preparation is not None, application=state.application is not None,
+                                include_recruitment=bool(state.plan and state.plan.recruitment_summary)),
             values=state.context, provider=state.model_provider, model=model,
             job_id=state.job_id, input_digest=state.input_digest,
             discovery=state.discovery,
@@ -172,6 +173,7 @@ class WorkflowEngine:
             operation=state.objective, item_count=len(state.preparation_targets) if state.preparation else len(state.context),
             delegates=delegates, job_catalogue="job_discovery" in delegates,
             job_matching=True if self._tools and self._tools.has_matching and "job_evaluation" in delegates else None,
+            recruitment_summary=True if self._tools and "communication" in delegates and self._tools.has_recruitment() else None,
         )
         self._advance(state, "execution")
         if review := self._review(state, runtime.context.owner):
@@ -365,6 +367,7 @@ class WorkflowEngine:
             state.specialist_reports.append(await delegate(
                 agent, self._tools, include_catalogue=bool(state.plan and state.plan.job_catalogue),
                 include_matching=bool(state.plan and state.plan.job_matching),
+                include_recruitment=bool(state.plan and state.plan.recruitment_summary),
                 before=before, after=after,
             ))
             self._checkpoint(state, owner)
@@ -512,6 +515,7 @@ class WorkflowEngine:
         elif assigned:
             state.specialist_summary = summarize(
                 assigned, state.specialist_reports, bool(state.plan and state.plan.job_catalogue), bool(state.plan and state.plan.job_matching),
+                include_recruitment=bool(state.plan and state.plan.recruitment_summary),
             )
             valid = state.specialist_summary is not None
         else:

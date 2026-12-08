@@ -283,6 +283,14 @@ In the **Answer bank**, save a reusable answer draft, optionally limit it by cou
 
 Application questions, answer text, and revisions stay encrypted in the local vault. Standard profile values are read in place. The Application Agent uses deterministic local preparation through the existing supervisor approval and audit controls.
 
+## Gmail recruitment review
+
+In **Applications**, unlock with the local profile token and open **Recruitment email**. At final onboarding, enable the Gmail API in your Google project and configure a Web application OAuth client with the exact redirect URI `http://127.0.0.1:8000/api/communications/gmail/callback`. Save its client ID and secret in FRIDAY, prepare the authorization link, and finish consent in a normal browser. FRIDAY requests only `gmail.readonly`. Google Workspace policy or restricted-scope verification can affect access. For an external app in Google's Testing mode, Gmail refresh tokens can expire after seven days. [Google server-side authorization](https://developers.google.com/workspace/gmail/api/auth/web-server) · [Google OAuth token expiration](https://developers.google.com/identity/protocols/oauth2#expiration)
+
+**Synchronize Gmail** starts with a recruitment-keyword search covering the previous 90 days, then processes new messages from Gmail history. Large pages take multiple runs. An expired history cursor restarts the same 90-day search. Saved reviews survive interruptions and local disconnects. To remove Google's grant, also revoke the app from your Google account. [Gmail synchronization](https://developers.google.com/workspace/gmail/api/guides/sync)
+
+FRIDAY classifies mail and extracts explicit dates locally. Verify dates, timezones, and requested actions in Gmail. Automatic status updates require a single submitted application, its exact receipt and role title, and an authenticated sender on the employer's known domain. Other matches, including messages from shared ATS domains, can be confirmed or dismissed in the review queue. Recruitment status is separate from proof of submission. Credentials, subjects, and extracted details use the local application vault. The sync reads message text in memory and discards it after extraction. The Communication Agent receives queue counts. FRIDAY does not open email links, retrieve attachments, send mail, or pass mail to model providers.
+
 ## Workflows
 
 Open **Workflows** with your local profile token. Select **Career review** to run all six specialists, or select a single specialist. Review the action preview when prompted, then approve and resume. Expand each specialist's report to see tool results and deferred actions. **Sum** and **Maximum** are available as local sample workflows.
@@ -301,7 +309,7 @@ Set the mode, permissions, maximum attempts and tool calls, and approval lifetim
 | Job Evaluation | Summarize recent local listings by eligibility and fit using confirmed professional evidence | Private authorization checks are available in Jobs |
 | Resume Tailoring | Review résumé inventory and evidence categories | Tailoring and generation |
 | Application | Review profile preferences and résumé availability | Application preparation and submission |
-| Communication | Review coverage of experience and project evidence | Message drafting and sending |
+| Communication | Review experience and project evidence and summarize the local recruitment queue | Message drafting and sending |
 | Career Intelligence | Review evidence coverage across core professional categories | Recommendations |
 
 LangGraph runs planning, execution, validation, and completion. One workflow can run at a time, with a 10-second active-session budget. The latest checkpoint, approvals, and execution history survive a restart. After an abrupt stop, FRIDAY reconciles a stale lease when the app reopens or the workflow is next inspected. The dashboard supplies a request ID so resending a start request returns the existing run. Model workflow API requests require this ID.

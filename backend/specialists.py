@@ -75,23 +75,28 @@ def select_specialists(objective: str) -> list[Agent]:
     return [agent for agent in _ASSIGNMENTS if agent == objective]
 
 
-def _assignments(agent: Agent, include_catalogue: bool, include_matching: bool) -> tuple[tuple[ToolName, ToolModel], ...]:
+def _assignments(agent: Agent, include_catalogue: bool, include_matching: bool,
+                 include_recruitment: bool) -> tuple[tuple[ToolName, ToolModel], ...]:
     if agent == "job_discovery" and include_catalogue:
         return (*_ASSIGNMENTS[agent], ("job_catalogue", PreferenceRequest()))
     if agent == "job_evaluation" and include_matching:
         return (("job_matching", PreferenceRequest()), _ASSIGNMENTS[agent][1])
+    if agent == "communication" and include_recruitment:
+        return (*_ASSIGNMENTS[agent], ("recruitment_summary", PreferenceRequest()))
     return _ASSIGNMENTS[agent]
 
 
 def planned_tools(agents: list[Agent], include_catalogue: bool = False, include_matching: bool = False, *,
-                  discovery_refresh: bool | None = None, preparation: bool = False, application: bool = False) -> list[ToolName]:
+                  discovery_refresh: bool | None = None, preparation: bool = False, application: bool = False,
+                  include_recruitment: bool = False) -> list[ToolName]:
     if application:
         return ["prepare_application_record"]
     if preparation:
         return ["evaluate_preparation_job", "prepare_job_documents"]
     if discovery_refresh is not None:
         return ["refresh_job_source", "rank_opportunities"] if discovery_refresh else ["rank_opportunities"]
-    return list(dict.fromkeys(name for agent in agents for name, _ in _assignments(agent, include_catalogue, include_matching)))
+    return list(dict.fromkeys(name for agent in agents for name, _ in _assignments(
+        agent, include_catalogue, include_matching, include_recruitment)))
 
 
 def _deferred(agent: Agent, include_catalogue: bool, include_matching: bool) -> DeferredAction | None:
@@ -105,9 +110,10 @@ async def delegate(
     include_catalogue: bool,
     before: Callable[[ToolName], None], after: Callable[[ToolExecution], None],
     include_matching: bool = False,
+    include_recruitment: bool = False,
 ) -> SpecialistReport:
     results = []
-    for name, args in _assignments(agent, include_catalogue, include_matching):
+    for name, args in _assignments(agent, include_catalogue, include_matching, include_recruitment):
         before(name)
         result = await tools.execute(agent, name, args)
         after(result)
@@ -116,13 +122,13 @@ async def delegate(
 
 
 def summarize(assigned: list[Agent], reports: list[SpecialistReport], include_catalogue: bool = False,
-              include_matching: bool = False) -> SpecialistSummary | None:
+              include_matching: bool = False, *, include_recruitment: bool = False) -> SpecialistSummary | None:
     if [report.agent for report in reports] != assigned:
         return None
     successes = 0
     failures = 0
     for report in reports:
-        names = [name for name, _ in _assignments(report.agent, include_catalogue, include_matching)]
+        names = [name for name, _ in _assignments(report.agent, include_catalogue, include_matching, include_recruitment)]
         if [call.tool for call in report.tools] != names or report.deferred != _deferred(report.agent, include_catalogue, include_matching):
             return None
         for call in report.tools:

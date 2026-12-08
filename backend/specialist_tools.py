@@ -19,6 +19,7 @@ Agent = Literal[
 ToolName = Literal[
     "preferences", "professional_evidence", "document_inventory", "job_catalogue", "job_matching",
     "refresh_job_source", "rank_opportunities", "evaluate_preparation_job", "prepare_job_documents", "prepare_application_record",
+    "recruitment_summary",
 ]
 ToolStatus = Literal["succeeded", "denied", "invalid_input", "invalid_output", "failed", "timed_out"]
 
@@ -88,10 +89,16 @@ class JobMatchingSummary(ToolModel):
     best_score: float | None = Field(ge=0, le=100)
 
 
+class RecruitmentSummary(ToolModel):
+    kind: Literal["recruitment_summary"] = "recruitment_summary"
+    pending: NonNegativeInt
+    matched: NonNegativeInt
+
+
 class ToolExecution(ToolModel):
     tool: ToolName
     status: ToolStatus
-    result: PreferenceSummary | EvidenceSummary | DocumentInventory | JobCatalogue | JobMatchingSummary | None = Field(
+    result: PreferenceSummary | EvidenceSummary | DocumentInventory | JobCatalogue | JobMatchingSummary | RecruitmentSummary | None = Field(
         default=None, discriminator="kind",
     )
 
@@ -171,7 +178,14 @@ class ToolRegistry:
                 frozenset({"job_evaluation"}), PreferenceRequest, JobMatchingSummary, lambda _: matching.summary(),
             )
         self.has_matching = matching is not None
+        self.has_recruitment = lambda: False
         self._slots = asyncio.Semaphore(2)
+
+    def register_recruitment(self, available: Callable[[], bool], summary: Callable[[], dict]) -> None:
+        self.has_recruitment = available
+        self._tools["recruitment_summary"] = _Tool(
+            frozenset({"communication"}), PreferenceRequest, RecruitmentSummary, lambda _: summary(),
+        )
 
     @staticmethod
     def _invoke(name: ToolName, tool: _Tool, request: ToolModel) -> ToolExecution:

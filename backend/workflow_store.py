@@ -97,6 +97,7 @@ class WorkflowPlan(BaseModel):
     delegates: list[Agent] = Field(default_factory=list, max_length=6)
     job_catalogue: bool = False
     job_matching: Literal[True] | None = Field(default=None, exclude_if=lambda value: value is None)
+    recruitment_summary: Literal[True] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class WorkflowState(BaseModel):
@@ -487,6 +488,7 @@ class WorkflowStore:
                         discovery_refresh=bool(state.discovery.source_ids) if state.discovery is not None else None,
                         preparation=state.preparation is not None,
                         application=state.application is not None,
+                        include_recruitment=bool(state.plan and state.plan.recruitment_summary),
                     )
                 ):
                     raise WorkflowError(409, "The workflow differs from its approved preview.")

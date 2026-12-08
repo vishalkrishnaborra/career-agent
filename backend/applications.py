@@ -109,6 +109,17 @@ class Applications:
                         destination_key TEXT UNIQUE, job_key TEXT UNIQUE,
                         request_id TEXT UNIQUE, status TEXT NOT NULL, receipt TEXT, updated TEXT NOT NULL
                     );
+                    CREATE TABLE IF NOT EXISTS gmail_connection (
+                        singleton INTEGER PRIMARY KEY CHECK(singleton = 1), data BLOB NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS recruitment_mail (
+                        id TEXT PRIMARY KEY, received TEXT, application_id TEXT REFERENCES applications(id),
+                        kind TEXT, decision TEXT, data BLOB
+                    );
+                    CREATE INDEX IF NOT EXISTS recruitment_application ON recruitment_mail(application_id, received);
+                    CREATE TABLE IF NOT EXISTS gmail_audit (
+                        id INTEGER PRIMARY KEY, at TEXT NOT NULL, event TEXT NOT NULL, count INTEGER NOT NULL
+                    );
                     CREATE TABLE IF NOT EXISTS application_dispatch_days (
                         request_id TEXT PRIMARY KEY, day TEXT NOT NULL
                     );
@@ -137,7 +148,8 @@ class Applications:
 
     @staticmethod
     def _has_data(db):
-        return bool(db.execute("SELECT EXISTS(SELECT 1 FROM applications) OR EXISTS(SELECT 1 FROM answer_versions)").fetchone()[0])
+        return bool(db.execute("""SELECT EXISTS(SELECT 1 FROM applications) OR EXISTS(SELECT 1 FROM answer_versions)
+            OR EXISTS(SELECT 1 FROM gmail_connection) OR EXISTS(SELECT 1 FROM recruitment_mail WHERE data IS NOT NULL)""").fetchone()[0])
 
     @staticmethod
     def _binding(kind, identifier, version):
@@ -480,7 +492,12 @@ class Applications:
         with self._db() as db:
             row, data = self._application(db, identifier)
             answers = self._answers(db)
+            recruitment = db.execute("""SELECT kind, received FROM recruitment_mail
+                WHERE application_id = ? AND kind <> 'recruiter'
+                ORDER BY CASE WHEN kind IN ('offer', 'rejected') THEN 0 WHEN kind = 'acknowledged' THEN 2 ELSE 1 END,
+                         received DESC, id LIMIT 1""", (row["id"],)).fetchone()
         view = self._details(row, data, answers, privacy=True)
+        view["recruitment"] = dict(recruitment) if recruitment else None
         if options:
             view["document_options"] = self._document_options(view["job_id"], data.career_id)
         return view
