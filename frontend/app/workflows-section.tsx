@@ -399,6 +399,7 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
                   <option value="">Deterministic local sample</option>
                   <option value="ollama">Ollama with approval</option>
                   {control.policy.allow_cloud_samples && <option value="openrouter">OpenRouter with approval</option>}
+                  {control.policy.allow_cloud_samples && <option value="gemini">Gemini with approval</option>}
                 </select>
               </label>
             )}

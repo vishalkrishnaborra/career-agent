@@ -85,6 +85,7 @@ class ProviderView(ProviderSettings):
     requires_key: bool
     connection: Literal["not_configured", "untested", "connected", "failed", "stale"]
     zero_cost_verified: bool
+    free_tier_confirmed: bool
     structured: bool
     quota: QuotaSnapshot | None
     blocked_until: float | None
@@ -148,6 +149,29 @@ class RoutingStore:
         with self._db() as db:
             return self._read_probe(db, provider, version)
 
+    @staticmethod
+    def _confirmed(db, provider, version):
+        return provider == "gemini" and db.execute("SELECT 1 FROM gemini_free_tier WHERE version = ?", (version,)).fetchone() is not None
+
+    def confirmed(self, provider, version):
+        with self._db() as db:
+            return self._confirmed(db, provider, version)
+
+    def confirm_gemini(self, confirmed: bool):
+        with self._db(write=True) as db:
+            if not confirmed:
+                db.execute("DELETE FROM gemini_free_tier")
+                return
+            row = self.credentials._read(db, "gemini")
+            if row is None or not row["credential"]:
+                raise ProviderError("not_configured")
+            db.execute("INSERT OR REPLACE INTO gemini_free_tier VALUES (1, ?)", (self.credentials._version(row),))
+
+    @classmethod
+    def _zero_cost(cls, db, provider, version, info):
+        # Gemini eligibility is based on the operator's confirmation, never inferred from metadata.
+        return cls._confirmed(db, provider, version) if provider == "gemini" else info.zero_cost_verified
+
     def begin_check(self, provider: str) -> None:
         with self._db() as db:
             db.execute("""
@@ -176,7 +200,7 @@ class RoutingStore:
             if (
                 not probe or probe.cost_alert or probe.blocked_until > time.time()
                 or time.time() - probe.checked_at >= _PROBE_TTL
-                or not probe.info or not probe.info.zero_cost_verified or not probe.info.structured
+                or not probe.info or not self._zero_cost(db, provider, version, probe.info) or not probe.info.structured
             ):
                 raise ProviderError("unavailable")
             policy = self._preferences(db)
@@ -264,14 +288,17 @@ class ModelRouter:
     def view(self, provider: ModelProvider) -> ProviderView:
         settings = self.credentials.settings(provider)
         configured = bool(settings.model and (provider.id == "ollama" or settings.has_api_key))
-        probe = self.store.probe(provider.id, self.credentials.version(provider.id)) if configured else None
+        version = self.credentials.version(provider.id) if configured else None
+        probe = self.store.probe(provider.id, version) if configured else None
+        confirmed = self.store.confirmed(provider.id, version)
         fresh = bool(probe and time.time() - probe.checked_at < _PROBE_TTL)
         connection = "not_configured" if not configured else "untested"
         if probe:
             connection = ("failed" if probe.error else "connected") if fresh else "stale"
         return ProviderView(
             **settings.model_dump(), requires_key=provider.id != "ollama", connection=connection,
-            zero_cost_verified=bool(fresh and probe.info and probe.info.zero_cost_verified and not probe.cost_alert),
+            zero_cost_verified=bool(provider.id != "gemini" and fresh and probe.info and probe.info.zero_cost_verified and not probe.cost_alert),
+            free_tier_confirmed=confirmed,
             structured=bool(fresh and probe.info and probe.info.structured),
             quota=probe.info.quota if probe and probe.info else None,
             blocked_until=probe.blocked_until if probe and probe.blocked_until > time.time() else None,
@@ -338,15 +365,20 @@ class ModelRouter:
                 except (ProviderError, VaultError):
                     continue
                 model, timeout, key, version = snapshot
+                gemini = provider.id == "gemini"
+                if gemini and not self.store.confirmed(provider.id, version):
+                    continue
                 if permit:
                     permit.guard(version, False)
-                timeout = min(timeout, _PROVIDER_TIMEOUT)
+                timeout = min(timeout, 5 if gemini else _PROVIDER_TIMEOUT)
                 snapshot = model, timeout, key, version
                 probe = self.store.probe(provider.id, version)
                 if probe and probe.cost_alert:
                     continue
                 moment = time.time()
                 if probe and probe.blocked_until > moment:
+                    if gemini:
+                        raise RoutingPaused(probe.blocked_until)
                     next_times.append(probe.blocked_until)
                     continue
                 if probe is None or probe.error or moment - probe.checked_at >= _PROBE_TTL or (
@@ -361,6 +393,8 @@ class ModelRouter:
                             permit.observe("check", False, None)
                         failed = self.store.probe(provider.id, version)
                         if failed and failed.blocked_until > moment:
+                            if gemini:
+                                raise RoutingPaused(failed.blocked_until) from None
                             next_times.append(failed.blocked_until)
                             remaining = failed.blocked_until - time.time()
                             if 0 < remaining <= 0.8:
@@ -368,10 +402,12 @@ class ModelRouter:
                                 retry_providers.append(provider)
                         continue
                 info = probe.info
-                if not info or not info.zero_cost_verified or not info.structured or not info.context_tokens:
+                if not info or (not gemini and not info.zero_cost_verified) or not info.structured or not info.context_tokens:
                     continue
                 if probe.cost_alert or probe.blocked_until > time.time():
                     if probe.blocked_until > time.time():
+                        if gemini:
+                            raise RoutingPaused(probe.blocked_until)
                         next_times.append(probe.blocked_until)
                     continue
                 if len(context) + 1280 > info.context_tokens:
@@ -388,6 +424,8 @@ class ModelRouter:
                     continue
                 if day is None:
                     tomorrow = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+                    if gemini:
+                        raise RoutingPaused(tomorrow.timestamp())
                     next_times.append(tomorrow.timestamp())
                     continue
                 if permit:
@@ -401,6 +439,8 @@ class ModelRouter:
                     self.store.record_result(provider.id, version, day, quota=error.quota, delay=delay)
                     if permit:
                         permit.observe("result", False, None)
+                        raise RoutingPaused(time.time() + delay) from None
+                    if gemini and (error.code in ("quota_exhausted", "rate_limited", "limit_unknown") or _quota_delay(error.quota)):
                         raise RoutingPaused(time.time() + delay) from None
                     next_times.append(time.time() + delay)
                     if error.code in _TRANSIENT and delay <= 0.8:

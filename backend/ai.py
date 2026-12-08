@@ -108,6 +108,11 @@ class CredentialStore:
                             timeout_seconds INTEGER NOT NULL, credential BLOB
                         )
                     """)
+                    connection.execute("""
+                        CREATE TABLE IF NOT EXISTS gemini_free_tier (
+                            id INTEGER PRIMARY KEY CHECK (id = 1), version TEXT NOT NULL
+                        )
+                    """)
                     yield connection
             finally:
                 connection.close()
@@ -138,6 +143,9 @@ class CredentialStore:
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             current = self._read(connection, provider.id)
+            if provider.id == "gemini" and (current is None or key is not None or
+                    current["model"] != model or current["timeout_seconds"] != timeout):
+                connection.execute("DELETE FROM gemini_free_tier")
             ciphertext = current["credential"] if current else None
             if key is not None:
                 ciphertext = self.vault.encrypt(
@@ -156,6 +164,8 @@ class CredentialStore:
 
     def remove_key(self, provider: str) -> None:
         with self._connection() as connection:
+            if provider == "gemini":
+                connection.execute("DELETE FROM gemini_free_tier")
             connection.execute(
                 "UPDATE provider_settings SET credential = NULL WHERE provider = ?", (provider,)
             )

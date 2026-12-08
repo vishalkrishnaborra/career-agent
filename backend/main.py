@@ -934,6 +934,11 @@ def create_app(
         credentials.remove_key(provider)
         return Response(status_code=204)
 
+    @ai.put("/gemini-free-tier", status_code=204)
+    def confirm_gemini_free_tier(payload: ConnectionTest) -> Response:
+        router.store.confirm_gemini(payload.confirmed)
+        return Response(status_code=204)
+
     @ai.post("/test", status_code=204)
     async def test_ai_connection(payload: ConnectionTest, provider: ProviderID = "gemini") -> Response:
         if not payload.confirmed:

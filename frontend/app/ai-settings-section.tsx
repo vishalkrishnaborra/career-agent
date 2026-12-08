@@ -22,6 +22,7 @@ type Provider = {
   requires_key: boolean;
   connection: "not_configured" | "untested" | "connected" | "failed" | "stale";
   zero_cost_verified: boolean;
+  free_tier_confirmed: boolean;
   structured: boolean;
   quota: { remaining_requests: number | null; remaining_tokens: number | null; retry_after_seconds: number | null } | null;
   blocked_until: number | null;
@@ -159,7 +160,7 @@ export default function AISettingsSection({ backendUrl }: { backendUrl: string }
   return (
     <section id="ai-settings" aria-labelledby="ai-settings-title" className="info-panel mt-5 rounded-2xl border p-6 md:p-8">
       <h2 id="ai-settings-title" className="text-2xl font-medium">AI provider settings</h2>
-      <p className="supporting-text mt-2">Routing requires verified zero-cost eligibility. Enable model samples and review each request in Workflows.</p>
+      <p className="supporting-text mt-2">Cloud routing requires zero-cost eligibility. Confirm your Gemini project's free tier once, then review model samples in Workflows.</p>
       {preferences && provider ? (
         <div className="mt-4 space-y-6">
           <form className="space-y-3" onSubmit={saveProvider}>
@@ -184,7 +185,18 @@ export default function AISettingsSection({ backendUrl }: { backendUrl: string }
               <p className="supporting-text">
                 {provider.requires_key ? (provider.has_api_key ? "A key is saved. Leave the field blank to keep it." : "No API key is saved.") : "Ollama uses the local service at 127.0.0.1:11434."}
               </p>
-              <p className="supporting-text">{connectionLabels[provider.connection]} · {provider.zero_cost_verified ? "Zero-cost eligibility verified" : "Zero-cost eligibility unverified"}{provider.structured ? " · Structured output" : ""}</p>
+              <p className="supporting-text">{connectionLabels[provider.connection]} · {provider.provider === "gemini"
+                ? provider.free_tier_confirmed ? "Free tier confirmed by you" : "Free-tier confirmation required"
+                : provider.zero_cost_verified ? "Zero-cost eligibility verified" : "Zero-cost eligibility unverified"}{provider.structured ? " · Structured output" : ""}</p>
+              {provider.provider === "gemini" && <div className="space-y-1">
+                <p className="supporting-text">Confirm only after checking the saved key’s project in Google AI Studio. Changing the saved configuration requires a new confirmation.</p>
+                <button type="button" className={actionClass} disabled={!provider.has_api_key || !!unsaved}
+                  onClick={() => void run(async () => {
+                    await request("gemini-free-tier", "PUT", { confirmed: !provider.free_tier_confirmed });
+                    await refreshProviders();
+                    setMessage(provider.free_tier_confirmed ? "Gemini free-tier confirmation removed." : "Gemini free-tier confirmation saved.");
+                  })}>{provider.free_tier_confirmed ? "Remove free-tier confirmation" : "Confirm Gemini free-tier project"}</button>
+              </div>}
               {provider.quota && <p className="supporting-text">Reported requests remaining {provider.quota.remaining_requests ?? "Unavailable"} · Reported tokens remaining {provider.quota.remaining_tokens ?? "Unavailable"}</p>}
               {provider.blocked_until && <p className="supporting-text">Cooldown until {new Date(provider.blocked_until * 1000).toLocaleString()}</p>}
               {provider.cost_alert && <p className="supporting-text">Routing paused after an unexpected provider charge report.</p>}

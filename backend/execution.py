@@ -25,7 +25,7 @@ ErrorCode = Literal[
     "emergency_stop", "delivery_uncertain",
 ]
 Sample = Annotated[int, Field(strict=True, ge=-1000, le=1000)]
-Destination = Literal["ollama", "openrouter"]
+Destination = Literal["ollama", "openrouter", "gemini"]
 ApprovalStatus = Literal["pending", "approved", "rejected", "expired", "dispatching", "used", "uncertain", "cancelled"]
 
 

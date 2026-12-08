@@ -167,6 +167,40 @@ def configure(path, *providers, enabled=True):
     return ModelRouter({provider.id: provider for provider in providers}, credentials, generation_enabled=enabled)
 
 
+def test_gemini_confirmation_is_scoped_and_quota_stops_fallback(tmp_path):
+    gemini = MockProvider("gemini", replies=[7, ProviderError("quota_exhausted")], verified=False)
+    fallback = MockProvider("openrouter")
+    router = configure(tmp_path, gemini, fallback)
+    router.store.save_preferences(RoutingPreferences(planning=["gemini"], cache_seconds=0))
+
+    async def exercise():
+        auth = frozenset({"gemini", "openrouter"})
+
+        async def generate(privacy="public"):
+            return await router.generate("synthetic numbers", Result, privacy=privacy, allowed_cloud=auth)
+
+        with pytest.raises(RoutingPaused):
+            await generate()
+        assert not gemini.prompts
+        router.store.confirm_gemini(True)
+        assert router.view(gemini).free_tier_confirmed
+        assert not router.view(gemini).zero_cost_verified
+        with pytest.raises(RoutingPaused):
+            await generate("local")
+        assert (await generate()).value == 7
+        router.store.save_preferences(RoutingPreferences(planning=["gemini", "openrouter"], cache_seconds=0))
+        for _ in range(2):
+            with pytest.raises(RoutingPaused):
+                await generate()
+        assert len(gemini.prompts) == 2 and not fallback.prompts
+        router.credentials.save(gemini, "other-model", 1, None)
+        router.credentials.save(gemini, "mock-model", 1, None)
+        assert not router.view(gemini).free_tier_confirmed
+        assert router.view(gemini).has_api_key
+
+    asyncio.run(exercise())
+
+
 def test_task_fallback_billing_privacy_cache_and_usage(tmp_path):
     local = MockProvider("ollama", replies=[ProviderError("unavailable"), 3, 4])
     remote = MockProvider("openrouter", replies=[2, 5])

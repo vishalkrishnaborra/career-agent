@@ -311,7 +311,7 @@ class WorkflowStore:
     def _check_policy(policy: ExecutionPolicy, state: WorkflowState) -> None:
         if state.model_provider and (
             not policy.allow_model_generation
-            or (state.model_provider == "openrouter" and not policy.allow_cloud_samples)
+            or (state.model_provider in ("openrouter", "gemini") and not policy.allow_cloud_samples)
         ):
             raise WorkflowError(403, "Model execution is outside the configured permissions.")
         if not state.context and not policy.allow_workspace_reads:

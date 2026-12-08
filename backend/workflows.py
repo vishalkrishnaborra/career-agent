@@ -315,8 +315,8 @@ class WorkflowEngine:
                 output = _Result
             result = await self._approved_router.generate(
                 prompt, output, task="evaluation" if semantic or rewrite else "planning",
-                privacy="public" if provider == "openrouter" else "local",
-                allowed_cloud=frozenset({provider}) if provider == "openrouter" else frozenset(),
+                privacy="public" if provider in ("openrouter", "gemini") else "local",
+                allowed_cloud=frozenset({provider}) if provider in ("openrouter", "gemini") else frozenset(),
                 permit=RoutePermit(provider, guard, observe),
             )
         except RoutingPaused as error:

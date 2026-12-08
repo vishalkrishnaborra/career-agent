@@ -26,7 +26,7 @@ export type Approval = {
     agents: string[];
     tools: string[];
     values: number[];
-    provider: "ollama" | "openrouter" | null;
+    provider: "ollama" | "openrouter" | "gemini" | null;
     model: string | null;
     job_id?: string;
     input_digest?: string;
@@ -99,12 +99,14 @@ function ApprovalPreview({ approval, busy, decide, reviewScope }: {
       {preview.provider && <p>Destination {preview.provider} · Model {preview.model} · One zero-cost request. {resume
         ? `Review confirmed wording for resume version ${resume.version} on loopback Ollama.` : preview.job_id
         ? `Review the explicit requirements and confirmed skill labels for job ${preview.job_id.slice(0, 8)} on loopback Ollama.`
-        : preview.provider === "openrouter" ? "The sample numbers will be sent to OpenRouter." : "The sample stays on the loopback Ollama connection."}</p>}
+        : preview.provider === "openrouter" ? "The sample numbers will be sent to OpenRouter."
+          : preview.provider === "gemini" ? "The sample numbers will be sent to Gemini."
+            : "The sample stays on the loopback Ollama connection."}</p>}
       {approval.status === "pending" && (
         <>
           {preview.values.length > 0 && (
             <form className="flex flex-wrap items-end gap-2" onSubmit={modify}>
-              {preview.provider && <label>Revise destination<select name="provider" className={input} defaultValue={preview.provider}><option value="ollama">Ollama</option><option value="openrouter">OpenRouter</option></select></label>}
+              {preview.provider && <label>Revise destination<select name="provider" className={input} defaultValue={preview.provider}><option value="ollama">Ollama</option><option value="openrouter">OpenRouter</option><option value="gemini">Gemini</option></select></label>}
               <label>Revise sample values<input className={input} name="values" defaultValue={preview.values.join(", ")} required /></label>
               <button className={button} type="submit" disabled={busy}>Save revised preview</button>
             </form>
@@ -181,7 +183,7 @@ export default function ExecutionControls({ control, approvals, events, busy, sa
             <p className="supporting-text">Manual reviews every run. Assisted reviews workspace reads and model requests. Autonomous can run permitted local reads. Document preparation and model requests always require approval.</p>
             <label className="profile-check"><input className="profile-checkbox" type="checkbox" name="workspace" defaultChecked={policy.allow_workspace_reads} />Allow local workspace summaries</label>
             <label className="profile-check"><input className="profile-checkbox" type="checkbox" name="models" defaultChecked={policy.allow_model_generation} />Allow approved model samples</label>
-            <label className="profile-check"><input className="profile-checkbox" type="checkbox" name="cloud" defaultChecked={policy.allow_cloud_samples} />Allow approved public samples on OpenRouter</label>
+            <label className="profile-check"><input className="profile-checkbox" type="checkbox" name="cloud" defaultChecked={policy.allow_cloud_samples} />Allow approved public samples on Gemini or OpenRouter</label>
             <div className="grid gap-2 md:grid-cols-3">
               <label>Maximum attempts<input className={input} type="number" name="attempts" defaultValue={policy.max_attempts} min={1} max={3} required /></label>
               <label>Maximum tool calls<input className={input} type="number" name="tools" defaultValue={policy.max_tools} min={1} max={27} required /></label>
