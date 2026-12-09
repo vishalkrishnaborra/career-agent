@@ -41,9 +41,14 @@ class WorkflowStart(BaseModel):
     resume: DraftScope | None = Field(default=None, exclude_if=lambda value: value is None)
     preparation: PreparationScope | None = Field(default=None, exclude_if=lambda value: value is None)
     application: ApplicationScope | None = Field(default=None, exclude_if=lambda value: value is None)
+    memory_career_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    memory_thread_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def validate_context(self) -> WorkflowStart:
+        if (self.memory_career_id or self.memory_thread_id) and (self.model_provider or self.values or self.preparation
+                                                               or self.application or self.resume or self.discovery):
+            raise ValueError("Memory scope is available for local specialist reviews.")
         if self.objective == "prepare_application":
             if (self.application is None or self.values or self.job_id or self.discovery or self.resume
                     or self.preparation or self.model_provider or self.request_id is None):
@@ -112,6 +117,8 @@ class WorkflowState(BaseModel):
     attempts: int = 0
     tool_calls: int = 0
     model_provider: Destination | None = None
+    memory_career_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    memory_thread_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     job_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     input_digest: str | None = Field(default=None, exclude_if=lambda value: value is None)
     semantic_result: SemanticPairs | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -359,6 +366,7 @@ class WorkflowStore:
                     resume=workflow.resume,
                     preparation=workflow.preparation,
                     application=workflow.application,
+                    memory_career_id=workflow.memory_career_id, memory_thread_id=workflow.memory_thread_id,
                 )
             if stopped:
                 raise WorkflowError(409, "Emergency stop is engaged.")

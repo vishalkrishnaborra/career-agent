@@ -38,6 +38,7 @@
 | M6.3 — Google Calendar and interview management | Completed with mocked OAuth and calendar changes |
 | M6.4 — Intelligent scheduling and continuous discovery | Completed with simulated clocks and provider tests |
 | M6.5 — Notifications and personalized briefings | Completed with local runtime and synthetic records |
+| M7.1 — Persistent agent memory | Completed with local encrypted storage |
 
 ## M0.5 verified results
 
@@ -312,3 +313,9 @@ This file records milestone status only; it does not define requirements for pen
 - Added record-based daily and weekly reports, strong-fit notices, deadline and recruiter alerts, and a consolidated application intervention notice. The existing alert task generates briefings under supervisor controls. Notification preferences control topics, timezones, delivery times and quiet hours. Recovery generates the latest eligible report per cadence without replaying every missed period.
 - All 222 backend tests passed with real LaTeX compilation enabled. Synthetic cases verified notification persistence, briefing counts, deduplication, timezone and daylight-saving behavior, and catch-up. Frontend type checking, production build, `npm audit`, and `pip check` passed.
 - Reloaded the Debian backend and Windows production frontend with the existing data and token. Verified the protected no-store briefing endpoint, dashboard CORS, and frontend assets. The live scheduler remains paused.
+
+## M7.1 persistent agent memory
+
+- Verified checkpoint `77e85d2`. Added encrypted working, episodic, semantic, and procedural records in the existing application vault. The memory panel supports scoped notes, explicit confirmation, retention settings, export, deletion, disable, and reset.
+- Specialist reviews recall local context by career, agent, task, and conversation. Conflicting choices and outdated references are withheld. Workflow capture is opt-in and saves typed local completion metadata. The existing knowledge base and answer bank remain authoritative and retain their approval controls.
+- All 225 backend regression tests passed with real LaTeX compilation enabled. The final focused run passed all eight memory and specialist tests, covering persistence, scope isolation, expiry, conflicts, withdrawn answers, deletion, reset, and protection against persistent instructions from untrusted listings. Frontend type checking, the production build, `npm audit`, and `pip check` passed. No dependencies were added.

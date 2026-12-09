@@ -42,6 +42,7 @@ from backend.job_models import (
 from backend.jobs import JobDiscovery, JobStore
 from backend.gmail import GmailAgent, gmail_router
 from backend.interviews import Interviews, calendar_router
+from backend.memory import Memory, memory_router
 from backend.briefings import Briefings, briefing_router
 from backend.scheduler import Scheduler, scheduler_router
 from backend.scheduled_tasks import alert_titles, handlers as scheduled_handlers
@@ -191,6 +192,9 @@ def create_app(
     app.state.workflows = workflows
     preparation_service = workflows.preparation
     applications = workflows.applications
+    memory = Memory(applications, workflows.store.policy)
+    workflows.memory = memory
+    app.state.memory = memory
     browsers = BrowserSessions(applications, workflows.store)
     live_applications = LiveApplications(browsers)
     batches = ApplicationBatches(live_applications)
@@ -237,6 +241,7 @@ def create_app(
             )
 
     app.include_router(template_router(templates, authorize_sensitive_operation))
+    app.include_router(memory_router(memory, authorize_sensitive_operation))
     communications = GmailAgent(applications, stopped=lambda: workflows.store.policy()[1])
     outreach = Outreach(communications, workflows.store.policy)
     interviews = Interviews(applications, workflows.store.policy, communications, outreach.sender)
@@ -275,7 +280,7 @@ def create_app(
     async def prevent_private_response_caching(request: Request, call_next):
         response = await call_next(request)
         if request.url.path.startswith(("/api/onboarding/", "/api/ai/", "/api/workflows", "/api/jobs", "/api/templates",
-                                        "/api/tailoring", "/api/applications", "/api/communications", "/api/scheduler", "/api/briefings")):
+                                        "/api/tailoring", "/api/applications", "/api/communications", "/api/scheduler", "/api/briefings", "/api/memory")):
             response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -283,6 +288,8 @@ def create_app(
     async def validation_error_handler(
         request: Request, error: RequestValidationError
     ) -> JSONResponse:
+        if request.url.path.startswith("/api/memory"):
+            return JSONResponse(status_code=422, content={"detail": "Check the memory scope, fields and confirmation."})
         if request.url.path.startswith("/api/scheduler"):
             return JSONResponse(status_code=422, content={"detail": "Check the scheduler frequencies, timezone, limits and quiet hours."})
         if request.url.path.startswith("/api/briefings"):
@@ -1052,6 +1059,8 @@ def create_app(
 
     @workflow.post("", status_code=202)
     async def start_workflow(payload: WorkflowStart) -> WorkflowState:
+        if payload.memory_career_id and not applications._career(payload.memory_career_id):
+            raise TemplateError(404, "Career profile not found.")
         return workflows.start(payload)
 
     @workflow.get("/{workflow_id}")

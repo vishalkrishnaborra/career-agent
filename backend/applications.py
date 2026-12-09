@@ -100,6 +100,12 @@ class Applications:
                     CREATE TABLE IF NOT EXISTS answers (
                         id TEXT PRIMARY KEY, version INTEGER NOT NULL
                     );
+                    CREATE TABLE IF NOT EXISTS memory_settings (
+                        singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision INTEGER NOT NULL, data TEXT NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS agent_memory (
+                        id TEXT PRIMARY KEY, revision INTEGER NOT NULL, updated REAL NOT NULL, data BLOB NOT NULL
+                    );
                     CREATE TABLE IF NOT EXISTS browser_inspections (
                         application_id TEXT PRIMARY KEY REFERENCES applications(id),
                         id TEXT NOT NULL UNIQUE, status TEXT NOT NULL, updated TEXT NOT NULL
@@ -179,6 +185,7 @@ class Applications:
     @staticmethod
     def _has_data(db):
         return bool(db.execute("""SELECT EXISTS(SELECT 1 FROM applications) OR EXISTS(SELECT 1 FROM answer_versions)
+            OR EXISTS(SELECT 1 FROM agent_memory)
             OR EXISTS(SELECT 1 FROM gmail_connection) OR EXISTS(SELECT 1 FROM gmail_send_connection)
             OR EXISTS(SELECT 1 FROM calendar_connection) OR EXISTS(SELECT 1 FROM interviews)
             OR EXISTS(SELECT 1 FROM outreach_versions) OR EXISTS(SELECT 1 FROM recruitment_mail WHERE data IS NOT NULL)""").fetchone()[0])

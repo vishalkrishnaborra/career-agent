@@ -55,6 +55,9 @@ class SpecialistReport(ToolModel):
     agent: Agent
     tools: list[ToolExecution] = Field(min_length=1, max_length=2)
     deferred: DeferredAction | None
+    memory: dict[Literal["working", "episodic", "semantic", "procedural"], NonNegativeInt] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
 
 
 class SpecialistSummary(ToolModel):

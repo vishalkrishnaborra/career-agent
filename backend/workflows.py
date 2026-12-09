@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,6 +26,7 @@ from backend.resume_templates import TemplateError
 from backend.routing import ModelRouter, RoutePermit, RoutingPaused
 from backend.specialist_tools import ToolRegistry
 from backend.specialists import delegate, planned_tools, select_specialists, summarize
+from backend.memory import Scope as MemoryScope
 from backend.workflow_store import (
     ErrorCode,
     Objective,
@@ -82,6 +84,7 @@ class WorkflowEngine:
         self._tailoring = tailoring
         self.preparation = Preparation(tailoring) if tailoring is not None else None
         self.applications = Applications(tailoring, self.preparation.letters) if self.preparation is not None else None
+        self.memory = None
         self._tasks: dict[str, asyncio.Task[None]] = {}
 
         graph = StateGraph(_GraphState, context_schema=_Run)
@@ -364,12 +367,23 @@ class WorkflowEngine:
                     tool_status=result.status,
                 ))
 
-            state.specialist_reports.append(await delegate(
+            report = await delegate(
                 agent, self._tools, include_catalogue=bool(state.plan and state.plan.job_catalogue),
                 include_matching=bool(state.plan and state.plan.job_matching),
                 include_recruitment=bool(state.plan and state.plan.recruitment_summary),
                 before=before, after=after,
-            ))
+            )
+            if self.memory and not state.model_provider:
+                try:
+                    self.store.authorize(state.id, owner)
+                    counts = await asyncio.to_thread(self.memory.summary, MemoryScope(
+                        agent=agent, task=state.objective, career_id=state.memory_career_id, thread_id=state.memory_thread_id,
+                    ))
+                    if counts:
+                        report.memory = counts
+                except Exception:
+                    logging.getLogger(__name__).warning("Local memory context is unavailable.")
+            state.specialist_reports.append(report)
             self._checkpoint(state, owner)
         self._advance(state, "validation")
         return self._checkpoint(state, owner)
@@ -532,7 +546,13 @@ class WorkflowEngine:
         state = WorkflowState.model_validate(data["workflow"])
         state.completed_stages.append("completion")
         self._finish(state, "completed")
-        return self._checkpoint(state, runtime.context.owner)
+        completed = self._checkpoint(state, runtime.context.owner)
+        if self.memory:
+            try:
+                await asyncio.to_thread(self.memory.capture, state)
+            except Exception:
+                logging.getLogger(__name__).warning("Local workflow memory could not be recorded.")
+        return completed
 
     def start(self, workflow: WorkflowStart | str) -> WorkflowState:
         state, owner = self.store.claim(workflow, _EXECUTION_SECONDS + 2, discovery_lease_seconds=_DISCOVERY_SECONDS + 2)

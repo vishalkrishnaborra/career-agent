@@ -1,6 +1,7 @@
 "use client";
 
 import SchedulerPanel from "./scheduler-panel";
+import MemoryPanel from "./memory-panel";
 
 import { useEffect, useRef, useState } from "react";
 import ExecutionControls from "./execution-controls";
@@ -88,6 +89,7 @@ type ToolResult =
   | { kind: "job_matching"; eligible: number; uncertain: number; ineligible: number; best_score: number | null }
   | { kind: "recruitment_summary"; pending: number; matched: number; outreach_drafts?: number; follow_ups_due?: number; calendar_records?: number; unread_notifications?: number };
 type Report = {
+  memory?: Record<string, number>;
   agent: Agent;
   deferred: keyof typeof deferredLabels | null;
   tools: { tool: keyof typeof toolLabels; status: keyof typeof toolStatuses; result: ToolResult | null }[];
@@ -199,6 +201,7 @@ async function workflowSnapshot(backendUrl: string, token: string, signal?: Abor
 
 export default function WorkflowsSection({ backendUrl }: { backendUrl: string }) {
   const [token, setToken] = useState("");
+  const [memoryScope, setMemoryScope] = useState<{ career_id: string | null; thread_id: string | null }>({ career_id: null, thread_id: null });
   const [runs, setRuns] = useState<Workflow[] | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [objective, setObjective] = useState<Workflow["objective"]>("career_review");
@@ -329,6 +332,7 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
     setPickedJobs([]);
     setIncomingJobs([]);
     setCareerId("");
+    setMemoryScope({ career_id: null, thread_id: null });
     requestId.current = null;
   }
 
@@ -347,6 +351,7 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
       ) : (
         <div className="mt-4 space-y-5">
           <SchedulerPanel backendUrl={backendUrl} token={token} />
+          <MemoryPanel backendUrl={backendUrl} token={token} context={memoryScope} onScope={setMemoryScope} />
           <form className="space-y-3 border-b pb-4" onSubmit={(event) => { event.preventDefault(); void run(submitPreparation); }}>
             <label className="profile-field block max-w-xl">Preparation command
               <input className="profile-input mt-1 w-full rounded-lg border p-2" value={command} maxLength={200}
@@ -381,6 +386,9 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
             event.preventDefault();
             const body = {
               objective, ...(sampleObjective ? { values: sample } : {}), pause_after_plan: pauseAfterPlan,
+              ...(!sampleObjective && (memoryScope.career_id || memoryScope.thread_id) ? {
+                memory_career_id: memoryScope.career_id, memory_thread_id: memoryScope.thread_id,
+              } : {}),
               ...(sampleObjective && control?.policy.allow_model_generation && modelProvider ? { model_provider: modelProvider } : {}),
             };
             const fingerprint = JSON.stringify(body);
@@ -479,6 +487,9 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
                   {selected.specialist_reports.map((report) => (
                     <details className="border rounded-lg p-3" key={report.agent}>
                       <summary>{agentLabels[report.agent]}</summary>
+                      {report.memory && <p className="supporting-text">
+                        {Object.entries(report.memory).map(([kind, count]) => `${count} ${kind}`).join(" · ")} memory entries in scope
+                      </p>}
                       <ul className="mt-2 space-y-2">
                         {report.tools.map((tool) => (
                           <li key={tool.tool}>

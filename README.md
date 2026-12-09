@@ -323,6 +323,14 @@ The inbox shows strong estimated job matches, deadlines, tracked recruiter repli
 
 Reports count recorded discovery, application records, submissions, and matched recruitment messages for the displayed period. Pending work and upcoming actions are snapshots taken at report time. Links open the existing review areas. Notifications stay in the local dashboard and do not send email or push messages.
 
+## Agent memory
+
+Open **Workflows → Agent memory** to manage encrypted local memory. Conversation notes use a temporary thread ID. Decisions and corrections are private notes. Preferences and review procedures use structured choices. Confirm those choices and references to professional evidence or approved answers explicitly. The knowledge base, answer bank, profile and workflow approvals remain the authoritative records.
+
+Choose a career and conversation scope for local specialist reviews. Recall checks the agent and task, ranks more specific entries first, and withholds conflicting or outdated entries. The specialist report shows how many entries were in scope. Agent recall returns structured choices and source references without note text or answer values. The authenticated owner can inspect note text in the memory panel. Scoped answers that require country, employer, or role context stay in the answer bank.
+
+Completed local workflow capture is off until enabled. Capture saves the workflow type, specialist roles, and applicable career scope. Temporary entries default to seven days and persistent entries to 180 days. Expired records are hidden from recall and removed on memory maintenance. Disabling memory stops capture, edits, and agent recall while owner export, deletion, and reset remain available. Keep exported JSON private.
+
 ## Workflows
 
 Open **Workflows** with your local profile token. Select **Career review** to run all six specialists, or select a single specialist. Review the action preview when prompted, then approve and resume. Expand each specialist's report to see tool results and deferred actions. **Sum** and **Maximum** are available as local sample workflows.

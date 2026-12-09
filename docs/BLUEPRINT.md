@@ -143,6 +143,12 @@ The roadmap gives direction only; milestone-specific instructions and architect 
 - Summarize newly discovered relevant listings since the last visit. Use the actual local time and a confirmed name when available. Compose daily and weekly reports from stored records and current, timestamped review counts.
 - Reuse the scheduler for alert and report generation. Honor notification quiet hours and deduplicate mail, deadline, and reporting events. After downtime, produce the latest eligible report for each cadence.
 
+### M7.1 persistent agent memory
+
+- Keep temporary conversation notes, previous decisions, structured preferences, procedures, and references to confirmed source records in encrypted local memory. Retain provenance and expiry metadata. Flag conflicting, withdrawn, and changed references.
+- Scope recall by career, agent, task, and conversation. Review memory as advisory context. Keep approvals and authoritative profile, knowledge, and answer records under their existing controls.
+- Let the user inspect, edit, delete, export, disable, or reset memory. Opt-in capture uses typed metadata from completed local workflows. Private note text and source record contents stay out of agent recall and cloud prompts.
+
 ## Operational limitations
 
 - BYOK does not remove provider quotas or availability limits.
