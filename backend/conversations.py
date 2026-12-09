@@ -20,7 +20,7 @@ from backend.resume_templates import TemplateError, TemplateModel
 from backend.workflow_store import WorkflowStart
 
 Action = Literal["approve", "reject", "pause", "resume", "cancel", "retry"]
-Intent = Literal["discovery", "evaluation", "documents", "application", "career", "management", "clarification"]
+Intent = Literal["onboarding", "discovery", "evaluation", "documents", "application", "career", "management", "clarification"]
 MANAGEMENT = re.compile(r"(?:please )?(pause|resume|continue|cancel|stop|status|show status)(?: (?:the |this |my )?(?:current |last )?(?:workflow|run))?[.!]?", re.I)
 
 
@@ -62,6 +62,8 @@ class Control(TemplateModel):
 
 def classify(text):
     clean = text.casefold()
+    if re.fullmatch(r"(?:please )?(?:(?:start|open|continue|resume) (?:guided )?onboarding|set up friday)[.!?]?", clean):
+        return "onboarding", None
     if match := MANAGEMENT.fullmatch(clean):
         return "management", {"stop": "cancel", "continue": "resume", "status": None, "show status": None}.get(match[1], match[1])
     if re.match(r"(?:please )?(?:prepare|tailor|draft|generate) (?:my |a )?(?:resumes?|cover letters?|(?:application )?documents?)\b", clean):
@@ -146,6 +148,9 @@ class Conversations:
                     selected_career=inherit("selected_career", message.career_id),
                     selected_application=inherit("selected_application", message.application_id))
         request = {"request_id": message.request_id}
+        if intent == "onboarding":
+            turn.note = "Open the setup guide to continue from your saved step. Upload documents and confirm private information there."
+            return turn
         if message.source_ids and intent != "discovery":
             turn.note = "Source selections apply to discovery. Clear them for this command."
             return turn

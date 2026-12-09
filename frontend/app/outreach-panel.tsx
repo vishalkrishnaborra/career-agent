@@ -2,7 +2,7 @@
 
 import { apiFetch } from "./session";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 type App = { id: string; title: string | null; company: string | null };
 type RecordSummary = { id: string; version: number; kind: string; status: string; updated: string };
@@ -18,8 +18,8 @@ const button = "retry-button rounded-lg border px-3 py-2";
 const input = "profile-input block w-full rounded-lg border p-2";
 const name = (app?: App | null) => app ? [app.title, app.company].filter(Boolean).join(" · ") : "Application";
 
-export default function OutreachPanel({ applications, selected }: {
-  applications: App[]; selected: App | null;
+export default function OutreachPanel({ applications, selected, requested }: {
+  applications: App[]; selected: App | null; requested?: { id: string; application?: string } | null;
 }) {
   const [sender, setSender] = useState<Sender | null>(null);
   const [queue, setQueue] = useState<Queue | null>(null);
@@ -31,6 +31,13 @@ export default function OutreachPanel({ applications, selected }: {
   const [oauth, setOauth] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    if (requested?.application) {
+      const { application, id } = requested;
+      void act(() => open(application, id));
+    }
+  }, [requested]);
 
   async function request<T>(path: string, method = "GET", data?: object): Promise<T> {
     const response = await apiFetch("/api/communications" + path, {

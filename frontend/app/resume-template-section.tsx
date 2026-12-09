@@ -56,6 +56,7 @@ export default function ResumeTemplateSection() {
   const [masterId, setMasterId] = useState("");
   const [masterView, setMasterView] = useState<Master | null>(null);
   const [selected, setSelected] = useState<Details | null>(null);
+  const [requestedTemplate, setRequestedTemplate] = useState("");
   const [draft, setDraft] = useState<Snapshot | null>(null);
   const [inspection, setInspection] = useState<Inspection | null>(null);
   const [previewSource, setPreviewSource] = useState<string | null>(null);
@@ -75,6 +76,22 @@ export default function ResumeTemplateSection() {
   const dirty = draft && selected && !selected.locked && JSON.stringify(draft) !== JSON.stringify(selected.snapshot);
 
   useEffect(() => () => { if (previewPdf) URL.revokeObjectURL(previewPdf); }, [previewPdf]);
+  useEffect(() => {
+    function select(event: Event) {
+      const id = (event as CustomEvent<string>).detail;
+      if (typeof id === "string" && /^[\da-f-]{36}$/i.test(id)) setRequestedTemplate(id);
+    }
+    window.addEventListener("friday:open-template", select);
+    return () => window.removeEventListener("friday:open-template", select);
+  }, []);
+  useEffect(() => {
+    if (!requestedTemplate || busy || dirty) return;
+    setRequestedTemplate("");
+    void run(async () => {
+      await change("/" + requestedTemplate, "GET");
+      setMasters(await request<MasterSummary[]>("/masters"));
+    });
+  }, [requestedTemplate, busy, dirty]);
 
   async function responseFor(path = "", method = "GET", payload?: object) {
     const response = await apiFetch("/api/templates" + path, {
@@ -311,6 +328,16 @@ export default function ResumeTemplateSection() {
               setTemplates(await request<Summary[]>());
               show(await request<Details>("/" + selected.id));
             })}>{selected.is_default ? "Clear default" : "Make default"}</button>
+            {previewPdf && !selected.locked && !selected.is_default && !templates.some((item) => item.is_default) &&
+              <button className={button} type="button" disabled={busy || !!dirty} onClick={() => void run(async () => {
+                const locked = await request<Details>("/" + selected.id + "/lock", "PUT", {
+                  locked: true, expected_version: selected.version,
+                });
+                show(locked);
+                await request("/default", "PUT", { template_id: locked.id, expected_version: locked.version, only_if_unset: true });
+                await open();
+                setMessage("The reviewed layout is locked and is now the default.");
+              })}>Lock the previewed template and make it default</button>}
           </div>
         </div>
         <fieldset className="grid gap-3 md:grid-cols-3" disabled={busy || selected.locked}>

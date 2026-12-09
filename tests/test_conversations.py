@@ -111,6 +111,8 @@ def test_interrupted_start_reuses_request_scope_and_external_actions_are_not_rou
             thread = (await send(http, BASE))["id"]
             unsafe = await message(http, thread, "Submit this application and send my email")
             assert unsafe["intent"] == "clarification" and not unsafe["workflow_id"]
+            setup = await message(http, thread, "Continue onboarding")
+            assert setup["intent"] == "onboarding" and not setup["workflow_id"] and not setup["retryable"]
             request_id = str(uuid4())
             request = {"request_id": request_id, "text": "Find Analyst jobs"}
             original = app.state.workflows.start

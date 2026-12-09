@@ -14,6 +14,7 @@ import ProfileSection from "./profile-section";
 import ResumeTailoringSection from "./resume-tailoring-section";
 import ResumeTemplateSection from "./resume-template-section";
 import WorkflowsSection from "./workflows-section";
+import { ApprovalCenter, SettingsDirectory } from "./setup-workspace";
 
 const workspaces = [
   { id: "conversation", label: "Conversation", links: [["conversation", "Conversation"]],
@@ -33,10 +34,12 @@ const workspaces = [
       ["analytics", "Outcome analytics"], ["career-guidance", "Skill gaps"], ["career-workflows", "Career reviews"],
       ["agent-memory", "Agent memory"], ["adaptive-learning", "Adaptive learning"]],
     content: <WorkflowsSection /> },
+  { id: "reviews", label: "Approvals", links: [["approval-center", "Approval center"]],
+    content: null },
   { id: "profile-library", label: "Profile and evidence",
     links: [["profile", "Profile"], ["documents", "Documents"], ["knowledge", "Knowledge base"]],
     content: <><ProfileSection /><DocumentsSection /><KnowledgeSection /></> },
-  { id: "settings", label: "Settings", links: [["onboarding", "Guided onboarding"], ["ai-settings", "AI provider settings"]],
+  { id: "settings", label: "Settings", links: [["settings-directory", "Settings"], ["onboarding", "Guided onboarding"], ["ai-settings", "AI provider settings"]],
     content: <><OnboardingSection /><AISettingsSection /></> },
 ] as const;
 
@@ -44,7 +47,7 @@ const overviewActions = [
   ["ranked-matches", "Review job matches", "Filter listings and add suitable roles to your shortlist."],
   ["resume-tailoring", "Prepare a resume", "Tailor documents for a shortlisted job and review the exact version."],
   ["applications", "Review applications", "Open your records, unresolved questions, and submission status."],
-  ["workflow-approvals", "Review workflow approvals", "Inspect the exact scope of pending actions."],
+  ["approval-center", "Review approvals", "Inspect the exact scope of pending actions."],
 ] as const;
 
 const parentAnchors = new Map([
@@ -60,6 +63,11 @@ const parentAnchors = new Map([
   ["profile-private", "profile"],
   ["resume-drafts", "resume-tailoring"],
   ["workflow-executions", "workflows"],
+  ["workflow-permissions", "workflows"],
+  ["career-profile-settings", "resume-tailoring"],
+  ["briefing-preferences", "briefings"],
+  ["activation-checklist", "settings-directory"],
+  ["integration-readiness", "settings-directory"],
 ]);
 
 type Workspace = (typeof workspaces)[number];
@@ -175,6 +183,8 @@ function WorkspacePanel({ workspace, active, fragment }: { workspace: Workspace;
           ))}
         </ul>
       )}
+      {workspace.id === "settings" && active && <SettingsDirectory />}
+      {workspace.id === "reviews" && active && <ApprovalCenter />}
       {workspace.content}
     </section>
   );

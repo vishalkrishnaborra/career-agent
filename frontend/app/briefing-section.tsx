@@ -131,7 +131,7 @@ export default function BriefingSection() {
           setInbox(null); setOpening(null); visit.current = null;
         }}>Close briefings</button>
       </div>
-      {prefs && <details>
+      {prefs && <details id="briefing-preferences">
         <summary>Notification preferences</summary>
         <form key={inbox.revision} className="mt-2 space-y-2" onSubmit={(event) => {
           event.preventDefault(); const fields = new FormData(event.currentTarget);

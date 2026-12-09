@@ -75,6 +75,8 @@ def test_batch_dispatch_isolates_outcomes_and_recovers_pending_work(tmp_path, mo
                 saved = await send(client, path, method="GET")
                 selections = [{key: item[key] for key in ("application_id", "revision")}
                               for item in saved["items"] if item["status"] == "pending_review"]
+                queue = await send(client, "/api/applications/batches", method="GET")
+                assert queue["pending_reviews"] == [{"id": batch["id"], "count": 4}]
                 await send(client, path + "/authorize", {"items": selections, "authorize": False}, expected=403)
                 invalid = [*selections[:-1], {**selections[-1], "revision": 999}]
                 await send(client, path + "/authorize", {"items": invalid, "authorize": True}, expected=409)
@@ -82,6 +84,8 @@ def test_batch_dispatch_isolates_outcomes_and_recovers_pending_work(tmp_path, mo
                 assert sum(item["status"] == "pending_review" for item in unchanged["items"]) == 4
                 await send(client, path + "/authorize", {"items": selections[:1], "authorize": True})
                 await send(client, path + "/authorize", {"items": selections[1:], "authorize": True})
+                queue = await send(client, "/api/applications/batches", method="GET")
+                assert queue["pending_reviews"] == []
                 stale_approvals.add(identifiers["stale"])
                 await send(client, "/api/workflows/emergency", {"engaged": True}, expected=204)
                 await send(client, path + "/start", expected=403)

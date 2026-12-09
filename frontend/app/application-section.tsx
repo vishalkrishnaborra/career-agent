@@ -113,6 +113,7 @@ export default function ApplicationSection() {
   const [incomingJobs, setIncomingJobs] = useState<Job[]>([]);
   const [selectedRecords, setSelectedRecords] = useState<string[]>([]);
   const [preparationRun, setPreparationRun] = useState("");
+  const [reviewTarget, setReviewTarget] = useState<{ kind: string; id: string; application?: string } | null>(null);
   const [timeline, setTimeline] = useState<TimelineEntry[] | null>(null);
   const [requestedApplication, setRequestedApplication] = useState("");
   const [detail, setDetail] = useState<Application | null>(null);
@@ -153,6 +154,11 @@ export default function ApplicationSection() {
       if (typeof id === "string" && /^[\da-f-]{36}$/i.test(id)) setPreparationRun(id);
     }
     window.addEventListener("friday:open-application-preparation", selectRun);
+    function reviewSelection(event: Event) {
+      const target = (event as CustomEvent<typeof reviewTarget>).detail;
+      if (target && typeof target.id === "string" && /^[\da-f-]{36}$/i.test(target.id)) setReviewTarget(target);
+    }
+    window.addEventListener("friday:open-approval-record", reviewSelection);
     function selectRecord(event: Event) {
       const id = (event as CustomEvent<string>).detail;
       if (/^[\da-f-]{36}$/i.test(id)) setRequestedApplication(id);
@@ -162,6 +168,7 @@ export default function ApplicationSection() {
       window.removeEventListener("friday:prepare-application", select);
       window.removeEventListener("friday:prepare-applications-batch", selectBatch);
       window.removeEventListener("friday:open-application-preparation", selectRun);
+      window.removeEventListener("friday:open-approval-record", reviewSelection);
       window.removeEventListener("friday:open-application-record", selectRecord);
     };
   }, []);
@@ -711,6 +718,7 @@ export default function ApplicationSection() {
         </div>
       </article>}
       <ApplicationBatchPanel request={request} selected={detail} reviewId={liveReview?.review_id}
+        requested={reviewTarget?.kind === "batch" ? reviewTarget : null}
         openApplication={open} download={downloadApproved} answerText={answerText} />
       <div id="application-intervention" className="space-y-2 border-t pt-3">
         <h3 className="font-medium">Application review and intervention queue</h3>
@@ -738,8 +746,9 @@ export default function ApplicationSection() {
       <details><summary>Recruitment communications and interviews</summary>
         <RecruitmentPanel applications={workspace.applications}
           onReview={async () => { if (detail) await open(detail.id); }} />
-        <OutreachPanel applications={workspace.applications} selected={detail} />
-        <InterviewPanel applications={workspace.applications} />
+        <OutreachPanel applications={workspace.applications} selected={detail}
+          requested={reviewTarget?.kind === "outreach" ? reviewTarget : null} />
+        <InterviewPanel applications={workspace.applications} requested={reviewTarget?.kind === "interview" ? reviewTarget : null} />
       </details>
       <div id="application-answer-bank" className="space-y-3 border-t pt-3">
         <h3 className="font-medium">Answer bank</h3>

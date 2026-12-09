@@ -24,6 +24,7 @@ type Props = {
   request: <T>(path: string, method?: string, body?: object) => Promise<T>;
   selected: { id: string } | null;
   reviewId?: string;
+  requested?: { id: string } | null;
   openApplication: (id: string) => Promise<void>;
   download: (application: { job_id: string }, kind: "resume" | "letter", scope: Render) => Promise<void>;
   answerText: (value: unknown) => string;
@@ -38,7 +39,7 @@ const statusText: Record<string, string> = {
   user_confirmed: "Manual submission confirmed by you",
 };
 
-export default function ApplicationBatchPanel({ request, selected, reviewId, openApplication, download, answerText }: Props) {
+export default function ApplicationBatchPanel({ request, selected, reviewId, requested, openApplication, download, answerText }: Props) {
   const [index, setIndex] = useState<Index | null>(null);
   const [batch, setBatch] = useState<Batch | null>(null);
   const [details, setDetails] = useState<{ item: Item; data: Details; batch: string } | null>(null);
@@ -59,6 +60,13 @@ export default function ApplicationBatchPanel({ request, selected, reviewId, ope
   }
 
   async function refresh() { setIndex(await request<Index>("/batches")); }
+
+  useEffect(() => {
+    if (requested) void action(async () => {
+      await refresh();
+      selectBatch(await request<Batch>("/batches/" + requested.id));
+    });
+  }, [requested]);
 
   const batchId = batch?.id;
   useEffect(() => {

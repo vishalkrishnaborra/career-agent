@@ -154,6 +154,8 @@ def test_authenticated_lifecycle_and_encryption(tmp_path):
             assert second.status_code == 200 and second.json()["version"] == 2
             assert (await client.put(path, json=saved)).status_code == 409
             assert (await client.put(BASE + "/default", json={"template_id": template["id"], "expected_version": 2})).status_code == 200
+            guarded = {"template_id": template["id"], "expected_version": 2, "only_if_unset": True}
+            assert (await client.put(BASE + "/default", json=guarded)).status_code == 409
             locked = await client.put(path + "/lock", json={"locked": True, "expected_version": 2})
             assert locked.json()["locked"] is True
             assert (await client.put(path, json={**saved, "expected_version": 2})).status_code == 409

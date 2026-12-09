@@ -2,7 +2,7 @@
 
 import { apiFetch } from "./session";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 type App = { id: string; title: string | null; company: string | null };
 type Event = { kind: string; title: string; start: string; end: string; timezone: string; meeting_link: string | null; reminders: number[] };
@@ -17,8 +17,9 @@ const button = "retry-button rounded-lg border px-3 py-2";
 const input = "profile-input block w-full rounded-lg border p-2";
 const local = (value: string, timezone?: string) => new Date(value).toLocaleString(undefined, timezone ? { timeZone: timezone, timeZoneName: "short" } : undefined);
 
-export default function InterviewPanel({ applications }: {
+export default function InterviewPanel({ applications, requested }: {
   applications: App[];
+  requested?: { id: string } | null;
 }) {
   const [grant, setGrant] = useState<Connection | null>(null);
   const [data, setData] = useState<{ items: Record[]; sources: Source[] } | null>(null);
@@ -34,6 +35,15 @@ export default function InterviewPanel({ applications }: {
   const startRef = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    if (requested) void act(async () => {
+      const dashboard = await refresh();
+      const item = dashboard.items.find((row) => row.id === requested.id);
+      if (item) open(item);
+      else setNotice("This calendar record is unavailable. Refresh the review queue.");
+    });
+  }, [requested]);
+
   async function request<T>(path: string, method = "GET", body?: object): Promise<T> {
     const response = await apiFetch("/api/communications" + path, {
       method, cache: "no-store", headers: {
@@ -44,7 +54,7 @@ export default function InterviewPanel({ applications }: {
     return result;
   }
 
-  async function act(action: () => Promise<void>) {
+  async function act(action: () => Promise<unknown>) {
     setBusy(true); setNotice("");
     try { await action(); }
     catch (error) { setNotice(error instanceof Error ? error.message : "Calendar request failed."); }
@@ -57,6 +67,7 @@ export default function InterviewPanel({ applications }: {
     ]);
     setGrant(connection); setData(dashboard);
     if (connection.connected) setAuth("");
+    return dashboard;
   }
 
   function open(item: Record | null, mail: Source | null = null) {

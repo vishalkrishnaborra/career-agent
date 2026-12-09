@@ -78,7 +78,15 @@ class ApplicationBatches:
     def index(self):
         with self.applications._db() as db:
             rows = db.execute("SELECT * FROM application_batches ORDER BY created DESC LIMIT 30")
-            return {"batches": [dict(row) for row in rows],
+            pending = list(db.execute("""
+                SELECT b.id, COUNT(*) AS count FROM application_batches b
+                JOIN application_batch_items i ON i.batch_id=b.id
+                WHERE i.status='pending_review' AND b.status IN ('draft','paused','completed')
+                  AND NOT EXISTS (SELECT 1 FROM application_executions e
+                                  WHERE e.application_id=i.application_id AND e.request_id IS NOT NULL)
+                GROUP BY b.id ORDER BY b.created DESC LIMIT 30
+            """))
+            return {"batches": [dict(row) for row in rows], "pending_reviews": [dict(row) for row in pending],
                     "daily_limit": self.live.daily_limit, "concurrency": self.live.concurrency}
 
     def status(self, batch):

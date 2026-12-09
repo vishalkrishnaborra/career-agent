@@ -119,6 +119,19 @@ function statusLabel(status: DocumentStatus): string {
   }
 }
 
+export async function uploadEvidence(file: File, category: string) {
+  const response = await apiFetch("/api/documents", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "X-Document-Filename": encodeURIComponent(file.name),
+      "X-Document-Category": category,
+    },
+    body: file,
+  });
+  if (!response.ok) throw new Error(await responseError(response));
+}
+
 export default function DocumentsSection() {
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -169,18 +182,7 @@ export default function DocumentsSection() {
     setBusy(true);
     setMessage("");
     try {
-      const response = await apiFetch(`/api/documents`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/octet-stream",
-          "X-Document-Filename": encodeURIComponent(selectedFile.name),
-          "X-Document-Category": category,
-        },
-        body: selectedFile,
-      });
-      if (!response.ok) {
-        throw new Error(await responseError(response));
-      }
+      await uploadEvidence(selectedFile, category);
       setSelectedFile(null);
       setFileInputKey((current) => current + 1);
       setMessage("Document uploaded and processed locally.");

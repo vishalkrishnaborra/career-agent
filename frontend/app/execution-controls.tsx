@@ -185,7 +185,7 @@ export default function ExecutionControls({ control, approvals, events, busy, sa
           {control.emergency_stop ? "Release emergency stop" : "Engage emergency stop"}
         </button>
       </div>
-      <details>
+      <details id="workflow-permissions">
         <summary className="font-medium">Autonomy and permissions</summary>
         <form key={JSON.stringify(policy)} className="mt-3 space-y-2" onSubmit={savePolicy}>
           <fieldset className="space-y-2" disabled={busy}>

@@ -233,6 +233,7 @@ export default function ConversationPanel() {
       })}>New conversation</button>
     </div>
     {!turns.length && <div className="flex flex-wrap gap-2" aria-label="Example commands">
+      <a className={button} href="#onboarding">Set up FRIDAY</a>
       {examples.map((example) => <button className={button} type="button" key={example}
         onClick={() => { setText(example); composer.current?.focus(); }}>{example}</button>)}
     </div>}
@@ -240,6 +241,7 @@ export default function ConversationPanel() {
       {turns.map((item) => <li key={item.id} className="info-panel space-y-2 rounded-xl border p-4">
         <p className="break-words font-medium">{item.text}</p>
         {item.note && <p>{item.note}</p>}
+        {item.intent === "onboarding" && <a href="#onboarding" className="underline">Continue guided onboarding</a>}
         {item.retryable && <button type="button" className={button} disabled={busy}
           onClick={() => control(item, "retry")}>Retry starting workflow</button>}
         {(item.workflow_id || item.target_turn) && (item.id === active

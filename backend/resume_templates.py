@@ -110,6 +110,7 @@ class Duplicate(VersionGuard):
 class DefaultSelection(TemplateModel):
     template_id: UUID | None
     expected_version: int | None = Field(default=None, strict=True, ge=1)
+    only_if_unset: StrictBool = False
 
 
 class TemplateSummary(TemplateModel):
@@ -540,6 +541,10 @@ class TemplateStore:
 
     def select_default(self, selection: DefaultSelection) -> None:
         with self._connection(write=True) as db:
+            if selection.only_if_unset and (
+                selection.template_id is None or db.execute("SELECT 1 FROM template_default").fetchone()
+            ):
+                raise TemplateError(409, "Setup could not set the default because a default already exists or no template was selected.")
             if selection.template_id is None:
                 db.execute("DELETE FROM template_default")
                 return

@@ -302,7 +302,7 @@ export default function ResumeTailoringSection() {
       <TailoringPolicyEditor careers={space.careers} request={request} busy={busy || dirty || letterDirty}
         act={act} changed={async () => { if (detail) await change(draftPath); }} />
       {requestedDraft && (dirty || letterDirty) && <p role="status">Save or discard your edits to open the requested draft.</p>}
-      <details className="space-y-3">
+      <details id="career-profile-settings" className="space-y-3">
         <summary className="font-medium">Career profiles</summary>
         <label className="block max-w-md">Profile to edit<select className={input} value={careerEdit}
           onChange={(event) => setCareerEdit(event.target.value)} disabled={busy}>

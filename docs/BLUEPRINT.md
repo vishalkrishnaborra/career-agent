@@ -195,6 +195,13 @@ The roadmap gives direction only; milestone-specific instructions and architect 
 - Allow a user-selected application batch to create or reopen existing records and plan local readiness checks. Bind approval to each record version and its preparation inputs. Record each result independently and persist progress through interruptions.
 - Group application records by workflow and recruitment status. Include deadlines, matched communication history, per-job batch outcomes, and links to unresolved questions and exact approved documents. Keep document approval, data transfer, and submission authorization separate.
 
+### M8.5 simplified onboarding, settings, and approvals
+
+- Guide the user through setup with local prompts and saved progress. Extract evidence from supported files and bring proposed values, conflicts, missing fields, and unconfirmed qualifications into one review. Let users skip optional information and return to the existing editors.
+- Reuse saved LaTeX masters and working templates. Inspect the saved PDF before locking the first default template and preserve an existing default if another session has already set it.
+- Provide one Settings entry point with existing editors, read-only integration readiness, and a background activation checklist. Keep Google authorization, profile confirmation, and activation explicit.
+- Bring pending document, application, communication, calendar, learning, and supervisor reviews into one entry point. Route each review to the existing exact preview and authorization controls. Batch actions reuse the scoped document and application authorizers.
+
 ## Operational limitations
 
 - BYOK does not remove provider quotas or availability limits.

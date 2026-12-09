@@ -6,7 +6,9 @@ FRIDAY (`career-agent`) is a personal-first project for career research and appl
 
 ## Status
 
-**M8.4 integrated job, resume, and application workspace.**
+**M8.5 simplified onboarding, settings, and approvals.**
+
+Open Guided onboarding from Conversation or Settings. Upload evidence for local extraction, review the proposed details, and map a saved LaTeX master to a working template. Settings shows integration readiness and the background activation checklist. The Approval center brings review queues together and opens the exact approval controls for each action.
 
 In Opportunities, open a listing to review its requirements and match evidence. Shortlist jobs or select up to six to plan document or application preparation. The Application tracker groups records by status and links to communication history, preparation progress, and unresolved work. Resume preparation shows FRIDAY's estimated match change, the original and tailored PDFs, and the exact PDF approval controls.
 
