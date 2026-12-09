@@ -9,6 +9,7 @@ import sqlite3
 import time
 from contextlib import contextmanager
 from hashlib import sha256
+from ipaddress import ip_address
 from pathlib import Path
 from secrets import token_urlsafe
 from urllib.parse import urlsplit
@@ -38,6 +39,22 @@ def dashboard_origins(value=None):
     return (value,)
 
 
+def dashboard_auth_mode(value="required", public_origin=None):
+    if value not in {"required", "local"}:
+        raise ValueError("FRIDAY_AUTH_MODE must be required or local.")
+    if value == "local" and public_origin:
+        raise ValueError("FRIDAY_AUTH_MODE=local cannot be used with FRIDAY_DASHBOARD_ORIGIN.")
+    return value
+
+
+def _loopback(value):
+    try:
+        address = ip_address(value)
+        return (getattr(address, "ipv4_mapped", None) or address).is_loopback
+    except ValueError:
+        return False
+
+
 def digest(value):
     return sha256(value.encode("utf-8")).hexdigest()
 
@@ -51,11 +68,40 @@ def unauthorized():
 
 
 class Sessions:
-    def __init__(self, data_dir, *, origins=LOCAL_ORIGINS, bearer=None, clock=time.time):
+    def __init__(self, data_dir, *, origins=LOCAL_ORIGINS, bearer=None, clock=time.time, mode="required"):
         self.path = Path(data_dir) / "sessions.sqlite3"
         self.origins = origins
         self.bearer_digest = digest(bearer) if bearer and len(bearer) >= 32 else None
         self.clock = clock
+        self.mode = mode
+
+    def require_local_dashboard(self, request):
+        # The local launcher uses uvicorn without proxy-header rewriting so the
+        # ASGI peer and destination still describe the actual socket.
+        server = request.scope.get("server")
+        client = request.client
+        failure = HTTPException(403, "Local dashboard access requires a same-origin loopback connection.")
+        if (not client or not server or not _loopback(client.host) or not _loopback(server[0])
+                or request.scope.get("scheme") != "http"):
+            raise failure
+
+        headers = request.headers
+        host = headers.get("host", "")
+        origin = "http://" + headers.get("x-forwarded-host", host)
+        peers = headers.getlist("x-forwarded-for")
+        if (host not in {f"127.0.0.1:{server[1]}", f"localhost:{server[1]}"}
+                or origin not in LOCAL_ORIGINS
+                or any(name in headers for name in ("forwarded", "x-real-ip", "x-forwarded-prefix"))
+                or any(len(headers.getlist(name)) > 1 for name in (
+                    "host", "origin", "sec-fetch-site", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-port",
+                ))
+                or any(not _loopback(peer.strip()) for chain in peers for peer in chain.split(","))
+                or headers.get("x-forwarded-proto", "http") != "http"
+                or headers.get("x-forwarded-port", "3000") != "3000"
+                or headers.get("sec-fetch-site") != "same-origin"
+                or headers.get("origin", origin) != origin
+                or (request.method not in SAFE_METHODS and "origin" not in headers)):
+            raise failure
 
     @contextmanager
     def _db(self, *, write=False):
@@ -122,6 +168,9 @@ class Sessions:
         return self._active_cookie(value, renew=unsafe)
 
     def authorize(self, request: Request):
+        if self.mode == "local":
+            self.require_local_dashboard(request)
+            return
         authorization = request.headers.get("authorization")
         if authorization is not None:
             if not self.bearer_digest:
@@ -176,10 +225,15 @@ def session_router(service):
 
     @router.get("")
     def status(request: Request):
+        if service.mode == "local":
+            service.require_local_dashboard(request)
+            return {"mode": "local"}
         return {"csrf": csrf_for(service.browser(request))}
 
     @router.post("", status_code=201)
     async def sign_in(request: Request, response: Response):
+        if service.mode == "local":
+            raise HTTPException(404, "Sign-in is disabled in local dashboard mode.")
         service._check_origin(request)
         if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
             raise HTTPException(415, "Use the dashboard sign-in form.")
@@ -204,11 +258,15 @@ def session_router(service):
 
     @router.delete("", status_code=204)
     def sign_out(request: Request, response: Response):
+        if service.mode == "local":
+            raise HTTPException(404, "Dashboard sessions are disabled in local mode.")
         service.sign_out(request)
         clear(response)
 
     @router.delete("/all", status_code=204)
     def revoke(request: Request, response: Response):
+        if service.mode == "local":
+            raise HTTPException(404, "Dashboard sessions are disabled in local mode.")
         service.sign_out(request, all_sessions=True)
         clear(response)
 
@@ -220,4 +278,6 @@ if __name__ == "__main__":
     parser.add_argument("command", choices=["setup"])
     parser.add_argument("--data-dir", default=os.environ.get("FRIDAY_DATA_DIR") or PROJECT_ROOT / "data")
     options = parser.parse_args()
+    if dashboard_auth_mode(os.environ.get("FRIDAY_AUTH_MODE", "required"), os.environ.get("FRIDAY_DASHBOARD_ORIGIN")) == "local":
+        parser.error("Sign-in codes are unused in local dashboard mode.")
     print(Sessions(options.data_dir).issue_code())

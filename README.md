@@ -56,7 +56,20 @@ Open `http://127.0.0.1:3000`. The Windows frontend forwards `/api` to the backen
 $env:FRIDAY_BACKEND_URL = "http://127.0.0.1:8000"
 ```
 
-### Dashboard sign-in
+### Personal development without sign-in
+
+Set `FRIDAY_AUTH_MODE=local` in the backend environment. Keep the existing data directory and vault keys. Use the default loopback frontend on port 3000 and bind the backend to loopback with proxy-header rewriting disabled.
+
+```bash
+export FRIDAY_AUTH_MODE=local
+python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers
+```
+
+In Windows PowerShell, set the environment variable with `$env:FRIDAY_AUTH_MODE = "local"` and use the corresponding Windows Python interpreter. The Windows frontend command is unchanged. Open `http://127.0.0.1:3000` or `http://localhost:3000`. This mode trusts users who can run code on the local machine. Keep both listeners private and avoid tunnels, LAN forwarding, or public reverse proxies. The backend refuses local mode when `FRIDAY_DASHBOARD_ORIGIN` is set.
+
+### Dashboard sign-in when authentication is required
+
+`FRIDAY_AUTH_MODE=required` is the default. Switch back and restart the same backend to restore sign-in. This setting leaves saved sessions, token configuration, encrypted data, and workflow approvals in place.
 
 Generate a one-time code locally, using the same backend environment and data directory as the server. Paste it into **Sign in to FRIDAY** within ten minutes. The code is single-use and generating a new one replaces any unused code.
 
@@ -78,7 +91,7 @@ The browser receives a Secure, HttpOnly, host-only cookie with SameSite Strict. 
 
 ### Dashboard workspaces
 
-After signing in, start in **Conversation**, or open **Overview** for briefings and links to common tasks. Use the workspace navigation for opportunities, resumes, applications, workflows and insights, profile and evidence, and settings. Each workspace keeps its open view while you switch sections. Direct links and browser Back and Forward select the linked workspace. Jobs can hand a selection to document or application preparation for review. Follow the existing action and approval controls to proceed.
+Start in **Conversation**, or open **Overview** for briefings and links to common tasks. Use the workspace navigation for opportunities, resumes, applications, workflows and insights, approvals, profile and evidence, and settings. Each workspace keeps its open view while you switch sections. Direct links and browser Back and Forward select the linked workspace. Jobs can hand a selection to document or application preparation for review. Follow the existing action and approval controls to proceed.
 
 ### Conversation
 

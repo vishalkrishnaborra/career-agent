@@ -2,7 +2,7 @@
 
 import { FormEvent, ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
-type SessionState = "checking" | "active" | "signed_out" | "unavailable";
+type SessionState = "checking" | "active" | "local" | "signed_out" | "unavailable";
 const csrfHeader = "X-Friday-CSRF";
 const channelName = "friday-dashboard-session";
 
@@ -44,8 +44,8 @@ export async function apiFetch(path: string, options: RequestInit = {}): Promise
   return response;
 }
 
-async function sessionToken(response: Response) {
-  const value: unknown = (await response.json()).csrf;
+function sessionToken(payload: { csrf?: unknown }) {
+  const value = payload.csrf;
   if (typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value)) {
     throw new Error("The backend returned an invalid session.");
   }
@@ -56,9 +56,10 @@ async function recover(signal?: AbortSignal) {
   const started = revision;
   try {
     const response = await request("/api/session", { signal });
-    const token = response.ok ? await sessionToken(response) : null;
+    const result = response.ok ? await response.json() : null;
     if (signal?.aborted || started !== revision) return;
-    if (token) session("active", token);
+    if (result?.mode === "local") session("local");
+    else if (result) session("active", sessionToken(result));
     else if (response.status === 401) session("signed_out");
     else if (state !== "active") session("unavailable");
   } catch {
@@ -88,7 +89,7 @@ export default function SessionGate({ children }: { children: ReactNode }) {
     if (typeof BroadcastChannel !== "undefined") {
       channel.current = new BroadcastChannel(channelName);
       channel.current.onmessage = (event) => {
-        if (event.data === "signed_out") session("signed_out");
+        if (event.data === "signed_out" && state !== "local") session("signed_out");
         else if (event.data === "signed_in") check();
       };
     }
@@ -118,7 +119,7 @@ export default function SessionGate({ children }: { children: ReactNode }) {
         const failure = await response.json().catch(() => null);
         throw new Error(typeof failure?.detail === "string" ? failure.detail : "Sign-in is unavailable.");
       }
-      session("active", await sessionToken(response));
+      session("active", sessionToken(await response.json()));
       channel.current?.postMessage("signed_in");
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Sign-in failed. Try again.");
@@ -143,6 +144,8 @@ export default function SessionGate({ children }: { children: ReactNode }) {
       setBusy(false);
     }
   }
+
+  if (status === "local") return <>{children}</>;
 
   return <>
     <section id="dashboard-session" aria-label="Dashboard session" data-state={status} className="info-panel mt-5 space-y-3 rounded-2xl border p-6">

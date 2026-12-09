@@ -21,6 +21,9 @@
 - Do not include storage measurements or project completion percentages unless requested.
 - Keep file count and dependency count minimal.
 - Do not create speculative architecture; use a modular monolith and do not introduce microservices without explicit architectural approval.
+- Build for one user now and architect for multiple users later. FRIDAY is intended to become a public product after its core workflows operate end to end. Account management, public hosting, billing, and native clients require a separately approved milestone.
+- Prioritize complete end-to-end workflows. Keep identity, presentation, storage, access control, providers, agents, and integrations independently replaceable at their existing boundaries. Avoid vendor lock-in, premature scaling, and speculative abstractions. Preserve current functionality, security, and data integrity when changing those boundaries.
+- Keep authentication required by default. The explicit local mode is for loopback only. Preserve workflow approvals and audit controls in every mode. See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for current boundaries and migration constraints.
 - Prefer simple functions over unnecessary classes. Split files when responsibility or maintainability requires it, not arbitrarily.
 - Avoid duplicated documentation and configuration; reuse existing code before adding new modules.
 - Never sacrifice security, correctness, or testability merely to reduce code size.

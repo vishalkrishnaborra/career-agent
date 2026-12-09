@@ -6,6 +6,8 @@
 
 This is the approved direction for a personal-first, extensible career intelligence system. It targets a minimal, futuristic JARVIS-inspired interface, local-first development, and eventual cloud-first hybrid deployment. Additional monetary cost is zero. Requirements below are goals, not implemented functionality.
 
+FRIDAY is a future public product operating in single-user mode. Complete and validate the core workflows end to end before adding public hosting, accounts, billing, or native clients. Build for one user today and keep the boundaries needed for multiple users later. The [architecture notes](./ARCHITECTURE.md) document current limits and possible migration paths.
+
 ## Functional requirements
 
 1. **Job discovery:** Find opportunities from supported job boards, public APIs, company career pages, ATS platforms, GitHub repositories, and manual input, respecting source permissions. Cover early-stage startups, growth-stage companies, mid-sized businesses, unicorns, MAANG, established enterprises, research organizations, and non-tech employers.

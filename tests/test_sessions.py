@@ -1,4 +1,5 @@
 import sqlite3
+import time
 from pathlib import Path
 
 import pytest
@@ -135,3 +136,60 @@ def test_idle_absolute_expiration_and_setup_throttle(tmp_path, monkeypatch):
 def test_cloud_scope_requires_an_exact_https_origin(value):
     with pytest.raises(ValueError):
         dashboard_origins(value)
+
+
+def test_local_dashboard_is_tokenless_and_keeps_workflow_approval(tmp_path, monkeypatch):
+    monkeypatch.setenv("FRIDAY_AUTH_MODE", "local")
+    app = create_app(profile_store=ProfileStore(tmp_path))
+    origin = "http://127.0.0.1:3000"
+    proxy = {"X-Forwarded-Host": "127.0.0.1:3000", "X-Forwarded-For": "::ffff:127.0.0.1",
+             "Sec-Fetch-Site": "same-origin"}
+    with TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 48300), headers=proxy) as client:
+        response = client.get("/api/session")
+        assert response.status_code == 200 and response.json() == {"mode": "local"}
+        assert response.headers["cache-control"] == "no-store" and "set-cookie" not in response.headers
+        assert client.get("/api/templates").status_code == 200
+        assert client.post("/api/profile", json={}).status_code == 403
+        assert client.post("/api/profile", json={}, headers={"Origin": origin}).status_code == 201
+        assert client.post("/api/session", json={"code": LEGACY}, headers={"Origin": origin}).status_code == 404
+        assert client.delete("/api/session/all", headers={"Origin": origin}).status_code == 404
+        assert not app.state.sessions.path.exists()
+        run = client.post("/api/workflows", headers={"Origin": origin}, json={"objective": "career_intelligence"})
+        assert run.status_code == 202
+        path = "/api/workflows/" + run.json()["id"]
+        for _ in range(80):
+            if client.get(path).json()["status"] == "awaiting_approval":
+                break
+            time.sleep(.025)
+        assert client.get(path).json()["status"] == "awaiting_approval"
+        assert client.post(path + "/resume", headers={"Origin": origin}).status_code == 409
+
+
+def test_local_dashboard_rejects_public_or_forged_requests(tmp_path, monkeypatch):
+    monkeypatch.setenv("FRIDAY_AUTH_MODE", "local")
+    app = create_app(profile_store=ProfileStore(tmp_path), local_auth_token=LEGACY)
+    proxy = {"X-Forwarded-Host": "127.0.0.1:3000", "Sec-Fetch-Site": "same-origin"}
+    for base, peer, extra in [
+        ("http://127.0.0.1:8000", "198.51.100.2", {"X-Forwarded-For": "127.0.0.1"}),
+        ("http://192.0.2.1:8000", "127.0.0.1", {"Host": "localhost:8000"}),
+        ("http://127.0.0.1:8000", "127.0.0.1", {"Host": "public.example.test"}),
+        ("http://127.0.0.1:8000", "127.0.0.1", {"X-Forwarded-For": "127.0.0.1, 198.51.100.2"}),
+        ("http://127.0.0.1:8000", "127.0.0.1", {"Forwarded": "for=127.0.0.1;host=127.0.0.1:3000"}),
+        ("http://127.0.0.1:8000", "127.0.0.1", {"X-Forwarded-Proto": "https"}),
+        ("http://127.0.0.1:8000", "127.0.0.1", {"Sec-Fetch-Site": "cross-site"}),
+        ("http://127.0.0.1:8000", "127.0.0.1", {"Origin": "null"}),
+        ("http://127.0.0.1:8000", "127.0.0.1", {"Origin": "http://localhost:3000"}),
+    ]:
+        client = TestClient(app, base_url=base, client=(peer, 48300), headers={**proxy, **extra})
+        assert client.get("/api/session").status_code == 403
+        assert client.get("/api/ai/providers", headers={"Authorization": "Bearer " + LEGACY}).status_code == 403
+    bare = TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 48300))
+    assert bare.get("/api/profile").status_code == 403
+
+
+@pytest.mark.parametrize("mode, origin", [("local", "https://dashboard.example.test"), ("disabled", "")])
+def test_invalid_dashboard_auth_configuration_prevents_startup(tmp_path, monkeypatch, mode, origin):
+    monkeypatch.setenv("FRIDAY_AUTH_MODE", mode)
+    monkeypatch.setenv("FRIDAY_DASHBOARD_ORIGIN", origin)
+    with pytest.raises(ValueError, match="FRIDAY_AUTH_MODE"):
+        create_app(profile_store=ProfileStore(tmp_path))

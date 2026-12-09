@@ -92,7 +92,7 @@ from backend.application_analytics import OutcomeAnalytics, analytics_router
 from backend.career_guidance import CareerGuidance, guidance_router
 from backend.career_workflows import CareerWorkflows, career_router
 from backend.conversations import Conversations, conversation_router
-from backend.sessions import CSRF_HEADER, Sessions, dashboard_origins, session_router
+from backend.sessions import CSRF_HEADER, Sessions, dashboard_auth_mode, dashboard_origins, session_router
 from backend.resume_preparation import PreparationCommand
 from backend.tailoring_policy import PolicyFeedback, PolicyRestore, PolicySave, PolicyScope
 
@@ -222,8 +222,10 @@ def create_app(
         if local_auth_token is not None
         else os.environ.get("FRIDAY_PROFILE_TOKEN")
     )
-    origins = dashboard_origins(os.environ.get("FRIDAY_DASHBOARD_ORIGIN"))
-    sessions = Sessions(profiles.data_dir, origins=origins, bearer=configured_token)
+    dashboard_origin = os.environ.get("FRIDAY_DASHBOARD_ORIGIN")
+    mode = dashboard_auth_mode(os.environ.get("FRIDAY_AUTH_MODE", "required"), dashboard_origin)
+    origins = dashboard_origins(dashboard_origin)
+    sessions = Sessions(profiles.data_dir, origins=origins, bearer=configured_token, mode=mode)
     app.state.sessions = sessions
     app.add_middleware(
         CORSMiddleware,
