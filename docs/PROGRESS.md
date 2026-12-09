@@ -48,6 +48,7 @@
 | M8.3 — Conversational agent interface | Implemented with encrypted history and supervisor workflows |
 | M8.4 — Integrated job, resume, and application workspace | Implemented with approval-scoped batch preparation and application tracking |
 | M8.5 — Simplified onboarding, settings, and approvals | Implemented with local evidence review, integration readiness, and approval handoffs |
+| M8.6 — Visual refinement, PWA, and UX validation | Implemented with responsive themes and standalone installation |
 
 ## M0.5 verified results
 
@@ -386,3 +387,10 @@ This file records milestone status only; it does not define requirements for pen
 - Verified checkpoint `eefbbab`. Conversation opens the saved setup step. The guide uses deterministic prompts, local extraction, exact candidate review, and the existing progress and optional-field controls. Saved LaTeX masters use the existing automatic mapping. The first default can be set after a saved PDF preview and lock, with a guard against replacing a concurrently selected default.
 - Settings brings existing editors together and reports integration, provider, and scheduler readiness. The approval center links to exact reviews for resumes and letters, applications, messages, calendar events, learned preferences, and supervisor runs. Batch document and submission approvals stay in their existing editors. Personal confirmation, Google authorization, and live activation remain deferred.
 - All 244 backend tests passed with real LaTeX enabled. Frontend type checking, production build, `npm audit`, and `pip check` passed. Chrome verified local extraction and candidate review, progress after reload, master mapping, real PDF preview and default selection, paused activation, mobile approval filtering, and exact supervisor rejection. Some source layouts still require manual mapping and scanned PDFs require OCR outside FRIDAY. No application dependencies were added.
+
+## M8.6 visual refinement, PWA, and UX validation
+
+- Verified checkpoint `78ee46b`. Added shared graphite and off-white themes, persistent system or explicit theme selection, refreshed navigation and workspace controls, job and approval cards, and responsive PDF review. The sidebar becomes a labeled workspace selector on narrow screens. Keyboard skip and focus states, reduced motion, and text status indicators are included.
+- Added configurable standalone metadata, PNG launcher icons, Apple touch metadata, and a network-only service worker. Only the root document can receive a static offline retry screen. Private API responses retain no-store headers. The worker does not persist responses or queue actions.
+- All 244 backend tests passed with real LaTeX enabled. Two service worker tests, frontend type checking, production build, `npm audit`, and `pip check` passed. Chrome checks covered 320, 390, 768, and 1440 pixel layouts, theme persistence, keyboard focus, real PDF review and exact approval, job-to-conversation and application handoffs, and offline behavior with an empty Cache Storage. Automated WCAG A/AA checks found no violations on the tested sign-in, Conversation, and approval-center views.
+- Installed the app in Windows Chrome, opened the sign-in screen in standalone mode, and removed the temporary installation. Android and iOS installation paths are documented and were not tested on physical devices. No application dependencies were added.

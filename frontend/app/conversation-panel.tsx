@@ -220,25 +220,28 @@ export default function ConversationPanel() {
     });
   }
 
-  return <div className="mt-4 space-y-4">
-    <div className="flex flex-wrap items-end gap-2">
-      <label>Conversation<select className={input} value={thread} disabled={busy} onChange={(event) => {
+  return <div className="conversation-workspace mt-4 space-y-4">
+    <div className="conversation-toolbar flex flex-wrap items-end gap-3">
+      {!!threads.length && <label>Conversation history<select className={input} value={thread} disabled={busy} onChange={(event) => {
         if (event.target.value) void act(() => open(event.target.value));
       }}>
-        <option value="">New conversation</option>
+        <option value="">Choose a saved conversation</option>
         {threads.map((item) => <option key={item.id} value={item.id}>{date(item.updated)} · {item.id.slice(0, 6)}</option>)}
-      </select></label>
+      </select></label>}
       <button className={button} type="button" disabled={busy} onClick={() => void act(async () => {
         await create(); setJob(undefined); setClearJob(false); setCareer(""); setApplication(""); setSources([]); setText(""); pending.current = null;
       })}>New conversation</button>
     </div>
-    {!turns.length && <div className="flex flex-wrap gap-2" aria-label="Example commands">
+    {!turns.length && <div className="conversation-empty">
+      <p>Ask FRIDAY to find roles, prepare a resume, or review an application.</p>
+      <div className="flex flex-wrap gap-2" aria-label="Example commands">
       <a className={button} href="#onboarding">Set up FRIDAY</a>
       {examples.map((example) => <button className={button} type="button" key={example}
         onClick={() => { setText(example); composer.current?.focus(); }}>{example}</button>)}
+      </div>
     </div>}
     <ol className="space-y-3" aria-label="Conversation history">
-      {turns.map((item) => <li key={item.id} className="info-panel space-y-2 rounded-xl border p-4">
+      {turns.map((item) => <li key={item.id} className="conversation-turn info-panel space-y-3 rounded-xl border p-4">
         <p className="break-words font-medium">{item.text}</p>
         {item.note && <p>{item.note}</p>}
         {item.intent === "onboarding" && <a href="#onboarding" className="underline">Continue guided onboarding</a>}
@@ -255,7 +258,7 @@ export default function ConversationPanel() {
           onClick={() => { if (job) requested("friday:prepare-application", job); }}>Open Applications</a>}
       </li>)}
     </ol>
-    <form onSubmit={(event) => void send(event)} className="info-panel space-y-3 rounded-xl border p-4">
+    <form onSubmit={(event) => void send(event)} className="conversation-composer info-panel space-y-3 rounded-xl border p-4" aria-busy={busy}>
       {!clearJob && (job || turns.at(-1)?.selected_job) && <p>Selected job · {job?.title ?? "Previous job selection"} <button type="button" className="underline"
         onClick={() => { setJob(undefined); setClearJob(true); }}>Clear</button></p>}
       <details>
@@ -278,9 +281,9 @@ export default function ConversationPanel() {
             </label>)}</fieldset>}
         </div>}
       </details>
-      <label>Ask FRIDAY<textarea ref={composer} className={input + " w-full"} rows={3} required minLength={2}
+      <label className="block">Ask FRIDAY<textarea ref={composer} className={input + " w-full"} rows={3} required minLength={2}
         maxLength={400} value={text} onChange={(event) => setText(event.target.value)} /></label>
-      <button className={button} type="submit" disabled={busy}>{busy ? "Working…" : "Send message"}</button>
+      <button className="profile-save rounded-lg border px-4 py-2" type="submit" disabled={busy}>{busy ? "Working…" : "Send message"}</button>
     </form>
     {error && <p role="alert">{error}</p>}
   </div>;

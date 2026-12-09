@@ -431,7 +431,8 @@ export default function ResumeTemplateSection() {
           })}>Preview saved PDF</button>
         </div>
         {previewPdf && <div className="space-y-2">
-          <iframe title="Saved template PDF" src={previewPdf} className="h-[70vh] w-full rounded border" />
+          <a className="underline text-sm" href={previewPdf} target="_blank" rel="noreferrer">Open template PDF separately</a>
+          <iframe title="Saved template PDF" src={previewPdf} className="pdf-frame rounded border" />
           <button className={button} type="button" onClick={() => setPreviewPdf(null)}>Close PDF preview</button>
         </div>}
         {previewSource !== null && <div className="space-y-2">

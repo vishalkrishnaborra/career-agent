@@ -8,6 +8,12 @@ if (!["http:", "https:"].includes(backend.protocol) || backend.username || backe
 
 const nextConfig: NextConfig = {
   agentRules: false,
+  async headers() {
+    return [{
+      source: "/sw.js",
+      headers: [{ key: "Cache-Control", value: "no-cache" }, { key: "X-Content-Type-Options", value: "nosniff" }],
+    }];
+  },
   async rewrites() {
     return [{ source: "/api/:path*", destination: backend.origin + "/api/:path*" }];
   },

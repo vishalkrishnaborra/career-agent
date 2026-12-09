@@ -149,6 +149,7 @@ export function ApprovalCenter() {
     </div>
     {(!data || error || data.some((result) => result.status === "rejected")) &&
       <p role="status">{!data && !error ? "Loading review queues…" : "Some queues are unavailable. Open their review panels or refresh to retry."}</p>}
+    <div className="approval-grid">
     {section("workflow", "Supervisor workflows", "workflow-approvals", "Check the exact scope and destination before authorizing a workflow.",
       data?.[0].status === "fulfilled" && <ul>{data[0].value.filter((item) => item.status === "pending").map((item) => <li key={item.workflow_id}>
         <a className={link} href="#workflow-approvals" onClick={() => handoff("friday:open-workflow", item.workflow_id)}>
@@ -176,5 +177,6 @@ export function ApprovalCenter() {
           {item.event.title} · v{item.version}</a>
       </li>)}</ul>)}
     {section("learning", "Learned preferences", "adaptive-learning", "Review supporting and conflicting evidence before applying a scoped preference change.")}
+    </div>
   </section>;
 }

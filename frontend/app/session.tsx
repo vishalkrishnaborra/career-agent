@@ -167,7 +167,10 @@ export default function SessionGate({ children }: { children: ReactNode }) {
       {status === "active" && <div className="flex flex-wrap items-center gap-3">
         <p className="mr-auto">Signed in to the dashboard</p>
         <button type="button" className={button} disabled={busy} onClick={() => void signOut()}>Sign out</button>
-        <button type="button" className={button} disabled={busy} onClick={() => void signOut(true)}>Revoke all sessions</button>
+        <details className="session-actions">
+          <summary>Session options</summary>
+          <button type="button" className={button} disabled={busy} onClick={() => void signOut(true)}>Revoke all sessions</button>
+        </details>
       </div>}
       {notice && <p role="status">{notice}</p>}
     </section>

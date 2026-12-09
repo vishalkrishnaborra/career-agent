@@ -346,22 +346,29 @@ export default function OpportunitiesPanel<T>({
     {learningCareer && <p>Ranking and feedback use the selected career scope. <button type="button" className="underline"
       onClick={() => { sessionStorage.removeItem("friday:ranking-career"); setLearningCareer(""); setOffset(0); }}>Use global preferences</button></p>}
     <p role="status">{loading ? "Loading opportunities…" : `${page.total} ${page.total === 1 ? "opportunity" : "opportunities"}`}</p>
-    <ul className="job-feed divide-y" aria-busy={loading}>
+    {!loading && !page.items.length && <p className="supporting-text">No listings match this view. Try changing the filters or review all listings.</p>}
+    <ul className="job-feed" aria-busy={loading}>
       {page.items.map((item) => <li key={item.id} className="flex items-start gap-3 py-2">
         <input type="checkbox" className="mt-1" disabled={busy || loading} aria-label={`Select ${item.title ?? "listing"} at ${item.company ?? "unknown company"}`}
           checked={checked.includes(item.id)} onChange={(event) => setChecked(event.target.checked ? [...checked, item.id] : checked.filter((id) => id !== item.id))} />
         <div>
           <button type="button" className="text-left font-medium underline" disabled={busy || loading} onClick={() => show(item.id)}>{item.title ?? "Untitled listing"} · {item.company ?? "Unknown company"}</button>
-          <p className="supporting-text capitalize">{item.eligibility} · Fit {item.score}/100 · {item.status}
-            {item.disposition !== "new" && ` · ${item.disposition}`}{item.locations.length ? ` · ${item.locations.join(", ")}` : ""}</p>
-          {item.disposition !== "shortlisted" && <button type="button" className="underline mr-3" disabled={busy || loading}
+          <div className="job-meta supporting-text capitalize">
+            <span className="fit-pill">Fit {item.score}/100</span>
+            <span className="eligibility" data-eligibility={item.eligibility}>{item.eligibility}</span>
+            <span>{item.status}{item.disposition !== "new" && ` · ${item.disposition}`}</span>
+            {!!item.locations.length && <span>{item.locations.join(", ")}</span>}
+          </div>
+          <div className="job-actions">
+          {item.disposition !== "shortlisted" && <button type="button" className="underline" disabled={busy || loading}
             aria-label={`Shortlist ${item.title ?? "listing"}`} onClick={() => void act(() => bulk("shortlisted", [item.id]))}>Shortlist</button>}
           <a className="underline" href="#prepare-documents"
             onClick={() => window.dispatchEvent(new CustomEvent("friday:queue-preparation", { detail: [item] }))}>Prepare documents</a>
-          {" · "}<a className="underline" href="#application-preparation"
+          <a className="underline" href="#application-preparation"
             onClick={() => window.dispatchEvent(new CustomEvent("friday:prepare-application", { detail: item }))}>Prepare application</a>
-          {" · "}<a className="underline" href="#conversation"
+          <a className="underline" href="#conversation"
             onClick={() => window.dispatchEvent(new CustomEvent("friday:discuss-job", { detail: item }))}>Discuss job</a>
+          </div>
         </div>
       </li>)}
     </ul>

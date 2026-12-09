@@ -525,11 +525,13 @@ export default function ResumeTailoringSection() {
                 }))}>Open application for this job</a>}
             </>}
           </div>
-          {pdfPreview && <div className={priorPdf ? "grid gap-3 md:grid-cols-2" : ""}>
-            {priorPdf && <div><h5>{detail.against === null ? "Original template" : "Version " + detail.against}</h5>
-              <iframe title="Baseline resume PDF" src={priorPdf} className="h-[38rem] w-full rounded-lg border" /></div>}
-            <div>{priorPdf && <h5>Tailored version {detail.version}</h5>}
-              <iframe title="Rendered resume PDF" src={pdfPreview} className="h-[38rem] w-full rounded-lg border" /></div>
+          {pdfPreview && <div className="pdf-pair">
+            {priorPdf && <div className="space-y-2"><h5>{detail.against === null ? "Original template" : "Version " + detail.against}</h5>
+              <a className="underline text-sm" href={priorPdf} target="_blank" rel="noreferrer">Open baseline PDF separately</a>
+              <iframe title="Baseline resume PDF" src={priorPdf} className="pdf-frame rounded-lg border" /></div>}
+            <div className="space-y-2">{priorPdf && <h5>Tailored version {detail.version}</h5>}
+              <a className="underline text-sm" href={pdfPreview} target="_blank" rel="noreferrer">Open tailored PDF separately</a>
+              <iframe title="Rendered resume PDF" src={pdfPreview} className="pdf-frame rounded-lg border" /></div>
           </div>}
         </div>
         {!historical && <div className="flex flex-wrap gap-2 border-t pt-3">
@@ -605,7 +607,10 @@ export default function ResumeTailoringSection() {
                 </button>
               </>}
             </div>
-            {letterPdf && <iframe title="Cover letter PDF" src={letterPdf} className="h-[38rem] w-full rounded-lg border" />}
+            {letterPdf && <div className="space-y-2">
+              <a className="underline text-sm" href={letterPdf} target="_blank" rel="noreferrer">Open cover letter PDF separately</a>
+              <iframe title="Cover letter PDF" src={letterPdf} className="pdf-frame rounded-lg border" />
+            </div>}
           </>}
         </section>}
       </article>}

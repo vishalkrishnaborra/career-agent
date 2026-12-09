@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import Dashboard from "./dashboard";
 import SessionGate, { apiFetch } from "./session";
+import AppearanceControls from "./appearance-controls";
+import { webBrand } from "./web-brand";
 
 type Branding = {
   display_name: string;
@@ -40,11 +42,18 @@ export default function Home() {
 
   return (
     <main className="dashboard-shell">
+      <a className="skip-link" href="#workspace" onClick={(event) => {
+        const workspace = document.getElementById("workspace");
+        if (workspace) {
+          event.preventDefault();
+          workspace.focus();
+        }
+      }}>Skip to workspace</a>
       <header className="dashboard-header">
         <div className="dashboard-brand">
-          <span className="brand-mark" aria-hidden="true" />
+          <img className="brand-mark" src={webBrand.icons.small} width={44} height={44} alt="" />
           <div>
-            <h1>{branding?.display_name ?? "Career workspace"}</h1>
+            <h1>{branding?.display_name ?? webBrand.name}</h1>
             {branding && <p>{branding.description}</p>}
           </div>
         </div>
@@ -57,11 +66,12 @@ export default function Home() {
             <button type="button" className="retry-button rounded-lg border px-3 py-2"
               onClick={() => void refreshConnection()}>Retry connection</button>
           )}
+          <AppearanceControls />
         </div>
       </header>
-      <SessionGate>
-        <Dashboard />
-      </SessionGate>
+      <div id="workspace" tabIndex={-1}>
+        <SessionGate><Dashboard /></SessionGate>
+      </div>
     </main>
   );
 }

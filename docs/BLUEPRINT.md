@@ -202,6 +202,11 @@ The roadmap gives direction only; milestone-specific instructions and architect 
 - Provide one Settings entry point with existing editors, read-only integration readiness, and a background activation checklist. Keep Google authorization, profile confirmation, and activation explicit.
 - Bring pending document, application, communication, calendar, learning, and supervisor reviews into one entry point. Route each review to the existing exact preview and authorization controls. Batch actions reuse the scoped document and application authorizers.
 
+### M8.6 visual refinement and installable web app
+
+- Use a shared graphite and cyan dark theme and an off-white light theme. Keep appearance preferences local to the browser. Adapt workspace navigation and document previews to the viewport while retaining keyboard focus, reduced-motion behavior, and labels that convey status without relying on colour.
+- Publish a configurable standalone web app manifest and launcher icons. Keep installation compatible with desktop browsers and mobile home-screen flows where supported. The service worker may provide a generic offline launch screen, with private data and actions requiring a live connection. Do not cache authenticated responses or replay private actions.
+
 ## Operational limitations
 
 - BYOK does not remove provider quotas or availability limits.

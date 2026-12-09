@@ -50,6 +50,18 @@ const overviewActions = [
   ["approval-center", "Review approvals", "Inspect the exact scope of pending actions."],
 ] as const;
 
+const workspaceIcons: Record<string, string> = {
+  conversation: "M3 4h18v13H9l-5 4v-4H3z M7 9h10M7 12h7",
+  overview: "M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z",
+  opportunities: "M3 7h18v13H3z M9 7V4h6v3 M3 12h18 M10 12v2h4v-2",
+  resumes: "M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h6",
+  "application-tracker": "M4 4h16v16H4z M9 7v10 M15 7v7",
+  automation: "M3 12h4l3-6 4 12 3-6h4",
+  reviews: "M12 3l8 3v5c0 5-3 8-8 10-5-2-8-5-8-10V6z M8 12l3 3 5-5",
+  "profile-library": "M5 4h14v16H5z M15 16c0-4-6-4-6 0 M14 9a2 2 0 1 0-4 0 2 2 0 0 0 4 0",
+  settings: "M4 7h16M4 12h16M4 17h16 M9 5v4 M15 10v4 M11 15v4",
+};
+
 const parentAnchors = new Map([
   ["add-job-source", "job-discovery"],
   ["application-preparation", "applications"],
@@ -143,10 +155,21 @@ export default function Dashboard() {
 
   return (
     <div className="dashboard-grid">
+      <div className="mobile-workspace-nav">
+        <label htmlFor="mobile-workspace">Workspace</label>
+        <select id="mobile-workspace" className="profile-input" value={active.id} onChange={(event) => {
+          window.location.hash = event.target.value;
+        }}>
+          {workspaces.map((workspace) => <option key={workspace.id} value={workspace.id}>{workspace.label}</option>)}
+        </select>
+      </div>
       <nav className="dashboard-nav" aria-label="Dashboard workspaces">
         {workspaces.map((workspace) => (
           <a key={workspace.id} href={`#${workspace.id}`}
             aria-current={active.id === workspace.id ? "page" : undefined}>
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+              <path d={workspaceIcons[workspace.id]} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
             {workspace.label}
           </a>
         ))}
@@ -164,7 +187,9 @@ export default function Dashboard() {
 function WorkspacePanel({ workspace, active, fragment }: { workspace: Workspace; active: boolean; fragment: string }) {
   return (
     <section id={workspace.id} hidden={!active} className="dashboard-workspace" aria-labelledby={`${workspace.id}-heading`}>
-      <h2 id={`${workspace.id}-heading`} className="text-2xl font-semibold tracking-tight md:text-3xl">{workspace.label}</h2>
+      <h2 id={`${workspace.id}-heading`} className={workspace.id === "reviews" || workspace.id === "settings" ? "sr-only" : "workspace-title"}>
+        {workspace.label}
+      </h2>
       {workspace.links.length > 1 && (
         <nav className="dashboard-section-nav" aria-label={`${workspace.label} sections`}>
           {workspace.links.map(([target, label]) => (
