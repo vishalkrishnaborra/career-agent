@@ -147,7 +147,9 @@ class Preparation:
     def evaluate(self, target):
         job, career, _ = self._inputs(target)
         moment = datetime.now(UTC)
-        context = replace(self.workspace.matching.context(moment.date(), private=False), preferences=career.preferences)
+        matching = self.workspace.matching
+        context = replace(matching.context(moment.date(), private=False),
+                          preferences=matching.apply_learned_preferences(career.preferences, career.id))
         return len(evaluate(str(job.id), job.details, job.status, context, moment).missing_requirements)
 
     def prepare(self, target, progress, permit):

@@ -39,6 +39,7 @@
 | M6.4 — Intelligent scheduling and continuous discovery | Completed with simulated clocks and provider tests |
 | M6.5 — Notifications and personalized briefings | Completed with local runtime and synthetic records |
 | M7.1 — Persistent agent memory | Completed with local encrypted storage |
+| M7.2 — Adaptive learning from feedback and corrections | Implemented with explicit approval and rollback |
 
 ## M0.5 verified results
 
@@ -319,3 +320,10 @@ This file records milestone status only; it does not define requirements for pen
 - Verified checkpoint `77e85d2`. Added encrypted working, episodic, semantic, and procedural records in the existing application vault. The memory panel supports scoped notes, explicit confirmation, retention settings, export, deletion, disable, and reset.
 - Specialist reviews recall local context by career, agent, task, and conversation. Conflicting choices and outdated references are withheld. Workflow capture is opt-in and saves typed local completion metadata. The existing knowledge base and answer bank remain authoritative and retain their approval controls.
 - All 225 backend regression tests passed with real LaTeX compilation enabled. The final focused run passed all eight memory and specialist tests, covering persistence, scope isolation, expiry, conflicts, withdrawn answers, deletion, reset, and protection against persistent instructions from untrusted listings. Frontend type checking, the production build, `npm audit`, and `pip check` passed. No dependencies were added.
+
+## M7.2 adaptive learning from feedback and corrections
+
+- Verified checkpoint `024f6b3`. Learning is off by default and uses encrypted storage for typed signals from shortlisting, dismissals, resume review and edits, answer corrections, outreach revisions, and explicit workflow feedback. It records action metadata and keeps resume, answer, and message wording in their existing stores.
+- The dashboard shows supporting and conflicting evidence by global, career, or task scope. Applying a recommendation requires an approval bound to the current evidence and version. The dashboard provides version history and rollback. Pausing learning stops new capture and application while retaining previously approved preferences.
+- Approved settings can change work-mode ranking, resume summary policy, screening-question review order, outreach wording, and pausing during local specialist workflows. Resume changes use the existing tailoring policy and require an active baseline. Existing qualification evidence, provider controls, and external-action authorizations remain authoritative. No dependencies were added.
+- All 228 backend tests passed with real LaTeX compilation enabled. Tests covered repeated and conflicting feedback, profile isolation, unauthorized access, stale approvals, rollback, and protection against instructions from untrusted job text. Frontend type checking, the production build, `npm audit`, and `pip check` passed.

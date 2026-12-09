@@ -16,6 +16,7 @@ from pydantic import Field, field_validator
 from fastapi import APIRouter, Depends
 
 from backend.gmail import ClientSettings, GMAIL, GmailAgent, MailRecord
+from backend.learning import Scope as LearningScope
 from backend.provider_http import read_json
 from backend.resume_templates import TemplateError, TemplateModel, VersionGuard
 
@@ -244,6 +245,11 @@ class Outreach:
                 intro = f"I'm following up on my earlier message about the {role} role at {employer}."
             closing = ("Would you be open to sharing the next step?" if command.channel == "linkedin" else
                        "I'd appreciate any guidance on next steps. Thank you for your time.")
+            learning = getattr(self.apps, "learning", None)
+            if learning:
+                _, application = self.apps._application(db, app_id)
+                if learning.effective("message_style", application.career_id, "communication") == "concise":
+                    closing = "Thank you for your time."
             parts = [greeting, intro]
             if fact:
                 if evidence["field"] in {"name", "technologies"}:
@@ -321,6 +327,12 @@ class Outreach:
             self._write(db, row["id"], version, amended)
             db.execute("""UPDATE outreach_messages SET version=?,status='draft',approval=NULL,updated=?
                        WHERE id=?""", (version, now().isoformat(), row["id"]))
+            _, application = self.apps._application(db, row["application_id"])
+        learning = getattr(self.apps, "learning", None)
+        before, after = len(message.body.strip()), len(amended.body.strip())
+        if learning and abs(before - after) >= max(12, before / 5):
+            learning.capture(LearningScope(career_id=application.career_id, task="communication", setting="message_style"),
+                             "concise" if after < before else "balanced", "message_edit", f"{identifier}:{version}")
         return self.detail(identifier)
 
     def discard(self, identifier, expected):

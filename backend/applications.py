@@ -15,6 +15,7 @@ from backend.application_answers import (
     manual_question, question_key, resolve_screening, resolve_standard,
 )
 from backend.cover_letters import CoverLetters
+from backend.learning import Scope as LearningScope
 from backend.job_matching import _COMMON_COUNTRIES, _countries, _country, evaluate, listing_requirements
 from backend.job_models import JobError, OpportunitySearch, safe_job_url
 from backend.resume_preparation import _career_for
@@ -304,14 +305,21 @@ class Applications:
         if len(set(answer.evidence_ids)) != len(answer.evidence_ids):
             raise TemplateError(422, "Select each evidence reference once.")
         content = AnswerVersion(**answer.model_dump(exclude={"expected_version"}))
+        corrected = False
         with self._db(write=True) as db:
             if identifier is None:
                 identifier, version = str(uuid4()), 1
                 db.execute("INSERT INTO answers VALUES (?, 1)", (identifier,))
             else:
                 head = self._answer_head(db, identifier, answer.expected_version)
+                previous = self._open(db, "answer", str(identifier), head["version"], head["data"], AnswerVersion)
+                corrected = previous.answer != content.answer
                 identifier, version = str(identifier), head["version"] + 1
             self._save_answer(db, identifier, version, content)
+        learning = getattr(self, "learning", None)
+        if learning and corrected:
+            learning.capture(LearningScope(career_id=content.scope.career_id, setting="answer_review", task="application"),
+                             "screening_first", "answer_correction", f"{identifier}:{version}")
         return self.answer_bank(identifier)[0]
 
     @staticmethod
@@ -536,6 +544,9 @@ class Applications:
                 ORDER BY CASE WHEN kind IN ('offer', 'rejected') THEN 0 WHEN kind = 'acknowledged' THEN 2 ELSE 1 END,
                          received DESC, id LIMIT 1""", (row["id"],)).fetchone()
         view = self._details(row, data, answers, privacy=True)
+        learning = getattr(self, "learning", None)
+        if learning and learning.effective("answer_review", data.career_id, "application") == "screening_first":
+            view["questions"].sort(key=lambda question: bool(question.get("standard")))
         view["recruitment"] = dict(recruitment) if recruitment else None
         if options:
             view["document_options"] = self._document_options(view["job_id"], data.career_id)

@@ -507,6 +507,17 @@ class TailoringStore:
                     CREATE TABLE IF NOT EXISTS cover_letters (
                         draft_id TEXT PRIMARY KEY REFERENCES drafts(id), version INTEGER NOT NULL
                     );
+                    CREATE TABLE IF NOT EXISTS learning_settings (
+                        singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision INTEGER NOT NULL, enabled INTEGER NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS learning_signals (
+                        id TEXT PRIMARY KEY, scope TEXT NOT NULL, setting TEXT NOT NULL, updated TEXT NOT NULL, data BLOB NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS learning_scope ON learning_signals(scope,setting,updated);
+                    CREATE TABLE IF NOT EXISTS learned_revisions (
+                        scope TEXT NOT NULL, setting TEXT NOT NULL, version INTEGER NOT NULL, created TEXT NOT NULL,
+                        data BLOB NOT NULL, PRIMARY KEY(scope, setting, version)
+                    );
                     CREATE TABLE IF NOT EXISTS cover_letter_versions (
                         draft_id TEXT NOT NULL REFERENCES cover_letters(draft_id), version INTEGER NOT NULL,
                         content BLOB NOT NULL, render_id TEXT, template_revision TEXT, pdf BLOB,
@@ -525,7 +536,8 @@ class TailoringStore:
     @staticmethod
     def _has_data(db) -> bool:
         return bool(db.execute("""SELECT EXISTS(SELECT 1 FROM careers) OR EXISTS(SELECT 1 FROM draft_versions)
-                                  OR EXISTS(SELECT 1 FROM tailoring_policies)""").fetchone()[0])
+                                  OR EXISTS(SELECT 1 FROM tailoring_policies)
+                                  OR EXISTS(SELECT 1 FROM learning_signals) OR EXISTS(SELECT 1 FROM learned_revisions)""").fetchone()[0])
 
     def _seal(self, db, purpose, identifier, version, model):
         return self.vault.encrypt(model.model_dump_json().encode(), encrypted_data_exists=lambda: self._has_data(db),

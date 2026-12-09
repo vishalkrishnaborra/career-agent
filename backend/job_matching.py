@@ -687,9 +687,14 @@ class JobMatching:
     def save_authorization(self, data: AuthorizationInput) -> None:
         self.profiles.save_work_authorization(WorkAuthorization.model_validate(data.model_dump()), _country, authorized=True)
 
-    def context(self, today: date, *, private: bool = True) -> MatchContext:
+    def apply_learned_preferences(self, preferences, career_id=None):
+        learning = getattr(self, "learning", None)
+        mode = learning.effective("work_mode", career_id, "ranking") if learning else None
+        return preferences.model_copy(update={"work_modes": [mode]}) if mode else preferences
+
+    def context(self, today: date, *, private: bool = True, career_id=None) -> MatchContext:
         profile = self.profiles.get_profile()
-        preferences = profile.preferences if profile else CareerPreferences()
+        preferences = self.apply_learned_preferences(profile.preferences if profile else CareerPreferences(), career_id)
         return MatchContext(
             preferences, self.settings(),
             self.knowledge.confirmed_match_evidence(profile) if profile else {},

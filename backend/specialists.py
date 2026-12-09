@@ -58,6 +58,7 @@ class SpecialistReport(ToolModel):
     memory: dict[Literal["working", "episodic", "semantic", "procedural"], NonNegativeInt] | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )
+    learned: str | None = Field(default=None, max_length=40, exclude_if=lambda value: value is None)
 
 
 class SpecialistSummary(ToolModel):

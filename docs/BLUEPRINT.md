@@ -149,6 +149,12 @@ The roadmap gives direction only; milestone-specific instructions and architect 
 - Scope recall by career, agent, task, and conversation. Review memory as advisory context. Keep approvals and authoritative profile, knowledge, and answer records under their existing controls.
 - Let the user inspect, edit, delete, export, disable, or reset memory. Opt-in capture uses typed metadata from completed local workflows. Private note text and source record contents stay out of agent recall and cloud prompts.
 
+### M7.2 adaptive learning
+
+- Record typed feedback from user actions and explicit choices. Keep recommendations scoped to a career and task where appropriate. Show repeated support, opposing evidence, and provenance.
+- Authorize changes against the reviewed evidence and current revision. Preserve rollback history and apply resume summary changes through the existing tailoring policy. Keep qualification, answer, and delivery approvals under their existing controls.
+- Use only supported local settings. Untrusted content and private document, answer, and message wording stay out of learning evidence.
+
 ## Operational limitations
 
 - BYOK does not remove provider quotas or availability limits.

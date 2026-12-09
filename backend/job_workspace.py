@@ -53,6 +53,7 @@ class NaturalSearch(JobModel):
 class BulkJobs(JobModel):
     ids: list[UUID] = Field(min_length=1, max_length=100)
     action: Literal["shortlisted", "dismissed", "new", "reevaluate"]
+    learning_career_id: UUID | None = None
 
     @field_validator("ids")
     @classmethod
@@ -97,9 +98,9 @@ class JobWorkspace:
     def search(self, criteria: OpportunitySearch, limit: int, offset: int, *,
                private: bool = True, cancelled: Event | None = None,
                discovery_window: tuple[float, float] | None = None,
-               minimum_fit: int | None = None, moment: datetime | None = None) -> OpportunityPage:
+               minimum_fit: int | None = None, moment: datetime | None = None, career_id: UUID | None = None) -> OpportunityPage:
         now = moment or datetime.now(UTC)
-        context = self.matching.context(now.date(), private=private)
+        context = self.matching.context(now.date(), private=private, career_id=career_id)
         eligibility = criteria.eligibility or ("eligible" if context.settings.eligible_only and not criteria.show_filtered else None)
         settings = context.settings
         hide_filtered = not criteria.show_filtered and criteria.view == "active" and any((

@@ -110,6 +110,7 @@ class WorkflowState(BaseModel):
     objective: WorkflowObjective
     context: list[Sample]
     pause_after_plan: bool
+    use_learned_pause: Literal[True] | None = Field(default=None, exclude_if=lambda value: value is None)
     status: Status = "running"
     stage: Stage = "planning"
     completed_stages: list[Stage] = Field(default_factory=list)
@@ -361,6 +362,10 @@ class WorkflowStore:
                 state = WorkflowState(
                     id=str(uuid4()), objective=workflow.objective, context=workflow.values,
                     pause_after_plan=workflow.pause_after_plan, model_provider=workflow.model_provider,
+                    use_learned_pause=True if "pause_after_plan" not in workflow.model_fields_set and not any((
+                        workflow.values, workflow.model_provider, workflow.preparation, workflow.application,
+                        workflow.resume, workflow.discovery, workflow.job_id,
+                    )) else None,
                     job_id=str(workflow.job_id) if workflow.job_id else None,
                     discovery=workflow.discovery,
                     resume=workflow.resume,

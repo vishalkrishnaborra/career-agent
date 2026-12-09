@@ -331,6 +331,14 @@ Choose a career and conversation scope for local specialist reviews. Recall chec
 
 Completed local workflow capture is off until enabled. Capture saves the workflow type, specialist roles, and applicable career scope. Temporary entries default to seven days and persistent entries to 180 days. Expired records are hidden from recall and removed on memory maintenance. Disabling memory stops capture, edits, and agent recall while owner export, deletion, and reset remain available. Keep exported JSON private.
 
+## Adaptive learning
+
+Open **Workflows → Adaptive learning** and enable feedback capture to start collecting signals. Review a preference at global, career, or task scope. Supported settings are job work mode, resume summary, application review order, outreach message style, and specialist review pause. You can record an explicit choice or review patterns from your actions. One observed action is tentative. A repeated pattern or an explicit choice can be reviewed for approval. Conflicting signals require acknowledgment.
+
+Learning shows the reviewed evidence and version history. Apply changes explicitly, or restore the previous revision. Pausing learning stops capture and new approvals. Previously approved preferences stay active until rolled back. Resume summary learning needs an existing tailoring policy and uses its version history and validation. Use the career link in **Adaptive learning** to scope job ranking and shortlist feedback to that profile.
+
+The evidence records typed signals. Job feedback uses the listing's recorded work mode. Resume feedback uses summary visibility and review decisions. Application and communication feedback records that a correction or style change occurred. Drafts, answer values, and message content remain in their original stores. Learning cannot add professional qualifications or authorize sending, submission, or cloud generation.
+
 ## Workflows
 
 Open **Workflows** with your local profile token. Select **Career review** to run all six specialists, or select a single specialist. Review the action preview when prompted, then approve and resume. Expand each specialist's report to see tool results and deferred actions. **Sum** and **Maximum** are available as local sample workflows.

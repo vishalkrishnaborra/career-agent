@@ -85,6 +85,7 @@ class WorkflowEngine:
         self.preparation = Preparation(tailoring) if tailoring is not None else None
         self.applications = Applications(tailoring, self.preparation.letters) if self.preparation is not None else None
         self.memory = None
+        self.learning = None
         self._tasks: dict[str, asyncio.Task[None]] = {}
 
         graph = StateGraph(_GraphState, context_schema=_Run)
@@ -151,6 +152,12 @@ class WorkflowEngine:
 
     async def _plan(self, data: _GraphState, runtime: Runtime[_Run]) -> _GraphState:
         state = WorkflowState.model_validate(data["workflow"])
+        if self.learning and state.use_learned_pause:
+            try:
+                pause = await asyncio.to_thread(self.learning.effective, "workflow_pause", state.memory_career_id, "specialist_review")
+                state.pause_after_plan = pause == "pause"
+            except Exception:
+                logging.getLogger(__name__).warning("Approved workflow preference is unavailable.")
         delegates = select_specialists(state.objective)
         if state.discovery is not None:
             if self._workspace is None:
@@ -383,6 +390,15 @@ class WorkflowEngine:
                         report.memory = counts
                 except Exception:
                     logging.getLogger(__name__).warning("Local memory context is unavailable.")
+            if self.learning and not state.model_provider:
+                context = {"job_discovery": ("work_mode", "ranking"), "job_evaluation": ("work_mode", "ranking"),
+                           "resume_tailoring": ("resume_summary", "resume_tailoring"), "application": ("answer_review", "application"),
+                           "communication": ("message_style", "communication"), "career_intelligence": ("workflow_pause", "specialist_review")}[agent]
+                try:
+                    self.store.authorize(state.id, owner)
+                    report.learned = await asyncio.to_thread(self.learning.effective, context[0], state.memory_career_id, context[1])
+                except Exception:
+                    logging.getLogger(__name__).warning("Approved learning context is unavailable.")
             state.specialist_reports.append(report)
             self._checkpoint(state, owner)
         self._advance(state, "validation")

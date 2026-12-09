@@ -51,6 +51,7 @@ export default function OpportunitiesPanel<T>({
   const [natural, setNatural] = useState("");
   const [page, setPage] = useState<Page>({ items: [], total: 0 });
   const [offset, setOffset] = useState(0);
+  const [learningCareer, setLearningCareer] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [checked, setChecked] = useState<string[]>([]);
   const [detail, setDetail] = useState<Detail<T> | null>(null);
@@ -63,6 +64,17 @@ export default function OpportunitiesPanel<T>({
   const startKey = useRef<{ scope: string; id: string } | null>(null);
   const status = run?.status;
   const runId = run?.id;
+
+  useEffect(() => {
+    const savedCareer = sessionStorage.getItem("friday:ranking-career");
+    if (savedCareer) setLearningCareer(savedCareer);
+    const choose = (event: Event) => {
+      const career = (event as CustomEvent<string>).detail;
+      if (typeof career === "string") { setLearningCareer(career); setOffset(0); }
+    };
+    window.addEventListener("friday:ranking-career", choose);
+    return () => window.removeEventListener("friday:ranking-career", choose);
+  }, []);
 
   useEffect(() => {
     let current = true;
@@ -82,12 +94,12 @@ export default function OpportunitiesPanel<T>({
     let current = true;
     setLoading(true);
     setChecked([]);
-    request<Page>(`/opportunities/search?limit=${PAGE}&offset=${offset}`, "POST", search)
+    request<Page>(`/opportunities/search?limit=${PAGE}&offset=${offset}${learningCareer ? "&career_id=" + encodeURIComponent(learningCareer) : ""}`, "POST", search)
       .then((result) => { if (current) setPage(result); })
       .catch((error: Error) => { if (current) setMessage(error.message); })
       .finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
-  }, [search, offset, refresh, revision, request]);
+  }, [search, offset, refresh, revision, request, learningCareer]);
 
   useEffect(() => {
     if (!imported) return;
@@ -156,7 +168,7 @@ export default function OpportunitiesPanel<T>({
   }
 
   async function bulk(action: string, ids = checked) {
-    const result = await request<{ processed: number }>("/opportunities/bulk", "POST", { ids, action });
+    const result = await request<{ processed: number }>("/opportunities/bulk", "POST", { ids, action, learning_career_id: learningCareer || null });
     setChecked([]); setOffset(0); setRefresh((value) => value + 1);
     if (action === "reevaluate" && detail && ids.includes(detail.match.job_id)) {
       setDetail(await request<Detail<T>>(`/opportunities/${detail.match.job_id}`));
@@ -319,6 +331,8 @@ export default function OpportunitiesPanel<T>({
           detail: page.items.filter((item) => checked.includes(item.id)),
         }))}>Prepare selected jobs</a>}
     </div>
+    {learningCareer && <p>Ranking and feedback use the selected career scope. <button type="button" className="underline"
+      onClick={() => { sessionStorage.removeItem("friday:ranking-career"); setLearningCareer(""); setOffset(0); }}>Use global preferences</button></p>}
     <p role="status">{loading ? "Loading opportunities…" : `${page.total} ${page.total === 1 ? "opportunity" : "opportunities"}`}</p>
     <ul className="divide-y" aria-busy={loading}>
       {page.items.map((item) => <li key={item.id} className="flex items-start gap-3 py-2">

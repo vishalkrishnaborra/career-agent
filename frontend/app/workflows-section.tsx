@@ -2,6 +2,7 @@
 
 import SchedulerPanel from "./scheduler-panel";
 import MemoryPanel from "./memory-panel";
+import LearningPanel from "./learning-panel";
 
 import { useEffect, useRef, useState } from "react";
 import ExecutionControls from "./execution-controls";
@@ -90,6 +91,7 @@ type ToolResult =
   | { kind: "recruitment_summary"; pending: number; matched: number; outreach_drafts?: number; follow_ups_due?: number; calendar_records?: number; unread_notifications?: number };
 type Report = {
   memory?: Record<string, number>;
+  learned?: string;
   agent: Agent;
   deferred: keyof typeof deferredLabels | null;
   tools: { tool: keyof typeof toolLabels; status: keyof typeof toolStatuses; result: ToolResult | null }[];
@@ -206,6 +208,7 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [objective, setObjective] = useState<Workflow["objective"]>("career_review");
   const [pauseAfterPlan, setPauseAfterPlan] = useState(true);
+  const [useLearnedPause, setUseLearnedPause] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [control, setControl] = useState<Controls | null>(null);
@@ -352,6 +355,7 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
         <div className="mt-4 space-y-5">
           <SchedulerPanel backendUrl={backendUrl} token={token} />
           <MemoryPanel backendUrl={backendUrl} token={token} context={memoryScope} onScope={setMemoryScope} />
+          <LearningPanel backendUrl={backendUrl} token={token} />
           <form className="space-y-3 border-b pb-4" onSubmit={(event) => { event.preventDefault(); void run(submitPreparation); }}>
             <label className="profile-field block max-w-xl">Preparation command
               <input className="profile-input mt-1 w-full rounded-lg border p-2" value={command} maxLength={200}
@@ -385,7 +389,8 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
           <form className="space-y-3" onSubmit={(event) => {
             event.preventDefault();
             const body = {
-              objective, ...(sampleObjective ? { values: sample } : {}), pause_after_plan: pauseAfterPlan,
+              objective, ...(sampleObjective ? { values: sample } : {}),
+              ...(!useLearnedPause || sampleObjective ? { pause_after_plan: pauseAfterPlan } : {}),
               ...(!sampleObjective && (memoryScope.career_id || memoryScope.thread_id) ? {
                 memory_career_id: memoryScope.career_id, memory_thread_id: memoryScope.thread_id,
               } : {}),
@@ -422,9 +427,13 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
               </label>
             )}
             <label className="profile-check">
-              <input checked={pauseAfterPlan} className="profile-checkbox" disabled={busy} onChange={(event) => setPauseAfterPlan(event.target.checked)} type="checkbox" />
+              <input checked={pauseAfterPlan} className="profile-checkbox" disabled={busy || (useLearnedPause && !sampleObjective)} onChange={(event) => setPauseAfterPlan(event.target.checked)} type="checkbox" />
               Pause after planning
             </label>
+            {!sampleObjective && <label className="profile-check">
+              <input checked={useLearnedPause} className="profile-checkbox" disabled={busy}
+                onChange={(event) => setUseLearnedPause(event.target.checked)} type="checkbox" /> Use approved pause preference
+            </label>}
             <button className="profile-save rounded-lg border px-4 py-2" disabled={busy || running || control?.emergency_stop} type="submit">Start workflow</button>
           </form>
           {selected && (
@@ -490,6 +499,7 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
                       {report.memory && <p className="supporting-text">
                         {Object.entries(report.memory).map(([kind, count]) => `${count} ${kind}`).join(" · ")} memory entries in scope
                       </p>}
+                      {report.learned && <p className="supporting-text">Approved learned preference · {report.learned.replaceAll("_", " ")}</p>}
                       <ul className="mt-2 space-y-2">
                         {report.tools.map((tool) => (
                           <li key={tool.tool}>

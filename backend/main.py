@@ -43,6 +43,7 @@ from backend.jobs import JobDiscovery, JobStore
 from backend.gmail import GmailAgent, gmail_router
 from backend.interviews import Interviews, calendar_router
 from backend.memory import Memory, memory_router
+from backend.learning import Learning, Scope as LearningScope, learning_router
 from backend.briefings import Briefings, briefing_router
 from backend.scheduler import Scheduler, scheduler_router
 from backend.scheduled_tasks import alert_titles, handlers as scheduled_handlers
@@ -193,6 +194,11 @@ def create_app(
     preparation_service = workflows.preparation
     applications = workflows.applications
     memory = Memory(applications, workflows.store.policy)
+    learning = Learning(tailoring, workflows.store.policy)
+    matching.learning = learning
+    workflows.learning = learning
+    applications.learning = learning
+    app.state.learning = learning
     workflows.memory = memory
     app.state.memory = memory
     browsers = BrowserSessions(applications, workflows.store)
@@ -242,6 +248,7 @@ def create_app(
 
     app.include_router(template_router(templates, authorize_sensitive_operation))
     app.include_router(memory_router(memory, authorize_sensitive_operation))
+    app.include_router(learning_router(learning, authorize_sensitive_operation))
     communications = GmailAgent(applications, stopped=lambda: workflows.store.policy()[1])
     outreach = Outreach(communications, workflows.store.policy)
     interviews = Interviews(applications, workflows.store.policy, communications, outreach.sender)
@@ -280,7 +287,7 @@ def create_app(
     async def prevent_private_response_caching(request: Request, call_next):
         response = await call_next(request)
         if request.url.path.startswith(("/api/onboarding/", "/api/ai/", "/api/workflows", "/api/jobs", "/api/templates",
-                                        "/api/tailoring", "/api/applications", "/api/communications", "/api/scheduler", "/api/briefings", "/api/memory")):
+                                        "/api/tailoring", "/api/applications", "/api/communications", "/api/scheduler", "/api/briefings", "/api/memory", "/api/learning")):
             response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -288,6 +295,8 @@ def create_app(
     async def validation_error_handler(
         request: Request, error: RequestValidationError
     ) -> JSONResponse:
+        if request.url.path.startswith("/api/learning"):
+            return JSONResponse(status_code=422, content={"detail": "Check the learning scope, choice and confirmation."})
         if request.url.path.startswith("/api/memory"):
             return JSONResponse(status_code=422, content={"detail": "Check the memory scope, fields and confirmation."})
         if request.url.path.startswith("/api/scheduler"):
@@ -437,7 +446,13 @@ def create_app(
 
     @preparation.post("/policies/{scope}/feedback")
     async def propose_tailoring_policy(scope: PolicyScope, request: Request):
-        return await run_in_threadpool(tailoring.policies.propose, scope, await _body(request, PolicyFeedback, label="policy feedback"))
+        command = await _body(request, PolicyFeedback, label="policy feedback")
+        result = await run_in_threadpool(tailoring.policies.propose, scope, command)
+        if command.action in {"omit_summary", "keep_summary"}:
+            await run_in_threadpool(learning.capture, LearningScope(career_id=None if scope == "global" else scope,
+                                    setting="resume_summary", task="resume_tailoring"),
+                                    command.action.split("_", 1)[0], "explicit", "policy-summary-feedback")
+        return result
 
     @preparation.post("/careers", status_code=201)
     async def create_career(request: Request):
@@ -460,7 +475,9 @@ def create_app(
 
     @preparation.put("/drafts/{draft_id}")
     async def edit_resume_draft(draft_id: UUID, request: Request):
-        return await run_in_threadpool(tailoring.edit, draft_id, await _body(request, EditDraft))
+        result = await run_in_threadpool(tailoring.edit, draft_id, await _body(request, EditDraft))
+        await run_in_threadpool(learning.resume_signal, draft_id, result["version"], "resume_edit")
+        return result
 
     @preparation.post("/drafts/{draft_id}/regenerate")
     async def regenerate_resume(draft_id: UUID, request: Request):
@@ -488,11 +505,19 @@ def create_app(
 
     @preparation.post("/drafts/{draft_id}/render/approve")
     async def approve_render(draft_id: UUID, request: Request):
-        return await run_in_threadpool(tailoring.approve_render, draft_id, await _body(request, RenderScope))
+        command = await _body(request, RenderScope)
+        result = await run_in_threadpool(tailoring.approve_render, draft_id, command)
+        await run_in_threadpool(learning.resume_signal, draft_id, command.expected_version, "resume_approval")
+        return result
 
     @preparation.post("/render-review")
     async def review_rendered_resumes(request: Request):
-        return await run_in_threadpool(tailoring.review_renders, await _body(request, RenderReview))
+        command = await _body(request, RenderReview)
+        result = await run_in_threadpool(tailoring.review_renders, command)
+        for draft in command.drafts:
+            await run_in_threadpool(learning.resume_signal, draft.draft_id, draft.version,
+                                    "resume_approval" if command.decision == "approve" else "resume_rejection")
+        return result
 
     @preparation.get("/drafts/{draft_id}/comparison-pdf")
     def resume_comparison_pdf(draft_id: UUID, version: int = Query(ge=1, le=2_000_000_000), original: bool = False):
@@ -551,7 +576,12 @@ def create_app(
 
     @preparation.post("/review")
     async def review_resumes(request: Request):
-        return await run_in_threadpool(tailoring.review, await _body(request, ReviewRequest))
+        command = await _body(request, ReviewRequest)
+        result = await run_in_threadpool(tailoring.review, command)
+        for row in result:
+            await run_in_threadpool(learning.resume_signal, row["id"], row["version"],
+                                    "resume_approval" if command.decision == "approve" else "resume_rejection")
+        return result
 
     @preparation.get("/drafts/{draft_id}/rewrite-input")
     def review_rewrite_input(
@@ -1061,7 +1091,14 @@ def create_app(
     async def start_workflow(payload: WorkflowStart) -> WorkflowState:
         if payload.memory_career_id and not applications._career(payload.memory_career_id):
             raise TemplateError(404, "Career profile not found.")
-        return workflows.start(payload)
+        local_specialist = not any((payload.values, payload.model_provider, payload.resume, payload.preparation,
+                                   payload.application, payload.discovery, payload.job_id))
+        explicit_pause = "pause_after_plan" in payload.model_fields_set
+        state = workflows.start(payload)
+        if local_specialist and explicit_pause:
+            scope = LearningScope(career_id=payload.memory_career_id, setting="workflow_pause", task="specialist_review")
+            await run_in_threadpool(learning.capture, scope, "pause" if payload.pause_after_plan else "continue", "workflow_choice", state.id)
+        return state
 
     @workflow.get("/{workflow_id}")
     async def inspect_workflow(workflow_id: UUID) -> WorkflowState:
@@ -1090,9 +1127,11 @@ def create_app(
     @job_api.post("/opportunities/search")
     def search_opportunities(
         search: OpportunitySearch, limit: int = Query(default=20, ge=1, le=50),
-        offset: int = Query(default=0, ge=0, le=20_000),
+        offset: int = Query(default=0, ge=0, le=20_000), career_id: UUID | None = None,
     ) -> OpportunityPage:
-        return workspace.search(search, limit, offset)
+        if career_id and not applications._career(career_id):
+            raise TemplateError(404, "Career profile not found.")
+        return workspace.search(search, limit, offset, career_id=career_id)
 
     @job_api.post("/opportunities/interpret")
     def parse_discovery_request(request: NaturalSearch) -> OpportunitySearch:
@@ -1122,7 +1161,22 @@ def create_app(
 
     @job_api.post("/opportunities/bulk")
     def bulk_opportunities(command: BulkJobs) -> dict[str, int]:
-        return {"processed": workspace.bulk(command)}
+        if command.learning_career_id and not applications._career(command.learning_career_id):
+            raise TemplateError(404, "Career profile not found.")
+        result = workspace.bulk(command)
+        if command.action == "new" or command.action in {"shortlisted", "dismissed"} and learning.settings()["enabled"]:
+            scope = LearningScope(career_id=command.learning_career_id, setting="work_mode", task="ranking")
+            for identifier in command.ids:
+                try:
+                    job = jobs.get(str(identifier))
+                except JobError:
+                    continue
+                if command.action == "new":
+                    learning.withdraw_job(scope, job.id)
+                elif job.details.workplace_type:
+                    learning.capture(scope, job.details.workplace_type, "shortlist" if command.action == "shortlisted" else "dismissal",
+                                     job.id, positive=command.action == "shortlisted")
+        return {"processed": result}
 
     @job_api.get("/opportunities/{job_id}")
     def opportunity_details(job_id: UUID) -> OpportunityDetail:
