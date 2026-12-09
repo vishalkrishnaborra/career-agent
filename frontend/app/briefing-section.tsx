@@ -12,6 +12,7 @@ type Summary = { start: string; end: string; snapshot_at: string; discovered: nu
   upcoming_by_kind?: Record<string, number>;
   analytics?: { metrics: { submitted: number; responded: number; interviewed: number; pending: number };
     recommendations: { text: string; evidence: string; link: string }[] };
+  guidance?: { profiles_reviewed: number; profiles_with_priority_gaps: number };
   recommendations: { text: string; link: string }[] };
 type Notice = { id: string; kind: string; priority: number; title: string; created: string; read: boolean; link: string | null;
   detail: Partial<Summary> & { score?: number; due?: string; outcome?: string; received?: string; count?: number } };
@@ -49,6 +50,7 @@ function Report({ report }: { report: Partial<Summary> }) {
       {report.analytics.recommendations.map((item) => <p key={item.text}>{item.text} {item.evidence}</p>)}
       <a className="underline" href="#workflows">Open Workflows to review outcome analytics</a>
     </div>}
+    {report.guidance && <p>{report.guidance.profiles_with_priority_gaps} of {report.guidance.profiles_reviewed} reviewed profiles have recurring skill gaps. <a className="underline" href="#workflows">Open Workflows to review career guidance</a></p>}
     {report.recommendations?.map((item) => <p key={item.text}><a className="underline" href={item.link}>{item.text}</a></p>)}
   </div>;
 }

@@ -23,6 +23,7 @@ from backend.resume_tailoring import RewriteResult, TailoringStore
 from backend.resume_preparation import Preparation, PreparationProgress
 from backend.applications import Applications
 from backend.application_analytics import AnalyticsQuery
+from backend.career_guidance import GuidanceQuery
 from backend.resume_templates import TemplateError
 from backend.routing import ModelRouter, RoutePermit, RoutingPaused
 from backend.specialist_tools import ToolRegistry
@@ -88,6 +89,7 @@ class WorkflowEngine:
         self.memory = None
         self.learning = None
         self.analytics = None
+        self.guidance = None
         self._tasks: dict[str, asyncio.Task[None]] = {}
 
         graph = StateGraph(_GraphState, context_schema=_Run)
@@ -412,6 +414,14 @@ class WorkflowEngine:
                                        for key in ("submitted", "responded", "interviewed", "offered", "pending")}
                 except Exception:
                     logging.getLogger(__name__).warning("Local outcome analytics are unavailable.")
+            if agent == "career_intelligence" and self.guidance and state.memory_career_id and not state.model_provider:
+                try:
+                    self.store.authorize(state.id, owner)
+                    result = await asyncio.to_thread(
+                        self.guidance.report, GuidanceQuery(career_id=state.memory_career_id), detailed=False)
+                    report.guidance = {key: result[key] for key in ("sample", "with_skills", "priority_gaps", "adjacent_roles")}
+                except Exception:
+                    logging.getLogger(__name__).warning("Local career guidance is unavailable.")
             state.specialist_reports.append(report)
             self._checkpoint(state, owner)
         self._advance(state, "validation")

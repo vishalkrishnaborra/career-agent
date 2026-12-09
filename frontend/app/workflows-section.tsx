@@ -4,6 +4,7 @@ import SchedulerPanel from "./scheduler-panel";
 import MemoryPanel from "./memory-panel";
 import LearningPanel from "./learning-panel";
 import AnalyticsPanel from "./analytics-panel";
+import CareerGuidancePanel from "./career-guidance-panel";
 
 import { useEffect, useRef, useState } from "react";
 import ExecutionControls from "./execution-controls";
@@ -94,6 +95,7 @@ type Report = {
   memory?: Record<string, number>;
   learned?: string;
   outcomes?: { submitted: number; responded: number; interviewed: number; offered: number; pending: number };
+  guidance?: { sample: number; with_skills: number; priority_gaps: number; adjacent_roles: number };
   agent: Agent;
   deferred: keyof typeof deferredLabels | null;
   tools: { tool: keyof typeof toolLabels; status: keyof typeof toolStatuses; result: ToolResult | null }[];
@@ -359,6 +361,7 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
           <MemoryPanel backendUrl={backendUrl} token={token} context={memoryScope} onScope={setMemoryScope} />
           <LearningPanel backendUrl={backendUrl} token={token} />
           <AnalyticsPanel backendUrl={backendUrl} token={token} />
+          <CareerGuidancePanel backendUrl={backendUrl} token={token} />
           <form className="space-y-3 border-b pb-4" onSubmit={(event) => { event.preventDefault(); void run(submitPreparation); }}>
             <label className="profile-field block max-w-xl">Preparation command
               <input className="profile-input mt-1 w-full rounded-lg border p-2" value={command} maxLength={200}
@@ -504,6 +507,7 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
                       </p>}
                       {report.learned && <p className="supporting-text">Approved learned preference · {report.learned.replaceAll("_", " ")}</p>}
                       {report.outcomes && <p className="supporting-text">90-day submission cohort · {report.outcomes.submitted} submitted · {report.outcomes.responded} with a response · {report.outcomes.interviewed} with an interview invitation · {report.outcomes.offered} with an offer · {report.outcomes.pending} pending. <a className="underline" href="#analytics">View outcome analytics</a></p>}
+                      {report.guidance && <p className="supporting-text">{report.guidance.sample} relevant listings · {report.guidance.with_skills} with skill requirements · {report.guidance.priority_gaps} priority gaps · {report.guidance.adjacent_roles} adjacent roles. <a className="underline" href="#career-guidance">Review career guidance</a></p>}
                       <ul className="mt-2 space-y-2">
                         {report.tools.map((tool) => (
                           <li key={tool.tool}>

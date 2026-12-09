@@ -90,6 +90,7 @@ from backend.application_batches import ApplicationBatches, BatchApproval, Batch
 from backend.live_applications import LiveApplications, LiveReview, LiveSubmit
 from backend.applications import ApplicationDocuments, ApplicationRun, ApplicationScope, ApplicationStart, ApplicationUpdate, QuestionEdit
 from backend.application_analytics import OutcomeAnalytics, analytics_router
+from backend.career_guidance import CareerGuidance, guidance_router
 from backend.resume_preparation import PreparationCommand
 from backend.tailoring_policy import PolicyFeedback, PolicyRestore, PolicySave, PolicyScope
 
@@ -195,8 +196,11 @@ def create_app(
     preparation_service = workflows.preparation
     applications = workflows.applications
     analytics = OutcomeAnalytics(applications)
+    guidance = CareerGuidance(applications, analytics)
     workflows.analytics = analytics
+    workflows.guidance = guidance
     app.state.analytics = analytics
+    app.state.guidance = guidance
     memory = Memory(applications, workflows.store.policy)
     learning = Learning(tailoring, workflows.store.policy)
     matching.learning = learning
@@ -254,12 +258,13 @@ def create_app(
     app.include_router(memory_router(memory, authorize_sensitive_operation))
     app.include_router(learning_router(learning, authorize_sensitive_operation))
     app.include_router(analytics_router(analytics, authorize_sensitive_operation))
+    app.include_router(guidance_router(guidance, authorize_sensitive_operation))
     communications = GmailAgent(applications, stopped=lambda: workflows.store.policy()[1])
     outreach = Outreach(communications, workflows.store.policy)
     interviews = Interviews(applications, workflows.store.policy, communications, outreach.sender)
     background = scheduled_handlers(discovery, workspace, communications, interviews, outreach, preparation_service)
     scheduler = Scheduler(profiles.data_dir, workflows.store.policy, background)
-    briefings = Briefings(scheduler, applications, workflows.store, background["alerts"], analytics=analytics)
+    briefings = Briefings(scheduler, applications, workflows.store, background["alerts"], analytics=analytics, guidance=guidance)
     background["alerts"] = briefings.refresh
 
     def communication_summary():
@@ -292,7 +297,8 @@ def create_app(
     async def prevent_private_response_caching(request: Request, call_next):
         response = await call_next(request)
         if request.url.path.startswith(("/api/onboarding/", "/api/ai/", "/api/workflows", "/api/jobs", "/api/templates",
-                                        "/api/tailoring", "/api/applications", "/api/communications", "/api/scheduler", "/api/briefings", "/api/memory", "/api/learning", "/api/analytics")):
+                                        "/api/tailoring", "/api/applications", "/api/communications", "/api/scheduler", "/api/briefings",
+                                        "/api/memory", "/api/learning", "/api/analytics", "/api/career-guidance")):
             response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -300,6 +306,8 @@ def create_app(
     async def validation_error_handler(
         request: Request, error: RequestValidationError
     ) -> JSONResponse:
+        if request.url.path.startswith("/api/career-guidance"):
+            return JSONResponse(status_code=422, content={"detail": "Check the guidance filters, goal or confirmation."})
         if request.url.path.startswith("/api/analytics"):
             return JSONResponse(status_code=422, content={"detail": "Check the date range and analytics filters."})
         if request.url.path.startswith("/api/learning"):

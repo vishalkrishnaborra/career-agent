@@ -88,10 +88,11 @@ def periods(at, prefs, zone):
 
 
 class Briefings:
-    def __init__(self, scheduler, applications, supervisor, collect_alerts, *, analytics=None):
+    def __init__(self, scheduler, applications, supervisor, collect_alerts, *, analytics=None, guidance=None):
         self.scheduler, self.apps, self.supervisor, self.collect_alerts = scheduler, applications, supervisor, collect_alerts
         self.workspace = applications.workspace
         self.analytics = analytics
+        self.guidance = guidance
 
     @staticmethod
     def _preferences(db):
@@ -240,6 +241,8 @@ class Briefings:
             if kind == "weekly" and self.analytics:
                 report["analytics"] = self.analytics.summary(
                     datetime.fromtimestamp(start, UTC), datetime.fromtimestamp(end, UTC), datetime.fromtimestamp(at, UTC))
+            if kind == "weekly" and self.guidance:
+                report["guidance"] = self.guidance.weekly(datetime.fromtimestamp(at, UTC))
             records.append((kind, key, 1, None, report))
         guard()
         with self.scheduler._db(write=True) as db:

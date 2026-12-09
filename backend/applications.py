@@ -124,6 +124,10 @@ class Applications:
                         application_id TEXT PRIMARY KEY REFERENCES applications(id),
                         first_prepared TEXT NOT NULL
                     );
+                    CREATE TABLE IF NOT EXISTS career_learning_goals (
+                        id TEXT PRIMARY KEY, career_id TEXT NOT NULL, version INTEGER NOT NULL, data BLOB NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS career_learning_goals_scope ON career_learning_goals(career_id);
                     CREATE TABLE IF NOT EXISTS gmail_connection (
                         singleton INTEGER PRIMARY KEY CHECK(singleton = 1), data BLOB NOT NULL
                     );
@@ -194,7 +198,7 @@ class Applications:
     @staticmethod
     def _has_data(db):
         return bool(db.execute("""SELECT EXISTS(SELECT 1 FROM applications) OR EXISTS(SELECT 1 FROM answer_versions)
-            OR EXISTS(SELECT 1 FROM agent_memory)
+            OR EXISTS(SELECT 1 FROM agent_memory) OR EXISTS(SELECT 1 FROM career_learning_goals)
             OR EXISTS(SELECT 1 FROM gmail_connection) OR EXISTS(SELECT 1 FROM gmail_send_connection)
             OR EXISTS(SELECT 1 FROM calendar_connection) OR EXISTS(SELECT 1 FROM interviews)
             OR EXISTS(SELECT 1 FROM outreach_versions) OR EXISTS(SELECT 1 FROM recruitment_mail WHERE data IS NOT NULL)""").fetchone()[0])

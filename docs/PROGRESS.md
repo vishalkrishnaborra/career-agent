@@ -41,6 +41,7 @@
 | M7.1 — Persistent agent memory | Completed with local encrypted storage |
 | M7.2 — Adaptive learning from feedback and corrections | Implemented with explicit approval and rollback |
 | M7.3 — Application outcome analytics | Implemented with local reporting and evidence review |
+| M7.4 — Skill-gap analysis and career recommendations | Implemented with local evidence and learning goals |
 
 ## M0.5 verified results
 
@@ -335,3 +336,9 @@ This file records milestone status only; it does not define requirements for pen
 - Preserved first shortlist and preparation activity in the existing databases. Deduplicated canonical listings and repeated recruitment events. Recorded encrypted dispatch context for exact resume and policy associations. Reports surface unavailable associations and distinguish pending records from rejections.
 - Added local Career Intelligence and weekly briefing summaries. Recommendations use evidence and minimum sample rules. The dashboard links to Adaptive learning for explicit user decisions. Analytics uses no model or external API and adds no dependencies.
 - All 230 backend regression tests passed with real LaTeX compilation enabled. Tests covered cohort arithmetic and timing, repeated recruitment messages, unknown outcomes, profile scope, authenticated access, small samples, weekly reporting, and exact document attribution on a controlled submission portal. Frontend type checking, the production build, `npm audit`, and `pip check` passed.
+
+## M7.4 skill-gap analysis and career recommendations
+
+- Verified checkpoint `160ec01`. Added a protected, profile-scoped dashboard report using recent discovered listings, matching rules, confirmed professional evidence, and existing adaptive work-mode preferences. It shows observed demand, coverage, priority roadmaps and practice projects, repeated credential mentions, and adjacent roles with confirmed transferable capabilities.
+- Added resume evidence review with exact-version submission outcomes, encrypted learning goals with milestone tracking, and separate confirmation for acquired skills. Shared Knowledge Base references stay authoritative. Added a scoped local Career Intelligence summary and weekly aggregate guidance. No dependencies or provider calls were added.
+- All 232 backend regression tests passed with real LaTeX compilation enabled. Focused tests covered source relevance, exact evidence and resume outcome references, profile isolation, incomplete samples, goal confirmation, encryption, and evidence revocation. Frontend type checking, the production build, `npm audit`, and `pip check` passed.

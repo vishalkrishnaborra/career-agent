@@ -349,6 +349,18 @@ Source uses the earliest automated observation when available, otherwise the man
 
 The Career Intelligence Agent shows a local 90-day submission summary, and the weekly career report includes its own dated cohort. Comparisons with small samples remain descriptive. Interview recommendations require at least ten submissions with 30 days of observation in each eligible group and a clear statistical separation from peers. Missing replies, role differences, and other factors can explain observed associations. Review outcome evidence in Adaptive learning before recording a preference you want to approve.
 
+## Skill gaps and career recommendations
+
+Open **Workflows → Skill gaps and career recommendations**, then choose a career profile and analyze its saved target roles. An explicit role filter replaces the saved roles for the report. Optional location and industry filters use recorded locations and employer directory entries.
+
+Reports use up to 1,000 recent, non-expired listings with active automated discovery observations within the last 90 days. They count explicit required and preferred skills once per listing. The counts describe this sample. The report distinguishes a missing record, a record requiring evidence review, a confirmed entry, and a capability demonstrated through a confirmed project or independent experience. The underlying professional evidence is shared across career profiles. Goals and target-role analysis are scoped by profile.
+
+Learning and project roadmaps need a repeated skill and at least three relevant listings with readable skill requirements. Adjacent roles need recurring overlap in multiple listings. Credential suggestions come from explicit listing mentions and prompt you to verify the issuer, requirements, fees, and availability. Resume review flags evidenced capabilities absent from visible editable slots in relevant drafts and shows exact-version outcomes where recorded. Those outcomes provide context for review.
+
+Track a suggested roadmap or create a goal, then update completed milestones. Completing milestones queues the qualification for a separate review. Use a matching confirmed Knowledge Base entry, or explicitly attest that you acquired a new skill to add it without a proficiency level. Existing unconfirmed entries and credentials require Knowledge Base review. Revoked or removed evidence makes a linked goal eligible for review again.
+
+The local Career Intelligence Agent summarizes the selected career scope. Weekly briefings show aggregate skill-gap coverage for up to ten configured profiles with target roles. Guidance stays local and uses no model calls.
+
 ## Workflows
 
 Open **Workflows** with your local profile token. Select **Career review** to run all six specialists, or select a single specialist. Review the action preview when prompted, then approve and resume. Expand each specialist's report to see tool results and deferred actions. **Sum** and **Maximum** are available as local sample workflows.

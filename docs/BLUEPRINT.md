@@ -161,6 +161,12 @@ The roadmap gives direction only; milestone-specific instructions and architect 
 - Compare profiles, roles, locations, industries, employers, and source types. Associate document versions and tailoring policy with a confirmed submission only when recorded at dispatch. Keep exact context in the existing encrypted application store.
 - Show the funnel, weekly trends, and evidence for recommendations in the dashboard. Summarize aggregate outcomes in local Career Intelligence reviews and weekly briefings. Use outcome evidence to inform user-reviewed adaptive learning decisions. Preserve explicit preference approval and keep analytics out of cloud prompts.
 
+### M7.4 skill-gap analysis and career recommendations
+
+- Compare explicit skill requirements from recent, deduplicated discovery records with confirmed knowledge. Give role, location, and industry context. Distinguish an absent record, an unconfirmed record, a confirmed qualification, and demonstrated use. Show coverage and minimum sample rules.
+- Recommend practice projects and adjacent roles where observed demand and verified transferable capabilities support them. Treat certification mentions as leads to verify. Use confirmed evidence and exact-version outcome associations to guide resume review.
+- Track career-scoped learning goals in encrypted local storage. Check linked evidence on review. Require explicit confirmation before adding a skill to the authoritative Knowledge Base. Report local aggregate findings through Career Intelligence and weekly briefings.
+
 ## Operational limitations
 
 - BYOK does not remove provider quotas or availability limits.
