@@ -33,6 +33,9 @@ export type Approval = {
     resume?: { draft_id: string; version: number };
     preparation?: { job_id: string; career_id: string | null; template_version: number | null; issue: string | null }[];
     application?: { application_id: string; version: number };
+    career_focus?: string;
+    career_id?: string;
+    career_thread_id?: string;
     discovery?: { source_ids: string[]; search: { query: string; location: string; company: string } };
   };
 };
@@ -94,6 +97,8 @@ function ApprovalPreview({ approval, busy, decide, reviewScope }: {
         Generated documents await separate review. <a className="underline" href="#workflows">See the preparation report for scope.</a></p>}
       {preview.application && <p>Allow a local readiness check and attachment of current approved documents for application{" "}
         {preview.application.application_id.slice(0, 8)} v{preview.application.version}.</p>}
+      {preview.career_focus && <p>Allow a local {readable(preview.career_focus)} review for career profile {preview.career_id?.slice(0, 8)}
+        {preview.career_thread_id && ` with memory thread ${preview.career_thread_id.slice(0, 8)}`}.</p>}
       {preview.discovery && <p>Review the search filters and selected sources in <a className="underline" href="#ranked-matches">Job discovery</a>.</p>}
       {preview.values.length > 0 && <p>Compute the {preview.objective} of [{preview.values.join(", ")}].{preview.provider && " Return the numeric value."}</p>}
       {preview.provider && <p>Destination {preview.provider} · Model {preview.model} · One zero-cost request. {resume

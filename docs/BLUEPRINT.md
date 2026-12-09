@@ -167,6 +167,12 @@ The roadmap gives direction only; milestone-specific instructions and architect 
 - Recommend practice projects and adjacent roles where observed demand and verified transferable capabilities support them. Treat certification mentions as leads to verify. Use confirmed evidence and exact-version outcome associations to guide resume review.
 - Track career-scoped learning goals in encrypted local storage. Check linked evidence on review. Require explicit confirmation before adding a skill to the authoritative Knowledge Base. Report local aggregate findings through Career Intelligence and weekly briefings.
 
+### M7.5 personalized career intelligence workflows
+
+- Route bounded natural-language career questions through the supervisor to a local Career Intelligence assessment. Bind review approval to the selected profile, topic, and memory scope. Compose existing professional evidence, learned preferences, demand, outcomes, and confirmed progress into prioritized recommendations with record references.
+- Save encrypted assessments for comparison and reuse the weekly briefing cadence. Keep action plans separately versioned with dated user-controlled progress. Make interruption recovery idempotent.
+- Reuse application interview briefs for local practice questions and offer explainable feedback on answer structure and relevance. Discard practice answers after evaluation and preserve the separate approval paths for profile, resume, calendar, and application changes.
+
 ## Operational limitations
 
 - BYOK does not remove provider quotas or availability limits.

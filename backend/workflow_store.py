@@ -20,7 +20,7 @@ from backend.resume_preparation import MAX_PREPARATIONS, PreparationProgress, Pr
 from backend.applications import ApplicationScope
 
 from backend.execution import (
-    ActionPreview, Approval, ApprovalDecision, AuditEvent, Destination, ErrorCode,
+    ActionPreview, Approval, ApprovalDecision, AuditEvent, CareerFocus, Destination, ErrorCode,
     ExecutionPolicy, Objective, Sample, Stage, Status, WorkflowError, WorkflowObjective,
     approval_row, initialize, log, now, read_policy, write_approval, write_policy,
 )
@@ -43,9 +43,12 @@ class WorkflowStart(BaseModel):
     application: ApplicationScope | None = Field(default=None, exclude_if=lambda value: value is None)
     memory_career_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     memory_thread_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    career_focus: CareerFocus | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def validate_context(self) -> WorkflowStart:
+        if self.career_focus and (self.objective != "career_intelligence" or not self.memory_career_id or not self.request_id):
+            raise ValueError("A coordinated career review requires a profile and request ID.")
         if (self.memory_career_id or self.memory_thread_id) and (self.model_provider or self.values or self.preparation
                                                                or self.application or self.resume or self.discovery):
             raise ValueError("Memory scope is available for local specialist reviews.")
@@ -120,6 +123,8 @@ class WorkflowState(BaseModel):
     model_provider: Destination | None = None
     memory_career_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     memory_thread_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    career_focus: CareerFocus | None = Field(default=None, exclude_if=lambda value: value is None)
+    career_assessment_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     job_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     input_digest: str | None = Field(default=None, exclude_if=lambda value: value is None)
     semantic_result: SemanticPairs | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -371,7 +376,7 @@ class WorkflowStore:
                     resume=workflow.resume,
                     preparation=workflow.preparation,
                     application=workflow.application,
-                    memory_career_id=workflow.memory_career_id, memory_thread_id=workflow.memory_thread_id,
+                    memory_career_id=workflow.memory_career_id, memory_thread_id=workflow.memory_thread_id, career_focus=workflow.career_focus,
                 )
             if stopped:
                 raise WorkflowError(409, "Emergency stop is engaged.")
@@ -499,6 +504,9 @@ class WorkflowStore:
                     or preview.resume != state.resume
                     or preview.preparation != (state.preparation_targets if state.preparation else None)
                     or preview.application != state.application
+                    or preview.career_focus != state.career_focus
+                    or preview.career_id != (str(state.memory_career_id) if state.career_focus else None)
+                    or preview.career_thread_id != (str(state.memory_thread_id) if state.career_focus and state.memory_thread_id else None)
                     or preview.agents != (state.plan.delegates if state.plan else [])
                     or preview.tools != planned_tools(
                         preview.agents, bool(state.plan and state.plan.job_catalogue), bool(state.plan and state.plan.job_matching),
@@ -506,6 +514,7 @@ class WorkflowStore:
                         preparation=state.preparation is not None,
                         application=state.application is not None,
                         include_recruitment=bool(state.plan and state.plan.recruitment_summary),
+                        career=bool(state.career_focus),
                     )
                 ):
                     raise WorkflowError(409, "The workflow differs from its approved preview.")

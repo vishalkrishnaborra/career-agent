@@ -17,6 +17,7 @@ Agent = Literal[
     "application", "communication", "career_intelligence",
 ]
 ToolName = Literal[
+    "coordinate_career_review",
     "preferences", "professional_evidence", "document_inventory", "job_catalogue", "job_matching",
     "refresh_job_source", "rank_opportunities", "evaluate_preparation_job", "prepare_job_documents", "prepare_application_record",
     "recruitment_summary",

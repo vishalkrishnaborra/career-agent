@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Event
 from typing import Literal, TypedDict
+from uuid import UUID
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
@@ -90,6 +91,7 @@ class WorkflowEngine:
         self.learning = None
         self.analytics = None
         self.guidance = None
+        self.career_reviews = None
         self._tasks: dict[str, asyncio.Task[None]] = {}
 
         graph = StateGraph(_GraphState, context_schema=_Run)
@@ -145,13 +147,16 @@ class WorkflowEngine:
             tools=planned_tools(agents, bool(state.plan and state.plan.job_catalogue), bool(state.plan and state.plan.job_matching),
                                 discovery_refresh=bool(state.discovery.source_ids) if state.discovery is not None else None,
                                 preparation=state.preparation is not None, application=state.application is not None,
-                                include_recruitment=bool(state.plan and state.plan.recruitment_summary)),
+                                include_recruitment=bool(state.plan and state.plan.recruitment_summary), career=bool(state.career_focus)),
             values=state.context, provider=state.model_provider, model=model,
             job_id=state.job_id, input_digest=state.input_digest,
             discovery=state.discovery,
             resume=state.resume,
             preparation=state.preparation_targets if state.preparation else None,
             application=state.application,
+            career_focus=state.career_focus,
+            career_id=str(state.memory_career_id) if state.career_focus else None,
+            career_thread_id=str(state.memory_thread_id) if state.career_focus and state.memory_thread_id else None,
         ), configuration=configuration)
 
     async def _plan(self, data: _GraphState, runtime: Runtime[_Run]) -> _GraphState:
@@ -384,6 +389,8 @@ class WorkflowEngine:
                 include_recruitment=bool(state.plan and state.plan.recruitment_summary),
                 before=before, after=after,
             )
+            if state.career_focus and agent == "career_intelligence":
+                report.deferred = None
             if self.memory and not state.model_provider:
                 try:
                     self.store.authorize(state.id, owner)
@@ -403,7 +410,7 @@ class WorkflowEngine:
                     report.learned = await asyncio.to_thread(self.learning.effective, context[0], state.memory_career_id, context[1])
                 except Exception:
                     logging.getLogger(__name__).warning("Approved learning context is unavailable.")
-            if agent == "career_intelligence" and self.analytics and not state.model_provider:
+            if agent == "career_intelligence" and self.analytics and not state.model_provider and not state.career_focus:
                 try:
                     self.store.authorize(state.id, owner)
                     now = datetime.now(UTC)
@@ -414,7 +421,7 @@ class WorkflowEngine:
                                        for key in ("submitted", "responded", "interviewed", "offered", "pending")}
                 except Exception:
                     logging.getLogger(__name__).warning("Local outcome analytics are unavailable.")
-            if agent == "career_intelligence" and self.guidance and state.memory_career_id and not state.model_provider:
+            if agent == "career_intelligence" and self.guidance and state.memory_career_id and not state.model_provider and not state.career_focus:
                 try:
                     self.store.authorize(state.id, owner)
                     result = await asyncio.to_thread(
@@ -424,6 +431,27 @@ class WorkflowEngine:
                     logging.getLogger(__name__).warning("Local career guidance is unavailable.")
             state.specialist_reports.append(report)
             self._checkpoint(state, owner)
+        if state.career_focus:
+            if self.career_reviews is None:
+                raise WorkflowError(409, "Coordinated career assessment is unavailable.")
+            event = AuditEvent(event="tool_started", workflow_id=state.id, agent="career_intelligence", tool="coordinate_career_review")
+            self.store.authorize(state.id, owner, event=event, preparation_key="coordinate_career_review")
+            try:
+                assessment = await asyncio.to_thread(
+                    self.career_reviews.assess, state.memory_career_id, state.career_focus, state.id, thread=state.memory_thread_id,
+                    permit=lambda: self.store.authorize(state.id, owner))
+            except TemplateError as error:
+                if error.status != 503:
+                    raise
+                self.store.append_event(AuditEvent(event="tool_finished", workflow_id=state.id, agent="career_intelligence",
+                                                   tool="coordinate_career_review", tool_status="failed"))
+                state.add_issue("execution_error")
+                state.status = "interrupted"
+                return self._checkpoint(state, owner)
+            self.store.authorize(state.id, owner)
+            state.career_assessment_id = UUID(assessment)
+            self.store.append_event(AuditEvent(event="tool_finished", workflow_id=state.id, agent="career_intelligence",
+                                               tool="coordinate_career_review", tool_status="succeeded"))
         self._advance(state, "validation")
         return self._checkpoint(state, owner)
 
@@ -568,9 +596,9 @@ class WorkflowEngine:
         elif assigned:
             state.specialist_summary = summarize(
                 assigned, state.specialist_reports, bool(state.plan and state.plan.job_catalogue), bool(state.plan and state.plan.job_matching),
-                include_recruitment=bool(state.plan and state.plan.recruitment_summary),
+                include_recruitment=bool(state.plan and state.plan.recruitment_summary), career=bool(state.career_focus),
             )
-            valid = state.specialist_summary is not None
+            valid = state.specialist_summary is not None and (not state.career_focus or state.career_assessment_id is not None)
         else:
             valid = state.result == self._calculate(state.objective, state.context)
         if not valid:
@@ -648,7 +676,7 @@ class WorkflowEngine:
             self._settle(state.id, owner, "interrupted", "interrupted")
             raise
         except TimeoutError:
-            self._settle(state.id, owner, "interrupted" if state.preparation or state.application else "timed_out", "deadline")
+            self._settle(state.id, owner, "interrupted" if state.preparation or state.application or state.career_focus else "timed_out", "deadline")
         except (WorkflowError, JobError, TemplateError):
             self._settle(state.id, owner, "failed", "permission_denied")
         except Exception:

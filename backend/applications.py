@@ -128,6 +128,14 @@ class Applications:
                         id TEXT PRIMARY KEY, career_id TEXT NOT NULL, version INTEGER NOT NULL, data BLOB NOT NULL
                     );
                     CREATE INDEX IF NOT EXISTS career_learning_goals_scope ON career_learning_goals(career_id);
+                    CREATE TABLE IF NOT EXISTS career_assessments (
+                        id TEXT PRIMARY KEY, career_id TEXT NOT NULL, created TEXT NOT NULL, data BLOB NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS career_assessments_scope ON career_assessments(career_id, created);
+                    CREATE TABLE IF NOT EXISTS career_actions (
+                        id TEXT PRIMARY KEY, career_id TEXT NOT NULL, version INTEGER NOT NULL, data BLOB NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS career_actions_scope ON career_actions(career_id);
                     CREATE TABLE IF NOT EXISTS gmail_connection (
                         singleton INTEGER PRIMARY KEY CHECK(singleton = 1), data BLOB NOT NULL
                     );
@@ -199,6 +207,7 @@ class Applications:
     def _has_data(db):
         return bool(db.execute("""SELECT EXISTS(SELECT 1 FROM applications) OR EXISTS(SELECT 1 FROM answer_versions)
             OR EXISTS(SELECT 1 FROM agent_memory) OR EXISTS(SELECT 1 FROM career_learning_goals)
+            OR EXISTS(SELECT 1 FROM career_assessments) OR EXISTS(SELECT 1 FROM career_actions)
             OR EXISTS(SELECT 1 FROM gmail_connection) OR EXISTS(SELECT 1 FROM gmail_send_connection)
             OR EXISTS(SELECT 1 FROM calendar_connection) OR EXISTS(SELECT 1 FROM interviews)
             OR EXISTS(SELECT 1 FROM outreach_versions) OR EXISTS(SELECT 1 FROM recruitment_mail WHERE data IS NOT NULL)""").fetchone()[0])

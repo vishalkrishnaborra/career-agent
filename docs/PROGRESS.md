@@ -42,6 +42,7 @@
 | M7.2 — Adaptive learning from feedback and corrections | Implemented with explicit approval and rollback |
 | M7.3 — Application outcome analytics | Implemented with local reporting and evidence review |
 | M7.4 — Skill-gap analysis and career recommendations | Implemented with local evidence and learning goals |
+| M7.5 — Personalized career intelligence workflows | Implemented with scoped reviews and persistent action plans |
 
 ## M0.5 verified results
 
@@ -342,3 +343,10 @@ This file records milestone status only; it does not define requirements for pen
 - Verified checkpoint `160ec01`. Added a protected, profile-scoped dashboard report using recent discovered listings, matching rules, confirmed professional evidence, and existing adaptive work-mode preferences. It shows observed demand, coverage, priority roadmaps and practice projects, repeated credential mentions, and adjacent roles with confirmed transferable capabilities.
 - Added resume evidence review with exact-version submission outcomes, encrypted learning goals with milestone tracking, and separate confirmation for acquired skills. Shared Knowledge Base references stay authoritative. Added a scoped local Career Intelligence summary and weekly aggregate guidance. No dependencies or provider calls were added.
 - All 232 backend regression tests passed with real LaTeX compilation enabled. Focused tests covered source relevance, exact evidence and resume outcome references, profile isolation, incomplete samples, goal confirmation, encryption, and evidence revocation. Frontend type checking, the production build, `npm audit`, and `pip check` passed.
+
+## M7.5 personalized career intelligence workflows
+
+- Verified checkpoint `35c1c62`. Added natural-language routing to an approved local career review, with cited recommendations for skill development, resumes, outcome review, and relevant opportunities. Assessment inputs reuse Memory, Adaptive learning, skill-gap guidance, and application outcome analytics.
+- Added encrypted, comparable assessment snapshots and versioned action plan history. Weekly briefings create one review per configured profile per period. Interview practice reuses the existing application brief and gives local structure and relevance feedback without retaining practice answers.
+- Scope selection remains explicit. Sparse evidence yields coverage guidance. Outcome comparisons reflect rolling observed records. No dependencies or model or external API calls were added.
+- All 234 backend tests passed with real LaTeX compilation enabled. The 17-test integration run covered natural-language routing, scope approval, contextual memory and adaptive learning, outcomes and goal integration, consistent recommendations, sparse data, weekly deduplication, practice feedback, and interrupted-snapshot recovery. Frontend type checking, the production build, `npm audit`, and `pip check` passed.

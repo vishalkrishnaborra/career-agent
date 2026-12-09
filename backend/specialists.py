@@ -98,15 +98,16 @@ def _assignments(agent: Agent, include_catalogue: bool, include_matching: bool,
 
 def planned_tools(agents: list[Agent], include_catalogue: bool = False, include_matching: bool = False, *,
                   discovery_refresh: bool | None = None, preparation: bool = False, application: bool = False,
-                  include_recruitment: bool = False) -> list[ToolName]:
+                  include_recruitment: bool = False, career: bool = False) -> list[ToolName]:
     if application:
         return ["prepare_application_record"]
     if preparation:
         return ["evaluate_preparation_job", "prepare_job_documents"]
     if discovery_refresh is not None:
         return ["refresh_job_source", "rank_opportunities"] if discovery_refresh else ["rank_opportunities"]
-    return list(dict.fromkeys(name for agent in agents for name, _ in _assignments(
+    tools = list(dict.fromkeys(name for agent in agents for name, _ in _assignments(
         agent, include_catalogue, include_matching, include_recruitment)))
+    return [*tools, "coordinate_career_review"] if career else tools
 
 
 def _deferred(agent: Agent, include_catalogue: bool, include_matching: bool) -> DeferredAction | None:
@@ -132,14 +133,15 @@ async def delegate(
 
 
 def summarize(assigned: list[Agent], reports: list[SpecialistReport], include_catalogue: bool = False,
-              include_matching: bool = False, *, include_recruitment: bool = False) -> SpecialistSummary | None:
+              include_matching: bool = False, *, include_recruitment: bool = False, career: bool = False) -> SpecialistSummary | None:
     if [report.agent for report in reports] != assigned:
         return None
     successes = 0
     failures = 0
     for report in reports:
         names = [name for name, _ in _assignments(report.agent, include_catalogue, include_matching, include_recruitment)]
-        if [call.tool for call in report.tools] != names or report.deferred != _deferred(report.agent, include_catalogue, include_matching):
+        deferred = None if career and report.agent == "career_intelligence" else _deferred(report.agent, include_catalogue, include_matching)
+        if [call.tool for call in report.tools] != names or report.deferred != deferred:
             return None
         for call in report.tools:
             if call.status == "succeeded":

@@ -26,6 +26,7 @@ ErrorCode = Literal[
 ]
 Sample = Annotated[int, Field(strict=True, ge=-1000, le=1000)]
 Destination = Literal["ollama", "openrouter", "gemini"]
+CareerFocus = Literal["assessment", "skills", "outcomes", "opportunities", "resume", "interview"]
 ApprovalStatus = Literal["pending", "approved", "rejected", "expired", "dispatching", "used", "uncertain", "cancelled"]
 
 
@@ -65,6 +66,9 @@ class ActionPreview(BaseModel):
     resume: DraftScope | None = Field(default=None, exclude_if=lambda value: value is None)
     preparation: list[PreparationTarget] | None = Field(default=None, exclude_if=lambda value: value is None)
     application: ApplicationScope | None = Field(default=None, exclude_if=lambda value: value is None)
+    career_focus: CareerFocus | None = Field(default=None, exclude_if=lambda value: value is None)
+    career_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    career_thread_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class Approval(BaseModel):

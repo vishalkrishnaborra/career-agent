@@ -122,6 +122,7 @@ def test_notifications_reports_dedup_and_persistence(tmp_path):
             assert analytics["funnel"]["offered"] == 1 and analytics["metrics"]["submitted"] == 0
             assert "Private synthetic offer title" not in str(analytics)
             assert items["weekly"]["detail"]["guidance"] == {"profiles_reviewed": 0, "profiles_with_priority_gaps": 0}
+            assert items["weekly"]["detail"]["career_reviews"] == {"reviews": 0}
             alert = BASE + "/notifications/" + items["reply"]["id"]
             assert (await client.post(alert, json={"action": "read"})).is_success
             assert (await client.post(alert, json={"action": "unread"})).is_success

@@ -361,6 +361,16 @@ Track a suggested roadmap or create a goal, then update completed milestones. Co
 
 The local Career Intelligence Agent summarizes the selected career scope. Weekly briefings show aggregate skill-gap coverage for up to ten configured profiles with target roles. Guidance stays local and uses no model calls.
 
+## Personalized career reviews
+
+Open **Workflows → Personalized career reviews**, choose a career profile, and ask a question such as “Which skills should I learn next?” or “How should I improve my resume?” The supervisor recognizes career strategy, skills, outcomes, opportunities, resumes, and interview practice. The recognized topic prioritizes the review. The selected profile and any matching memory thread define its scope. Review the execution preview and resume the workflow if your execution policy requires approval.
+
+A saved assessment brings together confirmed evidence coverage, profile preferences, approved work-mode learning, discovery demand, recent application outcomes, and learning goals. It compares rolling counts with the previous assessment and flags changed preferences. The weekly briefing scheduler saves one assessment per configured profile per reporting period, up to ten profiles with target roles. An interrupted run can resume with the same assessment identity.
+
+Track a recommendation in the action plan to keep a dated history of planned, in-progress, and completed work. Actions are for local tracking. Use the linked Knowledge Base, tailoring, or application workspace to make changes under its own approvals. Existing confirmed progress and updated job requirements influence the next review.
+
+Interview practice uses the selected application's explicit requirements and confirmed material from its interview brief. Feedback flags wording cues for context, personal contribution, outcomes, and the stated requirement. Practice answers stay in the request and are discarded after evaluation. Saved assessments and action plans are encrypted in the local application vault. The workflow makes no model or external API calls.
+
 ## Workflows
 
 Open **Workflows** with your local profile token. Select **Career review** to run all six specialists, or select a single specialist. Review the action preview when prompted, then approve and resume. Expand each specialist's report to see tool results and deferred actions. **Sum** and **Maximum** are available as local sample workflows.

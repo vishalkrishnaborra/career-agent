@@ -5,6 +5,7 @@ import MemoryPanel from "./memory-panel";
 import LearningPanel from "./learning-panel";
 import AnalyticsPanel from "./analytics-panel";
 import CareerGuidancePanel from "./career-guidance-panel";
+import CareerWorkflowsPanel from "./career-workflows-panel";
 
 import { useEffect, useRef, useState } from "react";
 import ExecutionControls from "./execution-controls";
@@ -75,6 +76,7 @@ const toolLabels = {
   evaluate_preparation_job: "Evaluate target job",
   prepare_job_documents: "Prepare and validate documents",
   prepare_application_record: "Prepare application record",
+  coordinate_career_review: "Coordinate career review",
 };
 const toolStatuses = {
   succeeded: "Completed",
@@ -120,6 +122,7 @@ type Workflow = {
   specialist_summary: { agents: number; successful_tools: number; unsuccessful_tools: number } | null;
   updated_at: string;
   application?: { application_id: string; version: number };
+  career_assessment_id?: string;
 };
 
 type TargetJob = { id: string; title: string | null; company: string | null };
@@ -362,6 +365,10 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
           <LearningPanel backendUrl={backendUrl} token={token} />
           <AnalyticsPanel backendUrl={backendUrl} token={token} />
           <CareerGuidancePanel backendUrl={backendUrl} token={token} />
+          <CareerWorkflowsPanel backendUrl={backendUrl} token={token} runs={runs} memory={memoryScope} onStarted={async (id) => {
+            setSelectedId(id);
+            await refresh();
+          }} />
           <form className="space-y-3 border-b pb-4" onSubmit={(event) => { event.preventDefault(); void run(submitPreparation); }}>
             <label className="profile-field block max-w-xl">Preparation command
               <input className="profile-input mt-1 w-full rounded-lg border p-2" value={command} maxLength={200}
@@ -443,7 +450,7 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
             <button className="profile-save rounded-lg border px-4 py-2" disabled={busy || running || control?.emergency_stop} type="submit">Start workflow</button>
           </form>
           {selected && (
-            <div className="space-y-3 border-t pt-4">
+            <div id="workflow-executions" className="space-y-3 border-t pt-4">
               <label className="profile-field">
                 Recent workflows
                 <select className="profile-input ml-2 max-w-full rounded-lg border p-2" value={selected.id} onChange={(event) => setSelectedId(event.target.value)}>

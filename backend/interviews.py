@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends
 from pydantic import Field, field_validator
 
 from backend.gmail import ClientSettings, GmailAgent, MailRecord
+from backend.job_matching import listing_requirements
 from backend.job_models import safe_job_url
 from backend.provider_http import read_json
 from backend.resume_templates import TemplateError, TemplateModel, VersionGuard
@@ -290,7 +291,9 @@ class Interviews:
         profile = self.apps.profiles.get_profile(include_evidence=True)
         facts = self.apps.knowledge.resume_facts(profile, _FIELDS) if profile else []
         description = details.description or ""
-        terms = set(re.findall(r"[\w+#.-]{3,}", ((details.title or "") + " " + description).casefold()))
+        requirements = listing_requirements(details).requirements
+        focus = " ".join([details.title or "", *(requirements.required_skills or []), *requirements.preferred_skills])
+        terms = set(re.findall(r"[\w+#.-]{3,}", (focus + " " + description).casefold()))
         ranked = sorted(((len(terms.intersection(re.findall(r"[\w+#.-]{3,}", fact["text"].casefold()))), fact)
                          for fact in facts if fact["category"] != "summary"), key=lambda pair: -pair[0])
         employers = self.apps.workspace.jobs.employers()

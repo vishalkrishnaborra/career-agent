@@ -88,11 +88,12 @@ def periods(at, prefs, zone):
 
 
 class Briefings:
-    def __init__(self, scheduler, applications, supervisor, collect_alerts, *, analytics=None, guidance=None):
+    def __init__(self, scheduler, applications, supervisor, collect_alerts, *, analytics=None, guidance=None, career_reviews=None):
         self.scheduler, self.apps, self.supervisor, self.collect_alerts = scheduler, applications, supervisor, collect_alerts
         self.workspace = applications.workspace
         self.analytics = analytics
         self.guidance = guidance
+        self.career_reviews = career_reviews
 
     @staticmethod
     def _preferences(db):
@@ -241,7 +242,12 @@ class Briefings:
             if kind == "weekly" and self.analytics:
                 report["analytics"] = self.analytics.summary(
                     datetime.fromtimestamp(start, UTC), datetime.fromtimestamp(end, UTC), datetime.fromtimestamp(at, UTC))
-            if kind == "weekly" and self.guidance:
+            if kind == "weekly" and self.career_reviews:
+                summary = self.career_reviews.weekly(key, datetime.fromtimestamp(at, UTC), guard)
+                report["career_reviews"] = {"reviews": summary["reviews"]}
+                report["guidance"] = {"profiles_reviewed": summary["reviews"],
+                                      "profiles_with_priority_gaps": summary["profiles_with_priority_gaps"]}
+            elif kind == "weekly" and self.guidance:
                 report["guidance"] = self.guidance.weekly(datetime.fromtimestamp(at, UTC))
             records.append((kind, key, 1, None, report))
         guard()
