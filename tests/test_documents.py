@@ -406,7 +406,7 @@ def test_candidate_review_updates_confirmed_profile_without_overwriting_existing
         token=PROFILE_TOKEN,
         json_body={"decision": "approve"},
     )
-    profile_response = _request(app, "GET", "/api/profile")
+    profile_response = _request(app, "GET", "/api/profile", token=PROFILE_TOKEN)
 
     assert email_candidate["document_id"] == document_id
     assert approved_email.status_code == 200

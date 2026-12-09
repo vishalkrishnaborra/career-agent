@@ -1,5 +1,7 @@
 "use client";
 
+import { apiFetch } from "./session";
+
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import ApplicationBatchPanel from "./application-batch-panel";
@@ -101,8 +103,7 @@ function answerText(value: unknown): string {
   return String(value);
 }
 
-export default function ApplicationSection({ backendUrl }: { backendUrl: string }) {
-  const [token, setToken] = useState("");
+export default function ApplicationSection() {
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [offset, setOffset] = useState(0);
   const [selectedJob, setSelectedJob] = useState<Job | null>(null);
@@ -138,13 +139,13 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
   }, []);
 
   useEffect(() => {
-    if (!detail?.id || !token.trim()) return;
+    if (!detail?.id) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     const read = async () => {
       try {
-        const response = await fetch(backendUrl + "/api/applications/" + detail.id + "/browser", {
-          headers: { Authorization: "Bearer " + token.trim() }, cache: "no-store",
+        const response = await apiFetch("/api/applications/" + detail.id + "/browser", {
+          cache: "no-store",
         });
         if (!response.ok || stopped) return;
         const next: BrowserInspection | null = await response.json();
@@ -158,11 +159,11 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
     };
     void read();
     return () => { stopped = true; clearTimeout(timer); };
-  }, [backendUrl, detail?.id, token, inspection?.id, inspection?.status]);
+  }, [detail?.id, inspection?.id, inspection?.status]);
 
   async function request<T>(path = "", method = "GET", body?: object): Promise<T> {
-    const response = await fetch(backendUrl + "/api/applications" + path, {
-      method, cache: "no-store", headers: { Authorization: "Bearer " + token.trim(),
+    const response = await apiFetch("/api/applications" + path, {
+      method, cache: "no-store", headers: {
         ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined,
     });
     const payload = await response.json().catch(() => ({}));
@@ -258,9 +259,9 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
 
   async function downloadApproved(application: Pick<Application, "job_id">, kind: "resume" | "letter", scope: Render) {
     const route = kind === "resume" ? "approved-documents" : "approved-cover-letters";
-    const response = await fetch(backendUrl + "/api/tailoring/" + route + "/" + application.job_id + "/" +
+    const response = await apiFetch("/api/tailoring/" + route + "/" + application.job_id + "/" +
       scope.draft_id + "/" + scope.version + "/" + scope.render_id, {
-      headers: { Authorization: "Bearer " + token.trim() }, cache: "no-store",
+      cache: "no-store",
     });
     if (!response.ok || !response.headers.get("Content-Type")?.startsWith("application/pdf")) {
       throw new Error("The approved PDF is unavailable. Refresh readiness and review the document.");
@@ -324,16 +325,12 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
   return <section id="applications" className="info-panel mt-5 rounded-2xl border p-6 md:p-8">
     <h2 className="text-2xl font-medium">Applications</h2>
     {!workspace ? <form className="mt-3 space-y-2" onSubmit={(event) => { event.preventDefault(); void act(() => refresh(0)); }}>
-      <label className="block max-w-lg">Local authorization token
-        <input className={input} type="password" value={token} onChange={(event) => setToken(event.target.value)}
-          required disabled={busy} autoComplete="off" />
-      </label>
       <button className={button} type="submit" disabled={busy}>Open applications</button>
     </form> : <div className="mt-4 space-y-5">
-      <RecruitmentPanel backendUrl={backendUrl} token={token} applications={workspace.applications}
+      <RecruitmentPanel applications={workspace.applications}
         onReview={async () => { if (detail) await open(detail.id); }} />
-      <OutreachPanel backendUrl={backendUrl} token={token} applications={workspace.applications} selected={detail} />
-      <InterviewPanel backendUrl={backendUrl} token={token} applications={workspace.applications} />
+      <OutreachPanel applications={workspace.applications} selected={detail} />
+      <InterviewPanel applications={workspace.applications} />
       <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
         event.preventDefault();
         if (dispatching) return;
@@ -694,10 +691,10 @@ export default function ApplicationSection({ backendUrl }: { backendUrl: string 
       </div>
       <button className={button} type="button" disabled={busy || dispatching} onClick={() => void act(async () => {
         await closeInspection();
-        setWorkspace(null); setToken(""); setDetail(null); setQueue(null); setAnswers(null);
+        setWorkspace(null); setDetail(null); setQueue(null); setAnswers(null);
         setEditor(blank); setHistory(null); setQuestion(null); setMessage(""); setWorkflowId("");
         runKey.current = null;
-      })}>Lock applications</button>
+      })}>Close applications</button>
     </div>}
     <p className="profile-message mt-3" role="status">{busy ? "Working…" : message}</p>
   </section>;

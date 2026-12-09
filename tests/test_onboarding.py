@@ -16,7 +16,7 @@ def client(data_dir: Path, token: str = TOKEN) -> TestClient:
 
 
 def create_profile(http: TestClient) -> None:
-    assert http.post("/api/profile", json={"preferences": {
+    assert http.post("/api/profile", headers=AUTH, json={"preferences": {
         "target_roles": ["Analyst"], "work_modes": ["remote"], "employment_types": ["Full-time"]
     }}).status_code == 201
     assert http.put("/api/profile/sensitive", headers=AUTH, json={"personal": {
@@ -106,7 +106,7 @@ def test_review_document_conflicts_and_qualifications_before_confirming(tmp_path
     assert client(tmp_path).get(f"{BASE}/state", headers=AUTH).json() == final.json()
     assert http.post(f"{BASE}/reopen", headers=AUTH).json()["onboarding_complete"] is False
     assert http.post(f"{BASE}/finalize", headers=AUTH, json={"confirmed": True}).status_code == 200
-    assert http.patch("/api/profile", json={"preferences": {"employment_types": []}}).status_code == 200
+    assert http.patch("/api/profile", headers=AUTH, json={"preferences": {"employment_types": []}}).status_code == 200
     assert http.get(f"{BASE}/state", headers=AUTH).json()["onboarding_complete"] is False
     assert http.post(f"{BASE}/finalize", headers=AUTH, json={"confirmed": True}).status_code == 409
     assert http.delete("/api/profile?confirm=true", headers=AUTH).status_code == 204

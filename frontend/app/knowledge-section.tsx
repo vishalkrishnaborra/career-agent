@@ -1,5 +1,7 @@
 "use client";
 
+import { apiFetch } from "./session";
+
 import { useState } from "react";
 import type { FormEvent } from "react";
 
@@ -50,10 +52,6 @@ type FieldDefinition = {
   required?: boolean;
   options?: string[];
   defaultValue?: string;
-};
-
-type KnowledgeSectionProps = {
-  backendUrl: string;
 };
 
 const categories: Array<{ value: KnowledgeCategory; label: string }> = [
@@ -289,8 +287,7 @@ function evidenceLabel(status: KnowledgeEntry["evidence_status"]): string {
   }
 }
 
-export default function KnowledgeSection({ backendUrl }: KnowledgeSectionProps) {
-  const [authorizationToken, setAuthorizationToken] = useState("");
+export default function KnowledgeSection() {
   const [entries, setEntries] = useState<KnowledgeEntry[]>([]);
   const [category, setCategory] = useState<KnowledgeCategory>("skill");
   const [filter, setFilter] = useState("");
@@ -306,7 +303,6 @@ export default function KnowledgeSection({ backendUrl }: KnowledgeSectionProps) 
   const [loaded, setLoaded] = useState(false);
   const [message, setMessage] = useState("");
 
-  const token = authorizationToken.trim();
   const visibleEntries = entries.filter(
     (entry) =>
       (!filter || entry.category === filter) &&
@@ -315,9 +311,8 @@ export default function KnowledgeSection({ backendUrl }: KnowledgeSectionProps) 
   );
 
   async function fetchEntries(): Promise<KnowledgeEntry[]> {
-    const response = await fetch(`${backendUrl}/api/knowledge`, {
+    const response = await apiFetch(`/api/knowledge`, {
       cache: "no-store",
-      headers: { Authorization: `Bearer ${token}` },
     });
     if (!response.ok) {
       throw new Error(await responseError(response));
@@ -330,10 +325,7 @@ export default function KnowledgeSection({ backendUrl }: KnowledgeSectionProps) 
   }
 
   async function loadEntries(): Promise<void> {
-    if (token.length < 32) {
-      setMessage("Enter the local profile token to view professional information.");
-      return;
-    }
+
     setBusy(true);
     setMessage("");
     try {
@@ -368,24 +360,20 @@ export default function KnowledgeSection({ backendUrl }: KnowledgeSectionProps) 
 
   async function saveEntry(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
-    if (token.length < 32) {
-      setMessage("Enter the local profile token before saving.");
-      return;
-    }
+
     setBusy(true);
     setMessage("");
     try {
       const data = dataFromForm(category, form);
       if (metricCategories.includes(category)) data.metrics = metrics;
       const existingEvidence = selected?.evidence ?? [];
-      const response = await fetch(
+      const response = await apiFetch(
         selected
-          ? `${backendUrl}/api/knowledge/${selected.entry_id}`
-          : `${backendUrl}/api/knowledge`,
+          ? `/api/knowledge/${selected.entry_id}`
+          : `/api/knowledge`,
         {
           method: selected ? "PATCH" : "POST",
           headers: {
-            Authorization: `Bearer ${token}`,
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
@@ -429,11 +417,10 @@ export default function KnowledgeSection({ backendUrl }: KnowledgeSectionProps) 
     setBusy(true);
     setMessage("");
     try {
-      const response = await fetch(
-        `${backendUrl}/api/knowledge/${entry.entry_id}?confirm=true`,
+      const response = await apiFetch(
+        `/api/knowledge/${entry.entry_id}?confirm=true`,
         {
           method: "DELETE",
-          headers: { Authorization: `Bearer ${token}` },
         },
       );
       if (!response.ok) {
@@ -472,19 +459,6 @@ export default function KnowledgeSection({ backendUrl }: KnowledgeSectionProps) 
       </div>
 
       <div className="mt-5 grid gap-4 md:grid-cols-[minmax(0,1fr)_auto]">
-        <label className="profile-field">
-          Local profile token
-          <input
-            autoComplete="off"
-            className="profile-input mt-2 w-full rounded-lg border p-3"
-            type="password"
-            value={authorizationToken}
-            onChange={(event) => setAuthorizationToken(event.target.value)}
-          />
-          <span className="supporting-text mt-1 block">
-            Used for this session only; it is not saved in the browser.
-          </span>
-        </label>
         <button
           className="profile-save self-end rounded-lg border px-5 py-3"
           disabled={busy}

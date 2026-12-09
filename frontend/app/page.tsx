@@ -1,5 +1,6 @@
 "use client";
 
+import SessionGate, { apiFetch } from "./session";
 import BriefingSection from "./briefing-section";
 
 import { useCallback, useEffect, useState } from "react";
@@ -20,11 +21,6 @@ type Branding = {
 };
 
 type ConnectionState = "checking" | "connected" | "disconnected";
-
-const configuredBackendUrl = process.env.NEXT_PUBLIC_BACKEND_URL?.trim();
-const backendUrl = (
-  configuredBackendUrl || "http://127.0.0.1:8000"
-).replace(/\/+$/, "");
 
 function isBranding(value: unknown): value is Branding {
   if (typeof value !== "object" || value === null) {
@@ -48,8 +44,8 @@ export default function Home() {
 
     try {
       const [healthResponse, brandingResponse] = await Promise.all([
-        fetch(`${backendUrl}/api/health`, { cache: "no-store" }),
-        fetch(`${backendUrl}/api/branding`, { cache: "no-store" }),
+        apiFetch("/api/health", { cache: "no-store" }),
+        apiFetch("/api/branding", { cache: "no-store" }),
       ]);
 
       if (!healthResponse.ok || !brandingResponse.ok) {
@@ -180,17 +176,19 @@ export default function Home() {
           </article>
         </section>
 
-        <BriefingSection backendUrl={backendUrl} />
-        <JobDiscoverySection backendUrl={backendUrl} />
-        <ResumeTemplateSection backendUrl={backendUrl} />
-        <ResumeTailoringSection backendUrl={backendUrl} />
-        <ApplicationSection backendUrl={backendUrl} />
-        <WorkflowsSection backendUrl={backendUrl} />
-        <AISettingsSection backendUrl={backendUrl} />
-        <OnboardingSection backendUrl={backendUrl} />
-        <ProfileSection backendUrl={backendUrl} />
-        <DocumentsSection backendUrl={backendUrl} />
-        <KnowledgeSection backendUrl={backendUrl} />
+        <SessionGate>
+          <BriefingSection />
+          <JobDiscoverySection />
+          <ResumeTemplateSection />
+          <ResumeTailoringSection />
+          <ApplicationSection />
+          <WorkflowsSection />
+          <AISettingsSection />
+          <OnboardingSection />
+          <ProfileSection />
+          <DocumentsSection />
+          <KnowledgeSection />
+        </SessionGate>
 
         <footer className="supporting-text mt-10 border-t pt-5">
           Local development · Profile data stays on this device

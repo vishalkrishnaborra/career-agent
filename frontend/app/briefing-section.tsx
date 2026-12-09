@@ -1,5 +1,7 @@
 "use client";
 
+import { apiFetch } from "./session";
+
 import { useEffect, useRef, useState } from "react";
 
 const categoryLabels = { matches: "Strong job matches", deadlines: "Deadlines and reminders", recruitment: "Recruiter responses", intervention: "Application intervention" };
@@ -57,8 +59,7 @@ function Report({ report }: { report: Partial<Summary> }) {
   </div>;
 }
 
-export default function BriefingSection({ backendUrl }: { backendUrl: string }) {
-  const [token, setToken] = useState("");
+export default function BriefingSection() {
   const [inbox, setInbox] = useState<Inbox | null>(null);
   const [opening, setOpening] = useState<Opening | null>(null);
   const [busy, setBusy] = useState(false);
@@ -68,8 +69,8 @@ export default function BriefingSection({ backendUrl }: { backendUrl: string }) 
   const opened = inbox !== null;
 
   async function request<T>(path = "", method = "GET", data?: object): Promise<T> {
-    const response = await fetch(backendUrl + "/api/briefings" + path, {
-      method, cache: "no-store", headers: { Authorization: "Bearer " + token.trim(),
+    const response = await apiFetch("/api/briefings" + path, {
+      method, cache: "no-store", headers: {
         ...(data && { "Content-Type": "application/json" }) }, body: data && JSON.stringify(data),
     });
     const result = await response.json();
@@ -81,7 +82,7 @@ export default function BriefingSection({ backendUrl }: { backendUrl: string }) 
     if (!opened) return;
     let active = true;
     const timer = setInterval(() => {
-      fetch(`${backendUrl}/api/briefings?offset=${offset}`, { headers: { Authorization: "Bearer " + token.trim() }, cache: "no-store" })
+      apiFetch(`/api/briefings?offset=${offset}`, { cache: "no-store" })
         .then(async (response) => {
           if (!response.ok) return;
           const data: Inbox = await response.json();
@@ -89,7 +90,7 @@ export default function BriefingSection({ backendUrl }: { backendUrl: string }) 
         }).catch(() => {});
     }, 30_000);
     return () => { active = false; clearInterval(timer); };
-  }, [opened, backendUrl, token, offset]);
+  }, [opened, offset]);
 
   async function act(action: () => Promise<void>) {
     setBusy(true); setNotice("");
@@ -113,8 +114,6 @@ export default function BriefingSection({ backendUrl }: { backendUrl: string }) 
         setOpening(await request<Opening>("/open", "POST", { id: visit.current, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }));
       });
     }}>
-      <label>Local profile token<input className={input} type="password" autoComplete="off" value={token} required
-        onChange={(event) => setToken(event.target.value)} /></label>
       <button type="submit" className={button} disabled={busy}>Open briefings</button>
     </form> : <>
       {opening && <article className="space-y-2 rounded-lg border p-3">
@@ -129,8 +128,8 @@ export default function BriefingSection({ backendUrl }: { backendUrl: string }) 
           setInbox(await request<Inbox>("/refresh", "POST")); setOffset(0);
         })}>Check for new notifications</button>
         <button type="button" className={button} disabled={busy} onClick={() => {
-          setInbox(null); setOpening(null); setToken(""); visit.current = null;
-        }}>Lock briefings</button>
+          setInbox(null); setOpening(null); visit.current = null;
+        }}>Close briefings</button>
       </div>
       {prefs && <details>
         <summary>Notification preferences</summary>

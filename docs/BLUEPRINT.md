@@ -173,6 +173,12 @@ The roadmap gives direction only; milestone-specific instructions and architect 
 - Save encrypted assessments for comparison and reuse the weekly briefing cadence. Keep action plans separately versioned with dated user-controlled progress. Make interruption recovery idempotent.
 - Reuse application interview briefs for local practice questions and offer explainable feedback on answer structure and relevance. Discard practice answers after evaluation and preserve the separate approval paths for profile, resume, calendar, and application changes.
 
+### M8.1 centralized dashboard sessions
+
+- Authenticate the dashboard at a single sign-in gate and route API requests through the dashboard origin. Require a live session for workspace routes, including the professional profile.
+- Use Secure, HttpOnly, host-only cookies with SameSite Strict. Verify the origin and a session-bound CSRF token before cookie-authenticated writes. Store session and setup code hashes locally and enforce expiry and revocation across restarts.
+- Issue a single-use setup code from the local backend environment. Keep existing vault data and key files in place. Preserve explicit workflow authorization and support configuration for a future single-owner HTTPS deployment.
+
 ## Operational limitations
 
 - BYOK does not remove provider quotas or availability limits.

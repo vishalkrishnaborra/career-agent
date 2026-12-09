@@ -1,4 +1,3 @@
-import hmac
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -92,6 +91,7 @@ from backend.applications import ApplicationDocuments, ApplicationRun, Applicati
 from backend.application_analytics import OutcomeAnalytics, analytics_router
 from backend.career_guidance import CareerGuidance, guidance_router
 from backend.career_workflows import CareerWorkflows, career_router
+from backend.sessions import CSRF_HEADER, Sessions, dashboard_origins, session_router
 from backend.resume_preparation import PreparationCommand
 from backend.tailoring_policy import PolicyFeedback, PolicyRestore, PolicySave, PolicyScope
 
@@ -221,40 +221,25 @@ def create_app(
         if local_auth_token is not None
         else os.environ.get("FRIDAY_PROFILE_TOKEN")
     )
-    app.state.profile_token = configured_token or None
+    origins = dashboard_origins(os.environ.get("FRIDAY_DASHBOARD_ORIGIN"))
+    sessions = Sessions(profiles.data_dir, origins=origins, bearer=configured_token)
+    app.state.sessions = sessions
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+        allow_origins=list(origins),
         allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
         allow_headers=[
             "Authorization",
             "Content-Type",
             "X-Document-Filename",
             "X-Document-Category",
+            CSRF_HEADER,
         ],
     )
 
-    def authorize_sensitive_operation(
-        authorization: Annotated[str | None, Header()] = None,
-    ) -> None:
-        expected = app.state.profile_token
-        if not expected or len(expected) < 32:
-            raise HTTPException(
-                status_code=503,
-                detail="Local profile authorization is not configured.",
-            )
-        scheme, separator, supplied = (authorization or "").partition(" ")
-        if (
-            not separator
-            or scheme.lower() != "bearer"
-            or not hmac.compare_digest(supplied.encode(), expected.encode())
-        ):
-            raise HTTPException(
-                status_code=401,
-                detail="Sensitive profile authorization is required.",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
+    authorize_sensitive_operation = sessions.authorize
 
+    app.include_router(session_router(sessions))
     app.include_router(template_router(templates, authorize_sensitive_operation))
     app.include_router(memory_router(memory, authorize_sensitive_operation))
     app.include_router(learning_router(learning, authorize_sensitive_operation))
@@ -302,9 +287,7 @@ def create_app(
     @app.middleware("http")
     async def prevent_private_response_caching(request: Request, call_next):
         response = await call_next(request)
-        if request.url.path.startswith(("/api/onboarding/", "/api/ai/", "/api/workflows", "/api/jobs", "/api/templates",
-                                        "/api/tailoring", "/api/applications", "/api/communications", "/api/scheduler", "/api/briefings",
-                                        "/api/memory", "/api/learning", "/api/analytics", "/api/career-guidance", "/api/career-workflows")):
+        if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -785,21 +768,21 @@ def create_app(
     def branding() -> dict[str, str]:
         return dict(public_branding)
 
-    @app.post("/api/profile", response_model=ProfileView, status_code=201)
+    @app.post("/api/profile", response_model=ProfileView, status_code=201, dependencies=[Depends(authorize_sensitive_operation)])
     def create_profile(payload: ProfileCreate) -> ProfileView:
         _reject_untrusted_knowledge_metadata(
             payload.professional, payload.confirmed_fields
         )
         return app.state.profile_store.create_profile(payload)
 
-    @app.get("/api/profile", response_model=ProfileView)
+    @app.get("/api/profile", response_model=ProfileView, dependencies=[Depends(authorize_sensitive_operation)])
     def get_profile() -> ProfileView:
         profile = app.state.profile_store.get_profile()
         if profile is None:
             raise ProfileNotFoundError()
         return profile
 
-    @app.patch("/api/profile", response_model=ProfileView)
+    @app.patch("/api/profile", response_model=ProfileView, dependencies=[Depends(authorize_sensitive_operation)])
     def update_profile(payload: ProfilePatch) -> ProfileView:
         _reject_untrusted_knowledge_metadata(
             payload.professional, payload.confirmed_fields

@@ -1,5 +1,7 @@
 "use client";
 
+import { apiFetch } from "./session";
+
 import { useEffect, useState } from "react";
 
 const labels = { discovery: "Discover and rank jobs", gmail: "Read Gmail updates", alerts: "Generate alerts and briefings", preparation: "Prepare local application drafts" };
@@ -26,9 +28,9 @@ function minuteField(value: FormDataEntryValue | null) {
   return hours * 60 + minutes;
 }
 
-async function request(backendUrl: string, token: string, path = "", method = "GET", body?: object): Promise<View> {
-  const response = await fetch(backendUrl + "/api/scheduler" + path, {
-    method, headers: { Authorization: "Bearer " + token.trim(), ...(body && { "Content-Type": "application/json" }) },
+async function request(path = "", method = "GET", body?: object): Promise<View> {
+  const response = await apiFetch("/api/scheduler" + path, {
+    method, headers: { ...(body && { "Content-Type": "application/json" }) },
     body: body && JSON.stringify(body), cache: "no-store",
   });
   const result = await response.json();
@@ -36,7 +38,7 @@ async function request(backendUrl: string, token: string, path = "", method = "G
   return result;
 }
 
-export default function SchedulerPanel({ backendUrl, token }: { backendUrl: string; token: string }) {
+export default function SchedulerPanel() {
   const [view, setView] = useState<View | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -45,12 +47,12 @@ export default function SchedulerPanel({ backendUrl, token }: { backendUrl: stri
     if (!loaded) return;
     let live = true;
     const timer = setInterval(() => {
-      void request(backendUrl, token).then((data) => {
+      void request().then((data) => {
         if (live) setView((prior) => prior && prior.revision > data.revision ? prior : data);
       }).catch(() => {});
     }, 15_000);
     return () => { live = false; clearInterval(timer); };
-  }, [backendUrl, token, loaded]);
+  }, [loaded]);
 
   async function act(action: () => Promise<void>) {
     setBusy(true); setMessage("");
@@ -60,7 +62,7 @@ export default function SchedulerPanel({ backendUrl, token }: { backendUrl: stri
   }
 
   async function save(settings: Settings) {
-    if (view) setView(await request(backendUrl, token, "", "PUT", { ...settings, revision: view.revision }));
+    if (view) setView(await request("", "PUT", { ...settings, revision: view.revision }));
   }
 
   const format = (value: string) => new Date(value).toLocaleString(undefined, {
@@ -69,7 +71,7 @@ export default function SchedulerPanel({ backendUrl, token }: { backendUrl: stri
   return <section aria-label="Background scheduler" className="space-y-3 rounded-lg border p-4">
     <h3 className="font-medium">Background scheduler</h3>
     <button className={button} type="button" disabled={busy}
-      onClick={() => void act(async () => setView(await request(backendUrl, token)))}>{view ? "Refresh scheduler" : "Open scheduler"}</button>
+      onClick={() => void act(async () => setView(await request()))}>{view ? "Refresh scheduler" : "Open scheduler"}</button>
     {message && <p role="status">{message}</p>}
     {view && <>
       <p>System time · {format(view.now)}</p>

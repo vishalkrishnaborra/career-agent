@@ -1,5 +1,7 @@
 "use client";
 
+import { apiFetch } from "./session";
+
 import SchedulerPanel from "./scheduler-panel";
 import MemoryPanel from "./memory-panel";
 import LearningPanel from "./learning-panel";
@@ -183,11 +185,11 @@ function ToolDetails({ result }: { result: ToolResult }) {
 }
 
 async function workflowRequest(
-  backendUrl: string, token: string, route = "", method = "GET", body?: object, signal?: AbortSignal,
+  route = "", method = "GET", body?: object, signal?: AbortSignal,
 ) {
-  const response = await fetch(`${backendUrl}/api/workflows${route}`, {
+  const response = await apiFetch(`/api/workflows${route}`, {
     method,
-    headers: { Authorization: `Bearer ${token.trim()}`, ...(body ? { "Content-Type": "application/json" } : {}) },
+    headers: { ...(body ? { "Content-Type": "application/json" } : {}) },
     body: body ? JSON.stringify(body) : undefined,
     cache: "no-store",
     signal,
@@ -199,17 +201,16 @@ async function workflowRequest(
   return response.status === 204 ? null : response.json();
 }
 
-async function workflowSnapshot(backendUrl: string, token: string, signal?: AbortSignal) {
+async function workflowSnapshot(signal?: AbortSignal) {
   const [runs, control, approvals, history] = await Promise.all(
     ["", "/control", "/approvals", "/history"].map(
-      (path) => workflowRequest(backendUrl, token, path, "GET", undefined, signal),
+      (path) => workflowRequest(path, "GET", undefined, signal),
     ),
   );
   return { runs: runs as Workflow[], control: control as Controls, approvals: approvals as Approval[], history: history as Audit[] };
 }
 
-export default function WorkflowsSection({ backendUrl }: { backendUrl: string }) {
-  const [token, setToken] = useState("");
+export default function WorkflowsSection() {
   const [memoryScope, setMemoryScope] = useState<{ career_id: string | null; thread_id: string | null }>({ career_id: null, thread_id: null });
   const [runs, setRuns] = useState<Workflow[] | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -255,11 +256,11 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
   useEffect(() => {
     if (!reportId || !reportUpdated) return;
     const controller = new AbortController();
-    void workflowRequest(backendUrl, token, `/${reportId}/preparation`, "GET", undefined, controller.signal)
+    void workflowRequest(`/${reportId}/preparation`, "GET", undefined, controller.signal)
       .then((data) => { if (!controller.signal.aborted) setReport({ id: reportId, jobs: data.jobs }); })
       .catch(() => { if (!controller.signal.aborted) setMessage("The preparation report could not be loaded."); });
     return () => controller.abort();
-  }, [backendUrl, token, reportId, reportUpdated]);
+  }, [reportId, reportUpdated]);
 
   function applySnapshot(snapshot: Awaited<ReturnType<typeof workflowSnapshot>>) {
     setRuns(snapshot.runs);
@@ -274,7 +275,7 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
       try {
-        const result = await workflowSnapshot(backendUrl, token, controller.signal);
+        const result = await workflowSnapshot(controller.signal);
         if (!controller.signal.aborted) applySnapshot(result);
       } catch {
         if (!controller.signal.aborted) setMessage("Live status is unavailable. Refresh to try again.");
@@ -286,10 +287,10 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
       clearTimeout(timer);
       controller.abort();
     };
-  }, [backendUrl, token, running, busy]);
+  }, [running, busy]);
 
   async function refresh() {
-    applySnapshot(await workflowSnapshot(backendUrl, token));
+    applySnapshot(await workflowSnapshot());
   }
 
   async function run(action: () => Promise<void>) {
@@ -305,15 +306,15 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
   }
 
   async function change(route: string, body?: object) {
-    const updated: Workflow = await workflowRequest(backendUrl, token, route, "POST", body);
+    const updated: Workflow = await workflowRequest(route, "POST", body);
     setRuns((current) => [updated, ...(current ?? []).filter((item) => item.id !== updated.id)]);
     setSelectedId(updated.id);
     await refresh();
   }
 
   async function loadOptions() {
-    const response = await fetch(backendUrl + "/api/tailoring", {
-      cache: "no-store", headers: { Authorization: "Bearer " + token.trim() },
+    const response = await apiFetch("/api/tailoring", {
+      cache: "no-store",
     });
     if (!response.ok) throw new Error("The preparation selection could not be loaded.");
     setOptions(await response.json());
@@ -330,7 +331,6 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
 
   function lock() {
     setRuns(null);
-    setToken("");
     setSelectedId(null);
     setMessage("");
     setControl(null);
@@ -352,20 +352,16 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
       <p className="supporting-text mt-2">Review local evidence and see which specialists and tools the supervisor uses.</p>
       {runs === null ? (
         <form className="mt-4 space-y-3" onSubmit={(event) => { event.preventDefault(); void run(refresh); }}>
-          <label className="profile-field block max-w-lg">
-            Local profile token
-            <input autoComplete="off" className="profile-input mt-2 w-full rounded-lg border p-3" disabled={busy} onChange={(event) => setToken(event.target.value)} required type="password" value={token} />
-          </label>
           <button className={button} disabled={busy} type="submit">Open workflows</button>
         </form>
       ) : (
         <div className="mt-4 space-y-5">
-          <SchedulerPanel backendUrl={backendUrl} token={token} />
-          <MemoryPanel backendUrl={backendUrl} token={token} context={memoryScope} onScope={setMemoryScope} />
-          <LearningPanel backendUrl={backendUrl} token={token} />
-          <AnalyticsPanel backendUrl={backendUrl} token={token} />
-          <CareerGuidancePanel backendUrl={backendUrl} token={token} />
-          <CareerWorkflowsPanel backendUrl={backendUrl} token={token} runs={runs} memory={memoryScope} onStarted={async (id) => {
+          <SchedulerPanel />
+          <MemoryPanel context={memoryScope} onScope={setMemoryScope} />
+          <LearningPanel />
+          <AnalyticsPanel />
+          <CareerGuidancePanel />
+          <CareerWorkflowsPanel runs={runs} memory={memoryScope} onStarted={async (id) => {
             setSelectedId(id);
             await refresh();
           }} />
@@ -477,7 +473,7 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
               {report && report.id === reportId && <div className="space-y-2">
                 <h3 className="font-medium">Preparation report</h3>
                 <button className={button} type="button" disabled={busy} onClick={() => void run(async () => {
-                  const data = await workflowRequest(backendUrl, token, `/${selected.id}/preparation`);
+                  const data = await workflowRequest(`/${selected.id}/preparation`);
                   setReport({ id: selected.id, jobs: data.jobs });
                 })}>Refresh document status</button>
                 <ul className="space-y-2">{report.jobs.map((job) => <li className="rounded-lg border p-3" key={job.job_id}>
@@ -542,31 +538,31 @@ export default function WorkflowsSection({ backendUrl }: { backendUrl: string })
               const path = resume
                 ? `/api/tailoring/drafts/${resume.draft_id}/rewrite-input?version=${resume.version}&digest=${digest}`
                 : `/api/jobs/matching/${jobId}/semantic-input?digest=${digest}`;
-              const response = await fetch(backendUrl + path, {
-                cache: "no-store", headers: { Authorization: `Bearer ${token.trim()}` },
+              const response = await apiFetch(path, {
+                cache: "no-store",
               });
               const data = await response.json().catch(() => ({}));
               if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "The skill preview is unavailable.");
               return resume ? { requirements: [], confirmed_skills: data.keywords, slots: data.slots, wording: data.wording } : data;
             }}
             save={(policy) => void run(async () => {
-              await workflowRequest(backendUrl, token, "/control", "PUT", policy);
+              await workflowRequest("/control", "PUT", policy);
               await refresh();
               setMessage("Execution policy saved.");
             })}
             setStop={(engaged) => void run(async () => {
-              await workflowRequest(backendUrl, token, "/emergency", "POST", { engaged });
+              await workflowRequest("/emergency", "POST", { engaged });
               await refresh();
             })}
             decide={(id, body) => void run(async () => {
-              await workflowRequest(backendUrl, token, `/${id}/approval`, "POST", body);
+              await workflowRequest(`/${id}/approval`, "POST", body);
               setSelectedId(id);
               await refresh();
             })}
           />}
           <div className="flex flex-wrap gap-2">
             <button className={button} disabled={busy} onClick={() => void run(refresh)} type="button">Refresh workflows</button>
-            <button className={button} disabled={busy} onClick={lock} type="button">Lock workflows</button>
+            <button className={button} disabled={busy} onClick={lock} type="button">Close workflows</button>
           </div>
         </div>
       )}

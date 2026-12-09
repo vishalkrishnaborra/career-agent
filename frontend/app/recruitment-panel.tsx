@@ -1,5 +1,7 @@
 "use client";
 
+import { apiFetch } from "./session";
+
 import { useState } from "react";
 
 type Application = { id: string; title: string | null; company: string | null };
@@ -13,8 +15,8 @@ type Queue = { items: Mail[]; more: boolean };
 const button = "retry-button rounded-lg border px-3 py-2";
 const input = "profile-input block w-full rounded-lg border p-2";
 
-export default function RecruitmentPanel({ backendUrl, token, applications, onReview }: {
-  backendUrl: string; token: string; applications: Application[]; onReview: () => Promise<void>;
+export default function RecruitmentPanel({ applications, onReview }: {
+  applications: Application[]; onReview: () => Promise<void>;
 }) {
   const [status, setStatus] = useState<Status | null>(null);
   const [queue, setQueue] = useState<Queue | null>(null);
@@ -24,9 +26,9 @@ export default function RecruitmentPanel({ backendUrl, token, applications, onRe
   const [message, setMessage] = useState("");
 
   async function request<T>(path: string, method = "GET", body?: object): Promise<T> {
-    const response = await fetch(backendUrl + "/api/communications" + path, {
+    const response = await apiFetch("/api/communications" + path, {
       method, cache: "no-store", headers: {
-        Authorization: "Bearer " + token.trim(), ...(body ? { "Content-Type": "application/json" } : {}),
+        ...(body ? { "Content-Type": "application/json" } : {}),
       }, body: body ? JSON.stringify(body) : undefined,
     });
     const data = await response.json().catch(() => ({}));

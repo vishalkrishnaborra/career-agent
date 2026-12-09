@@ -110,7 +110,7 @@ def test_profile_api_hides_evidence_excerpts_and_rejects_forged_provenance(
         profile_store=profile_store,
         local_auth_token=PROFILE_TOKEN,
     )
-    ordinary_profile = _request(app, "GET", "/api/profile")
+    ordinary_profile = _request(app, "GET", "/api/profile", token=PROFILE_TOKEN)
     protected_knowledge = _request(
         app, "GET", "/api/knowledge", token=PROFILE_TOKEN
     )
@@ -118,6 +118,7 @@ def test_profile_api_hides_evidence_excerpts_and_rejects_forged_provenance(
         app,
         "PATCH",
         "/api/profile",
+        token=PROFILE_TOKEN,
         json_body={
             "professional": {
                 "skills": [
@@ -160,23 +161,25 @@ def test_profile_creation_rejects_untrusted_professional_confirmation(
         app,
         "POST",
         "/api/profile",
+        token=PROFILE_TOKEN,
         json_body={
             "professional": {"summary": "Synthetic summary"},
             "confirmed_fields": ["professional.summary"],
         },
     )
-    created = _request(app, "POST", "/api/profile", json_body={})
-    unprotected_patch = _request(
+    created = _request(app, "POST", "/api/profile", json_body={}, token=PROFILE_TOKEN)
+    unconfirmed_patch = _request(
         app,
         "PATCH",
         "/api/profile",
+        token=PROFILE_TOKEN,
         json_body={"professional": {"summary": "Unprotected overwrite"}},
     )
-    profile = _request(app, "GET", "/api/profile")
+    profile = _request(app, "GET", "/api/profile", token=PROFILE_TOKEN)
 
     assert response.status_code == 422
     assert created.status_code == 201
-    assert unprotected_patch.status_code == 422
+    assert unconfirmed_patch.status_code == 422
     assert profile.json()["professional"]["summary"] is None
 
 

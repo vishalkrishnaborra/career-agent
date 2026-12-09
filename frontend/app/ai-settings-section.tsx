@@ -1,5 +1,7 @@
 "use client";
 
+import { apiFetch } from "./session";
+
 import { useState } from "react";
 import type { FormEvent } from "react";
 
@@ -50,13 +52,12 @@ const actionClass = "retry-button rounded-lg border px-4 py-2";
 const inputClass = "profile-input mt-2 w-full rounded-lg border p-3";
 const primary = "profile-save rounded-lg border px-4 py-2";
 
-export default function AISettingsSection({ backendUrl }: { backendUrl: string }) {
+export default function AISettingsSection() {
   const [providers, setProviders] = useState<Provider[]>([]);
   const [selected, setSelected] = useState("gemini");
   const [usage, setUsage] = useState<Usage[]>([]);
   const [preferences, setPreferences] = useState<Preferences | null>(null);
   const [orders, setOrders] = useState<Record<(typeof tasks)[number], string>>({ planning: "", extraction: "", evaluation: "" });
-  const [token, setToken] = useState("");
   const [model, setModel] = useState("");
   const [timeout, setTimeoutSeconds] = useState("10");
   const [key, setKey] = useState("");
@@ -64,10 +65,9 @@ export default function AISettingsSection({ backendUrl }: { backendUrl: string }
   const [message, setMessage] = useState("");
 
   async function request(path: string, method = "GET", body?: object) {
-    const response = await fetch(`${backendUrl}/api/ai/${path}`, {
+    const response = await apiFetch(`/api/ai/${path}`, {
       method,
       headers: {
-        Authorization: `Bearer ${token.trim()}`,
         ...(body ? { "Content-Type": "application/json" } : {}),
       },
       cache: "no-store",
@@ -151,7 +151,6 @@ export default function AISettingsSection({ backendUrl }: { backendUrl: string }
     setProviders([]);
     setUsage([]);
     setPreferences(null);
-    setToken("");
     setKey("");
     setModel("");
     setMessage("");
@@ -251,15 +250,11 @@ export default function AISettingsSection({ backendUrl }: { backendUrl: string }
               </table>
             </div>
             <button className={actionClass} disabled={busy} onClick={() => void run(async () => { await refreshProviders(); })} type="button">Refresh status and usage</button>{" "}
-            <button className={actionClass} disabled={busy} onClick={lock} type="button">Lock settings</button>
+            <button className={actionClass} disabled={busy} onClick={lock} type="button">Close settings</button>
           </div>
         </div>
       ) : (
         <form className="mt-4 space-y-3" onSubmit={(event) => { event.preventDefault(); void run(load); }}>
-          <label className="profile-field block max-w-lg">
-            Local profile token
-            <input autoComplete="off" className={inputClass} disabled={busy} onChange={(event) => setToken(event.target.value)} required type="password" value={token} />
-          </label>
           <button className={actionClass} disabled={busy} type="submit">Open AI settings</button>
         </form>
       )}

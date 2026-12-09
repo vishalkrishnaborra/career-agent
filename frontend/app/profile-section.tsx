@@ -1,5 +1,7 @@
 "use client";
 
+import { apiFetch } from "./session";
+
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
@@ -134,11 +136,7 @@ async function errorMessage(response: Response): Promise<string> {
   return `The backend request failed (${response.status}).`;
 }
 
-type ProfileSectionProps = {
-  backendUrl: string;
-};
-
-export default function ProfileSection({ backendUrl }: ProfileSectionProps) {
+export default function ProfileSection() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [status, setStatus] = useState<ProfileStatus>("loading");
   const [profileRefresh, setProfileRefresh] = useState(0);
@@ -152,7 +150,6 @@ export default function ProfileSection({ backendUrl }: ProfileSectionProps) {
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [residence, setResidence] = useState("");
-  const [authorizationToken, setAuthorizationToken] = useState("");
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -161,7 +158,7 @@ export default function ProfileSection({ backendUrl }: ProfileSectionProps) {
     async function loadProfile() {
       setStatus("loading");
       try {
-        const response = await fetch(`${backendUrl}/api/profile`, {
+        const response = await apiFetch(`/api/profile`, {
           cache: "no-store",
         });
         if (response.status === 404) {
@@ -202,7 +199,7 @@ export default function ProfileSection({ backendUrl }: ProfileSectionProps) {
     return () => {
       active = false;
     };
-  }, [backendUrl, profileRefresh]);
+  }, [profileRefresh]);
 
   function toggleWorkMode(mode: WorkMode) {
     setWorkModes((current) =>
@@ -233,9 +230,7 @@ export default function ProfileSection({ backendUrl }: ProfileSectionProps) {
         personal.country_of_residence = residence.trim();
       }
       const hasPersonalUpdate = Object.keys(personal).length > 0;
-      if (hasPersonalUpdate && authorizationToken.trim().length < 32) {
-        throw new Error("Enter the local profile token to update private details.");
-      }
+
 
       const confirmedFields: string[] = [];
       if (confirmRoles && roles.length) {
@@ -250,7 +245,7 @@ export default function ProfileSection({ backendUrl }: ProfileSectionProps) {
         },
         confirmed_fields: confirmedFields,
       };
-      const publicResponse = await fetch(`${backendUrl}/api/profile`, {
+      const publicResponse = await apiFetch(`/api/profile`, {
         method: profile ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(publicPayload),
@@ -274,13 +269,13 @@ export default function ProfileSection({ backendUrl }: ProfileSectionProps) {
         }
         let sensitiveResponse: Response;
         try {
-          sensitiveResponse = await fetch(
-            `${backendUrl}/api/profile/sensitive`,
+          sensitiveResponse = await apiFetch(
+            `/api/profile/sensitive`,
             {
               method: "PUT",
               headers: {
                 "Content-Type": "application/json",
-                Authorization: `Bearer ${authorizationToken.trim()}`,
+
               },
               body: JSON.stringify(sensitivePayload),
             },
@@ -306,7 +301,6 @@ export default function ProfileSection({ backendUrl }: ProfileSectionProps) {
         setEmail("");
         setPhone("");
         setResidence("");
-        setAuthorizationToken("");
         setConfirmPersonalDetails(false);
       }
       setMessage(
@@ -319,7 +313,6 @@ export default function ProfileSection({ backendUrl }: ProfileSectionProps) {
         error instanceof Error ? error.message : "The profile could not be saved.",
       );
     } finally {
-      setAuthorizationToken("");
       setSaving(false);
     }
   }
@@ -498,19 +491,6 @@ export default function ProfileSection({ backendUrl }: ProfileSectionProps) {
                   }
                 />
                 I confirm the private details I entered are accurate
-              </label>
-              <label className="profile-field mt-4 block max-w-lg">
-                Local profile token
-                <input
-                  autoComplete="off"
-                  className="profile-input mt-2 w-full rounded-lg border p-3"
-                  type="password"
-                  value={authorizationToken}
-                  onChange={(event) => setAuthorizationToken(event.target.value)}
-                />
-                <span className="supporting-text mt-1 block">
-                  Used only for this update and not saved in the browser.
-                </span>
               </label>
             </div>
 

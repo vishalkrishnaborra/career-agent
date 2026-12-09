@@ -1,5 +1,7 @@
 "use client";
 
+import { apiFetch } from "./session";
+
 import { useCallback, useState } from "react";
 import type { FormEvent } from "react";
 import OpportunitiesPanel from "./opportunities-panel";
@@ -102,8 +104,7 @@ function Listing({ job, sources }: { job: Posting; sources: Record<string, strin
   );
 }
 
-export default function JobDiscoverySection({ backendUrl }: { backendUrl: string }) {
-  const [token, setToken] = useState("");
+export default function JobDiscoverySection() {
   const [sources, setSources] = useState<Source[] | null>(null);
   const [employers, setEmployers] = useState<Employer[]>([]);
   const [employerQuery, setEmployerQuery] = useState("");
@@ -122,9 +123,9 @@ export default function JobDiscoverySection({ backendUrl }: { backendUrl: string
   const [message, setMessage] = useState("");
 
   const send = useCallback(async <T,>(prefix: string, path: string, method = "GET", body?: object): Promise<T> => {
-    const response = await fetch(`${backendUrl}/api/${prefix}${path}`, {
+    const response = await apiFetch(`/api/${prefix}${path}`, {
       method, cache: "no-store",
-      headers: { Authorization: `Bearer ${token.trim()}`, ...(body ? { "Content-Type": "application/json" } : {}) },
+      headers: { ...(body ? { "Content-Type": "application/json" } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
     if (!response.ok) {
@@ -132,7 +133,7 @@ export default function JobDiscoverySection({ backendUrl }: { backendUrl: string
       throw new Error(typeof error.detail === "string" ? error.detail : "The discovery request failed.");
     }
     return response.json();
-  }, [backendUrl, token]);
+  }, []);
 
   const request = useCallback(<T,>(path: string, method?: string, body?: object) => send<T>("jobs", path, method, body), [send]);
   const workflow = useCallback(<T,>(path: string, method?: string, body?: object) => send<T>("workflows", path, method, body), [send]);
@@ -260,10 +261,6 @@ export default function JobDiscoverySection({ backendUrl }: { backendUrl: string
       <h2 id="job-discovery-title" className="text-2xl font-medium">Job discovery</h2>
       {sources === null ? (
         <form className="mt-4 space-y-3" onSubmit={(event) => { event.preventDefault(); void run(refresh); }}>
-          <label className="profile-field block max-w-lg">
-            Local profile token
-            <input autoComplete="off" className={input} disabled={busy} onChange={(event) => setToken(event.target.value)} required type="password" value={token} />
-          </label>
           <button className={button} disabled={busy} type="submit">Open job discovery</button>
         </form>
       ) : (
@@ -450,9 +447,9 @@ export default function JobDiscoverySection({ backendUrl }: { backendUrl: string
 
           </details>
           <button className={button} disabled={busy} type="button" onClick={() => {
-            setToken(""); setSources(null); setEmployers([]); setSourceDraft(null); setManualPlatform("");
+            setSources(null); setEmployers([]); setSourceDraft(null); setManualPlatform("");
             setImported(null); setMessage("");
-          }}>Lock job discovery</button>
+          }}>Close job discovery</button>
         </div>
       )}
       <p className="profile-message mt-3" role="status">{busy ? "Working…" : message}</p>

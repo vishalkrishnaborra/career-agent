@@ -43,6 +43,7 @@
 | M7.3 — Application outcome analytics | Implemented with local reporting and evidence review |
 | M7.4 — Skill-gap analysis and career recommendations | Implemented with local evidence and learning goals |
 | M7.5 — Personalized career intelligence workflows | Implemented with scoped reviews and persistent action plans |
+| M8.1 — Centralized authentication and session management | Implemented with persistent local sessions |
 
 ## M0.5 verified results
 
@@ -350,3 +351,9 @@ This file records milestone status only; it does not define requirements for pen
 - Added encrypted, comparable assessment snapshots and versioned action plan history. Weekly briefings create one review per configured profile per period. Interview practice reuses the existing application brief and gives local structure and relevance feedback without retaining practice answers.
 - Scope selection remains explicit. Sparse evidence yields coverage guidance. Outcome comparisons reflect rolling observed records. No dependencies or model or external API calls were added.
 - All 234 backend tests passed with real LaTeX compilation enabled. The 17-test integration run covered natural-language routing, scope approval, contextual memory and adaptive learning, outcomes and goal integration, consistent recommendations, sparse data, weekly deduplication, practice feedback, and interrupted-snapshot recovery. Frontend type checking, the production build, `npm audit`, and `pip check` passed.
+
+## M8.1 centralized authentication and session management
+
+- Verified checkpoint `94bd379`. Replaced all dashboard token fields with one sign-in and shared same-origin API requests. Added persistent cookie sessions, single-use local setup codes, origin and CSRF enforcement, idle and absolute expiry, per-session logout, and revocation of all sessions. Protected the base profile routes and preserved the existing approval checks.
+- All 241 backend tests passed with real LaTeX compilation enabled. Session checks covered unauthorized reads and writes, cookie flags, restart recovery, token reuse, origin and CSRF enforcement, expiry, revocation, and workflow approval. Frontend type checking, production build, `npm audit`, and `pip check` passed. No application dependencies were added.
+- Restarted the Windows production frontend and Debian backend with the existing private data directory. Chrome verified one sign-in across Jobs, Workflows, AI settings, and Resume preparation. It also verified refresh, navigation, session recovery across a real backend restart, CSRF rejection, and logout across tabs.

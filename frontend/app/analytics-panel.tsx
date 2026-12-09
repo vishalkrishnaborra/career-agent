@@ -1,5 +1,7 @@
 "use client";
 
+import { apiFetch } from "./session";
+
 import { FormEvent, useState } from "react";
 
 const stages = ["discovered", "shortlisted", "prepared", "submitted", "acknowledged", "interviewed", "rejected", "offered"] as const;
@@ -29,7 +31,7 @@ const percent = (value: number | null) => value === null ? "Unavailable" : new I
 }).format(value);
 const date = (offset: number) => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
 
-export default function AnalyticsPanel({ backendUrl, token }: { backendUrl: string; token: string }) {
+export default function AnalyticsPanel() {
   const [start, setStart] = useState(() => date(-89));
   const [end, setEnd] = useState(() => date(0));
   const [group, setGroup] = useState<Dimension>("career");
@@ -48,9 +50,9 @@ export default function AnalyticsPanel({ backendUrl, token }: { backendUrl: stri
     setReport(undefined);
     setStatus("");
     try {
-      const response = await fetch(backendUrl + "/api/analytics", {
+      const response = await apiFetch("/api/analytics", {
         method: "POST", cache: "no-store", headers: {
-          Authorization: "Bearer " + token.trim(), "Content-Type": "application/json",
+          "Content-Type": "application/json",
         },
         body: JSON.stringify({ start, end, group, filters: choice === null ? {} : { [filter]: choice } }),
       });

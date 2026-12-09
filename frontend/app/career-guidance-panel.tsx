@@ -1,5 +1,7 @@
 "use client";
 
+import { apiFetch } from "./session";
+
 import { FormEvent, useState } from "react";
 
 type Career = { id: string; name: string };
@@ -42,7 +44,7 @@ function Sources({ examples, evidence }: { examples?: Example[]; evidence: Evide
   </details>;
 }
 
-export default function CareerGuidancePanel({ backendUrl, token }: { backendUrl: string; token: string }) {
+export default function CareerGuidancePanel() {
   const [careers, setCareers] = useState<Career[]>();
   const [career, setCareer] = useState("");
   const [filters, setFilters] = useState({ role: "", region: "", industry: "" });
@@ -57,8 +59,8 @@ export default function CareerGuidancePanel({ backendUrl, token }: { backendUrl:
   const goalPath = (id: string) => `/careers/${id}/goals`;
 
   async function request<T>(path: string, method = "GET", body?: object): Promise<T> {
-    const response = await fetch(backendUrl + "/api/career-guidance" + path, {
-      method, cache: "no-store", headers: { Authorization: "Bearer " + token.trim(), ...(body && { "Content-Type": "application/json" }) },
+    const response = await apiFetch("/api/career-guidance" + path, {
+      method, cache: "no-store", headers: { ...(body && { "Content-Type": "application/json" }) },
       body: body && JSON.stringify(body),
     });
     const data = await response.json();

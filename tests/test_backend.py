@@ -394,7 +394,7 @@ def test_sensitive_api_requires_auth_and_never_returns_private_values(
     tmp_path: Path,
 ) -> None:
     app = _profile_app(tmp_path / "data")
-    assert _request(app, "POST", "/api/profile", json_body={}).status_code == 201
+    assert _request(app, "POST", "/api/profile", json_body={}, token=PROFILE_TOKEN).status_code == 201
 
     unauthorized = _request(
         app,
@@ -409,7 +409,7 @@ def test_sensitive_api_requires_auth_and_never_returns_private_values(
         json_body={"personal": {"full_name": "Synthetic Person"}},
         token=PROFILE_TOKEN,
     )
-    ordinary_profile = _get(app, "/api/profile")
+    ordinary_profile = _request(app, "GET", "/api/profile", token=PROFILE_TOKEN)
 
     assert unauthorized.status_code == 401
     assert response.status_code == 200
@@ -424,7 +424,7 @@ def test_unconfigured_sensitive_authorization_fails_closed(
 ) -> None:
     monkeypatch.delenv("FRIDAY_PROFILE_TOKEN", raising=False)
     app = _profile_app(tmp_path / "data", token=None)
-    assert _request(app, "POST", "/api/profile", json_body={}).status_code == 201
+    assert _request(app, "POST", "/api/profile", json_body={}).status_code == 401
 
     response = _request(
         app,
@@ -433,7 +433,7 @@ def test_unconfigured_sensitive_authorization_fails_closed(
         json_body={"personal": {"full_name": "Synthetic Person"}},
     )
 
-    assert response.status_code == 503
+    assert response.status_code == 401
 
 
 def test_invalid_geographic_weights_are_rejected_by_api(tmp_path: Path) -> None:
@@ -441,6 +441,7 @@ def test_invalid_geographic_weights_are_rejected_by_api(tmp_path: Path) -> None:
         _profile_app(tmp_path / "data"),
         "POST",
         "/api/profile",
+        token=PROFILE_TOKEN,
         json_body={
             "preferences": {"preferred_country_weights": {"Example": 1.5}}
         },
@@ -458,6 +459,7 @@ def test_invalid_sensitive_input_is_not_echoed_in_validation_error(
         app,
         "POST",
         "/api/profile",
+        token=PROFILE_TOKEN,
         json_body={},
     )
     assert response.status_code == 201
@@ -478,7 +480,7 @@ def test_profile_deletion_requires_authorized_explicit_confirmation(
     tmp_path: Path,
 ) -> None:
     app = _profile_app(tmp_path / "data")
-    assert _request(app, "POST", "/api/profile", json_body={}).status_code == 201
+    assert _request(app, "POST", "/api/profile", json_body={}, token=PROFILE_TOKEN).status_code == 201
 
     unauthorized_delete = _request(app, "DELETE", "/api/profile")
     missing_confirmation = _request(
@@ -498,7 +500,7 @@ def test_profile_deletion_requires_authorized_explicit_confirmation(
     assert unauthorized_delete.status_code == 401
     assert missing_confirmation.status_code == 400
     assert deleted.status_code == 204
-    assert _get(app, "/api/profile").status_code == 404
+    assert _request(app, "GET", "/api/profile", token=PROFILE_TOKEN).status_code == 404
 
 
 def test_vault_encrypts_and_decrypts_with_authenticated_encryption(

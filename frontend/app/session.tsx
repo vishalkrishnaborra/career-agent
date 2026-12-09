@@ -1,0 +1,176 @@
+"use client";
+
+import { FormEvent, ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
+
+type SessionState = "checking" | "active" | "signed_out" | "unavailable";
+const csrfHeader = "X-Friday-CSRF";
+const channelName = "friday-dashboard-session";
+
+let state: SessionState = "checking";
+let csrf: string | null = null;
+let revision = 0;
+const listeners = new Set<() => void>();
+
+function session(next: SessionState, token: string | null = null) {
+  revision += 1;
+  csrf = token;
+  if (state !== next) {
+    state = next;
+    listeners.forEach((notify) => notify());
+  }
+}
+
+function subscribe(notify: () => void) {
+  listeners.add(notify);
+  return () => { listeners.delete(notify); };
+}
+
+function request(path: string, options: RequestInit = {}) {
+  const url = new URL(path, window.location.origin);
+  if (url.origin !== window.location.origin || !url.pathname.startsWith("/api/") || url.username || url.password) {
+    throw new Error("The API request must stay on the dashboard origin.");
+  }
+  return fetch(url, { ...options, cache: "no-store", credentials: "same-origin", redirect: "error" });
+}
+
+export async function apiFetch(path: string, options: RequestInit = {}): Promise<Response> {
+  const expected = csrf;
+  const headers = new Headers(options.headers);
+  if (expected && !["GET", "HEAD", "OPTIONS"].includes((options.method ?? "GET").toUpperCase())) {
+    headers.set(csrfHeader, expected);
+  }
+  const response = await request(path, { ...options, headers });
+  if (response.status === 401 && response.headers.has("WWW-Authenticate") && expected && csrf === expected) session("signed_out");
+  return response;
+}
+
+async function sessionToken(response: Response) {
+  const value: unknown = (await response.json()).csrf;
+  if (typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value)) {
+    throw new Error("The backend returned an invalid session.");
+  }
+  return value;
+}
+
+async function recover(signal?: AbortSignal) {
+  const started = revision;
+  try {
+    const response = await request("/api/session", { signal });
+    const token = response.ok ? await sessionToken(response) : null;
+    if (signal?.aborted || started !== revision) return;
+    if (token) session("active", token);
+    else if (response.status === 401) session("signed_out");
+    else if (state !== "active") session("unavailable");
+  } catch {
+    if (!signal?.aborted && started === revision && state !== "active") session("unavailable");
+  }
+}
+
+const button = "retry-button rounded-lg border px-3 py-2";
+
+export default function SessionGate({ children }: { children: ReactNode }) {
+  const status = useSyncExternalStore(subscribe, () => state, () => "checking");
+  const codeInput = useRef<HTMLInputElement>(null);
+  const channel = useRef<BroadcastChannel | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    function check() { void recover(controller.signal); }
+    function pageShow(event: PageTransitionEvent) {
+      if (event.persisted) { session("checking"); check(); }
+    }
+    check();
+    window.addEventListener("focus", check);
+    window.addEventListener("online", check);
+    window.addEventListener("pageshow", pageShow);
+    if (typeof BroadcastChannel !== "undefined") {
+      channel.current = new BroadcastChannel(channelName);
+      channel.current.onmessage = (event) => {
+        if (event.data === "signed_out") session("signed_out");
+        else if (event.data === "signed_in") check();
+      };
+    }
+    return () => {
+      controller.abort();
+      window.removeEventListener("focus", check);
+      window.removeEventListener("online", check);
+      window.removeEventListener("pageshow", pageShow);
+      channel.current?.close();
+      channel.current = null;
+    };
+  }, []);
+
+  async function signIn(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const input = codeInput.current;
+    if (!input) return;
+    const code = input.value.trim();
+    input.value = "";
+    setNotice("");
+    setBusy(true);
+    try {
+      const response = await request("/api/session", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }),
+      });
+      if (!response.ok) {
+        const failure = await response.json().catch(() => null);
+        throw new Error(typeof failure?.detail === "string" ? failure.detail : "Sign-in is unavailable.");
+      }
+      session("active", await sessionToken(response));
+      channel.current?.postMessage("signed_in");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Sign-in failed. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function signOut(all = false) {
+    setBusy(true);
+    setNotice("");
+    try {
+      const response = await apiFetch(all ? "/api/session/all" : "/api/session", { method: "DELETE" });
+      if (response.status === 401 && all) throw new Error("Sign in again to revoke other sessions.");
+      if (!response.ok && response.status !== 401) throw new Error("Could not sign out. Try again.");
+      session("signed_out");
+      channel.current?.postMessage("signed_out");
+      setNotice(all ? "All dashboard sessions were revoked." : "Signed out.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not sign out. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <>
+    <section id="dashboard-session" aria-label="Dashboard session" className="info-panel mt-5 space-y-3 rounded-2xl border p-6">
+      {status === "checking" && <p role="status">Checking your dashboard session…</p>}
+      {status === "unavailable" && <>
+        <p role="status">The session service is unavailable.</p>
+        <button type="button" className={button} onClick={() => { session("checking"); void recover(); }}>Retry session</button>
+      </>}
+      {status === "signed_out" && <form className="space-y-3" onSubmit={(event) => void signIn(event)}>
+        <h2 className="text-xl font-medium">Sign in to FRIDAY</h2>
+        <p>Enter a one-time code from your local terminal or your configured local profile token.</p>
+        <label className="block">Local sign-in code
+          <input className="profile-input block w-full max-w-lg rounded-lg border p-2" ref={codeInput}
+            type="password" autoComplete="off" spellCheck={false} required minLength={32} maxLength={512} disabled={busy} />
+        </label>
+        <button type="submit" className={button} disabled={busy}>Sign in</button>
+        <details>
+          <summary className="cursor-pointer">Get a new sign-in code</summary>
+          <p>From the repository root, run <code>python -m backend.sessions setup</code> in the backend environment. Paste the code here within ten minutes.</p>
+        </details>
+      </form>}
+      {status === "active" && <div className="flex flex-wrap items-center gap-3">
+        <p className="mr-auto">Signed in to the dashboard</p>
+        <button type="button" className={button} disabled={busy} onClick={() => void signOut()}>Sign out</button>
+        <button type="button" className={button} disabled={busy} onClick={() => void signOut(true)}>Revoke all sessions</button>
+      </div>}
+      {notice && <p role="status">{notice}</p>}
+    </section>
+    {status === "active" && children}
+  </>;
+}

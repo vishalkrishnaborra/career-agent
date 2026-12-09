@@ -6,7 +6,7 @@ FRIDAY (`career-agent`) is a personal-first project for career research and appl
 
 ## Status
 
-**M5.1 application preparation and M4.6 adaptive resume tailoring.**
+**M8.1 centralized local authentication and dashboard sessions.**
 
 The local app supports encrypted profile details, document review, a professional knowledge base, and guided onboarding. The dashboard includes public job-board discovery, manual listings, specialist workflows, provider settings, approvals, and execution history. Model generation is off by default.
 
@@ -25,21 +25,7 @@ Install the frontend dependencies from the lockfile:
 npm.cmd --prefix frontend ci
 ```
 
-Before starting the backend, create a local authorization token in its PowerShell window. Copy it to the clipboard for Jobs, Workflows, AI settings, Onboarding, private updates in Profile, Documents, and Knowledge Base:
-
-```powershell
-$bytes = New-Object byte[] 32
-$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-$rng.GetBytes($bytes)
-$env:FRIDAY_PROFILE_TOKEN = [Convert]::ToBase64String($bytes)
-$rng.Dispose()
-Set-Clipboard -Value $env:FRIDAY_PROFILE_TOKEN
-```
-
-The token remains in that PowerShell process and is not stored by the frontend. Close the window to clear the process environment.
-After pasting the token where needed, clear the clipboard with `Set-Clipboard -Value ''`.
-
-Start the backend in that window:
+Start the backend:
 
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
@@ -51,11 +37,31 @@ Start the frontend in another:
 npm.cmd --prefix frontend run dev
 ```
 
-Open `http://127.0.0.1:3000`. The frontend uses `http://127.0.0.1:8000` by default. To override it for the frontend process, set the public URL before starting Next.js:
+Open `http://127.0.0.1:3000`. The Windows frontend forwards `/api` to the backend at `http://127.0.0.1:8000` by default. To change the upstream origin, set the server-side environment variable before building or starting the frontend in development:
 
 ```powershell
-$env:NEXT_PUBLIC_BACKEND_URL = "http://127.0.0.1:8000"
+$env:FRIDAY_BACKEND_URL = "http://127.0.0.1:8000"
 ```
+
+### Dashboard sign-in
+
+Generate a one-time code locally, using the same backend environment and data directory as the server. Paste it into **Sign in to FRIDAY** within ten minutes. The code is single-use and generating a new one replaces any unused code.
+
+```powershell
+.\.venv\Scripts\python.exe -m backend.sessions setup
+```
+
+On Debian, run this from the repository root with `FRIDAY_DATA_DIR` set to your existing backend data directory:
+
+```bash
+python -m backend.sessions setup
+```
+
+If the backend already has a configured `FRIDAY_PROFILE_TOKEN`, it also works in the single sign-in form. Keep that value local. Explicit bearer authentication remains available to local API clients when that environment variable is configured. The frontend sends a one-time code or token only in the sign-in request body.
+
+The dashboard session is shared by all sections and survives refreshes and backend restarts. Continue using the same host name and backend data directory. A session expires after seven days at most, with a twelve-hour window that an authenticated write renews. **Sign out** revokes the current session. **Revoke all sessions** also cancels any outstanding setup code. Use a new local code to recover access.
+
+The browser receives a Secure, HttpOnly, host-only cookie with SameSite Strict. Writes require the exact dashboard origin and a session-bound CSRF header. The backend stores only session and setup code hashes. For a future HTTPS deployment, set `FRIDAY_DASHBOARD_ORIGIN` to the exact public HTTPS origin and route `/api` through that origin. This configuration still represents one owner. Existing workflow approvals remain separate.
 
 Run backend tests, frontend type checking, and the production build:
 
@@ -67,7 +73,7 @@ npm.cmd --prefix frontend run build
 
 ## Job discovery
 
-Open **Jobs** with your local profile token. Search the employer directory by name or industry and filter by market, category, or enabled status. The starter directory includes 29 employers across the USA, India and other markets. Markets and company categories are directory tags. Check each listing for its location, eligibility, and work authorization requirements.
+Open **Jobs**. Search the employer directory by name or industry and filter by market, category, or enabled status. The starter directory includes 29 employers across the USA, India and other markets. Markets and company categories are directory tags. Check each listing for its location, eligibility, and work authorization requirements.
 
 ### Opportunities dashboard
 
@@ -112,7 +118,7 @@ Optional **skill review with local Ollama** uses the existing zero-cost gateway 
 
 ## Resume templates
 
-Open **Resume templates** with the local authorization token, then import a UTF-8 `.tex` file or add the synthetic example. Give each template a name, description, and page limit. Imports that need conversion remain editable drafts. A template that passes static inspection and declares a content slot can be selected as the default or locked. [Synthetic LaTeX example](config/templates/synthetic-resume.tex)
+Open **Resume templates**, then import a UTF-8 `.tex` file or add the synthetic example. Give each template a name, description, and page limit. Imports that need conversion remain editable drafts. A template that passes static inspection and declares a content slot can be selected as the default or locked. [Synthetic LaTeX example](config/templates/synthetic-resume.tex)
 
 Use **LaTeX source and conversion** to inspect the source. Highlight literal text inside the document body and map it to a lowercase slot name. The guide can also propose plain `\item` text and group standalone `\section` headings. Review the converted source and slot values before saving. For layouts that need manual conversion, keep the existing typography, margins, headings, and spacing in the source. Replace only editable text with a named slot, such as `<<FRIDAY:candidate-name>>` inside `\textbf{...}`. FRIDAY substitutes escaped single-line text and leaves the enclosing formatting in the layout.
 
@@ -124,7 +130,7 @@ Validation reports unsupported classes, packages, commands, environment issues, 
 
 ### Prepare a resume for a shortlisted job
 
-In **Jobs → Preparation queue**, select **Prepare resume**. Open **Resume preparation** with the local authorization token, create a career profile, and choose a locked resume template or use the locked default. Career profiles have independent target roles, work preferences, and template slot mappings. They draw from the same confirmed professional knowledge base and support any profession.
+In **Jobs → Preparation queue**, select **Prepare resume**. Open **Resume preparation**, create a career profile, and choose a locked resume template or use the locked default. Career profiles have independent target roles, work preferences, and template slot mappings. They draw from the same confirmed professional knowledge base and support any profession.
 
 **Generate resume draft** reads the selected job, recognizes explicit requirements and relevant job terms, and prioritizes confirmed evidence. It can select skills, experience, projects, education, coursework, certifications, and achievements. The before-and-after comparison links suggested wording to the exact Knowledge Base field and shows estimated keyword coverage. Missing or ambiguous requirements are listed for review. Keyword coverage describes the draft’s overlap with recognized terms. Eligibility and employer hiring likelihood are separate.
 
@@ -149,13 +155,10 @@ export FRIDAY_DATA_DIR="$HOME/.local/share/friday"
 docker --host unix:///var/run/docker.sock info --format '{{.OSType}} {{json .SecurityOptions}}'
 docker --host unix:///var/run/docker.sock build -t friday-resume-compiler:1 - < config/resume-compiler.Dockerfile
 FRIDAY_TEST_COMPILER=1 python -m pytest -q tests/test_resume_compiler.py
-read -rsp 'FRIDAY local authorization token: ' FRIDAY_PROFILE_TOKEN
-printf '\n'
-export FRIDAY_PROFILE_TOKEN
 python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
 ```
 
-Use a locally generated token of at least 32 characters. Start the existing frontend on Windows and connect to the backend at `http://127.0.0.1:8000`.
+Start the existing frontend on Windows and open `http://127.0.0.1:3000`. Generate the one-time sign-in code in Debian using the same `FRIDAY_DATA_DIR`.
 
 Load a saved master and choose **Open or convert working template** to map recognizable coursework, skill lists, experience and project bullets, certifications, and achievements. Conversion also recognizes literal entry titles in supported custom heading macros, including multiline calls and pipe-separated certification names. Dates, subtitles, and formatting arguments stay fixed. The default tailoring mapping keeps entry titles with their original descriptions. FRIDAY opens a ready version if one exists or converts an untouched linked draft in place. The converted copy defaults to one page. Use **Preview saved PDF** to check the saved result before locking it or making it the default. The original stays in its private library. Automatic conversion preserves the original source when the original slot values are reapplied. Manual selection remains available for layouts the converter cannot safely recognize.
 
@@ -285,7 +288,7 @@ Application questions, answer text, and revisions stay encrypted in the local va
 
 ## Gmail recruitment review
 
-In **Applications**, unlock with the local profile token and open **Recruitment email**. At final onboarding, enable the Gmail API in your Google project and configure a Web application OAuth client with the exact redirect URI `http://127.0.0.1:8000/api/communications/gmail/callback`. Save its client ID and secret in FRIDAY, prepare the authorization link, and finish consent in a normal browser. FRIDAY requests only `gmail.readonly`. Google Workspace policy or restricted-scope verification can affect access. For an external app in Google's Testing mode, Gmail refresh tokens can expire after seven days. [Google server-side authorization](https://developers.google.com/workspace/gmail/api/auth/web-server) · [Google OAuth token expiration](https://developers.google.com/identity/protocols/oauth2#expiration)
+In **Applications**, open **Recruitment email**. At final onboarding, enable the Gmail API in your Google project and configure a Web application OAuth client with the exact redirect URI `http://127.0.0.1:8000/api/communications/gmail/callback`. Save its client ID and secret in FRIDAY, prepare the authorization link, and finish consent in a normal browser. FRIDAY requests only `gmail.readonly`. Google Workspace policy or restricted-scope verification can affect access. For an external app in Google's Testing mode, Gmail refresh tokens can expire after seven days. [Google server-side authorization](https://developers.google.com/workspace/gmail/api/auth/web-server) · [Google OAuth token expiration](https://developers.google.com/identity/protocols/oauth2#expiration)
 
 **Synchronize Gmail** starts with a recruitment-keyword search covering the previous 90 days, then processes new messages from Gmail history. Large pages take multiple runs. An expired history cursor restarts the same 90-day search. Saved reviews survive interruptions and local disconnects. To remove Google's grant, also revoke the app from your Google account. [Gmail synchronization](https://developers.google.com/workspace/gmail/api/guides/sync)
 
@@ -317,7 +320,7 @@ The preparation task selects shortlisted jobs above the configured estimated fit
 
 ## Briefings and notifications
 
-Open **Briefings and notifications** with the local profile token. The opening briefing shows relevant listings first discovered since your previous visit. The first briefing covers 24 hours. The greeting uses the browser timezone unless you select a notification timezone. It uses your confirmed preferred name or full name when available.
+Open **Briefings and notifications**. The opening briefing shows relevant listings first discovered since your previous visit. The first briefing covers 24 hours. The greeting uses the browser timezone unless you select a notification timezone. It uses your confirmed preferred name or full name when available.
 
 The inbox shows strong estimated job matches, deadlines, tracked recruiter replies, interviews, and a consolidated manual-intervention notice. Each entry can be marked read, marked unread, or dismissed. **Check for new notifications** runs a local check against saved records. For recurring updates, enable **Generate alerts and briefings** in the background scheduler. Quiet hours delay new notifications. Daily and weekly reports appear at the first permitted check after their configured local time. After downtime, FRIDAY creates the latest eligible report for each cadence.
 
@@ -341,7 +344,7 @@ The evidence records typed signals. Job feedback uses the listing's recorded wor
 
 ## Application outcome analytics
 
-Open **Workflows → Application outcome analytics** with your local profile token. Select an inclusive UTC date range, choose a comparison, and run the report. After the first run, select a filter value to narrow the view. Compare career profiles, recorded role titles and locations, employer directory industries, employers, discovery sources, submitted resume versions, or tailoring strategy.
+Open **Workflows → Application outcome analytics**. Select an inclusive UTC date range, choose a comparison, and run the report. After the first run, select a filter value to narrow the view. Compare career profiles, recorded role titles and locations, employer directory industries, employers, discovery sources, submitted resume versions, or tailoring strategy.
 
 Funnel and weekly bars show the first recorded occurrence of each stage per listing. They include matched recruitment activity even when FRIDAY lacks a confirmed submission time. Rates use submissions made in the selected period and matched outcomes observed through report generation. Automatic acknowledgments count separately from substantive replies. Interview conversion measures recorded invitations or scheduling messages. Median response time uses submissions with a timed reply. Pending submissions have neither a recorded rejection nor an offer.
 
@@ -373,7 +376,7 @@ Interview practice uses the selected application's explicit requirements and con
 
 ## Workflows
 
-Open **Workflows** with your local profile token. Select **Career review** to run all six specialists, or select a single specialist. Review the action preview when prompted, then approve and resume. Expand each specialist's report to see tool results and deferred actions. **Sum** and **Maximum** are available as local sample workflows.
+Open **Workflows**. Select **Career review** to run all six specialists, or select a single specialist. Review the action preview when prompted, then approve and resume. Expand each specialist's report to see tool results and deferred actions. **Sum** and **Maximum** are available as local sample workflows.
 
 | Mode | Review required |
 |---|---|
@@ -400,7 +403,7 @@ The execution history records decisions, approvals, tool calls, provider usage, 
 
 ## AI provider settings
 
-Open **AI provider settings** with your local profile token. Select Gemini, Groq, OpenRouter, or Ollama and enter a model ID and timeout. Each cloud provider has its own encrypted key. Leave a key field blank to keep the saved key, or use **Remove saved key** to remove the local copy. Revoke the original key through the provider when needed.
+Open **AI provider settings**. Select Gemini, Groq, OpenRouter, or Ollama and enter a model ID and timeout. Each cloud provider has its own encrypted key. Leave a key field blank to keep the saved key, or use **Remove saved key** to remove the local copy. Revoke the original key through the provider when needed.
 
 Saving settings makes no network request. **Test connection** checks provider or model metadata and shows quota information where available. It sends no prompt or profile data. Ollama uses the fixed loopback address `127.0.0.1:11434` without a key and checks for an installed model. FRIDAY does not install Ollama or pull models. Run a trusted local Ollama daemon with cloud features disabled before using it for private workloads. [Ollama local-only configuration](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features)
 
@@ -414,9 +417,9 @@ Configuration, quotas, and costs are stored locally. Keys use AES-GCM with a DPA
 
 ## Guided onboarding
 
-Open Guided onboarding with your local profile token. Use the links in each step to add private details, enter career preferences, manage professional entries, or review documents. Return to the wizard and select **Refresh review** after changes. Your saved step and skipped fields are restored when you reopen onboarding.
+Open Guided onboarding. Use the links in each step to add private details, enter career preferences, manage professional entries, or review documents. Return to the wizard and select **Refresh review** after changes. Your saved step and skipped fields are restored when you reopen onboarding.
 
-Final confirmation requires a name, email address, country of residence, target roles, employment types, work modes, and at least one professional entry. Confirm professional entries in Knowledge Base and approve or reject any pending document candidates. Uploads and other fields are optional. Profile edits after confirmation require a new final review. Use **Lock onboarding** to clear the wizard's token and review from the current page.
+Final confirmation requires a name, email address, country of residence, target roles, employment types, work modes, and at least one professional entry. Confirm professional entries in Knowledge Base and approve or reject any pending document candidates. Uploads and other fields are optional. Profile edits after confirmation require a new final review. Use **Close onboarding** to return to the dashboard without the open review.
 
 ## Profile and document data
 
@@ -426,7 +429,7 @@ Professional entries use the existing profile database and cover education, skil
 
 Document files, extracted text, filenames and candidate evidence are encrypted with AES-GCM. The profile and document encryption keys are stored separately at `data\private\vault.key` and `data\private\documents.key`. On Windows, each key file is protected with DPAPI for the current Windows user. Back up the complete `data\` directory and retain access to the original Windows account and DPAPI context; losing a key or that context makes the corresponding encrypted data unrecoverable.
 
-Run FRIDAY on loopback for a single local user. The profile token protects onboarding, sensitive profile updates, documents, and knowledge operations. The existing public profile endpoints expose professional information and preferences on loopback, and those profile fields are stored in SQLite without vault encryption. Onboarding responses report missing fields and document conflicts without returning private profile values or raw candidate values. Operating-system access controls protect the local files.
+Run FRIDAY on loopback for a single local user. The dashboard session protects the profile, onboarding, documents, knowledge, and other workspace routes. Professional information and preferences are stored in the existing local profile database. Private profile fields retain their existing vault encryption. Onboarding responses report missing fields and document conflicts without returning private profile values or raw candidate values. Operating-system access controls protect the local files.
 
 ## Principles
 

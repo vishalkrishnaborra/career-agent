@@ -1,5 +1,7 @@
 "use client";
 
+import { apiFetch } from "./session";
+
 import { useState } from "react";
 import type { FormEvent } from "react";
 
@@ -52,8 +54,7 @@ type Review = {
   can_complete: boolean;
 };
 
-export default function OnboardingSection({ backendUrl }: { backendUrl: string }) {
-  const [token, setToken] = useState("");
+export default function OnboardingSection() {
   const [progress, setProgress] = useState<Progress | null>(null);
   const [review, setReview] = useState<Review | null>(null);
   const [confirmed, setConfirmed] = useState(false);
@@ -61,10 +62,9 @@ export default function OnboardingSection({ backendUrl }: { backendUrl: string }
   const [message, setMessage] = useState("");
 
   async function request<T>(route: string, method = "GET", body?: unknown): Promise<T> {
-    const response = await fetch(`${backendUrl}/api/onboarding/${route}`, {
+    const response = await apiFetch(`/api/onboarding/${route}`, {
       method,
       headers: {
-        Authorization: `Bearer ${token.trim()}`,
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -101,7 +101,6 @@ export default function OnboardingSection({ backendUrl }: { backendUrl: string }
   }
 
   function lock() {
-    setToken("");
     setProgress(null);
     setReview(null);
     setConfirmed(false);
@@ -127,18 +126,6 @@ export default function OnboardingSection({ backendUrl }: { backendUrl: string }
       <h2 id="onboarding-title" className="text-2xl font-medium">Guided onboarding</h2>
       {!progress ? (
         <form className="mt-4 space-y-3" onSubmit={unlock}>
-          <label className="profile-field block max-w-lg">
-            Local profile token
-            <input
-              autoComplete="off"
-              className="profile-input mt-2 w-full rounded-lg border p-3"
-              disabled={busy}
-              onChange={(event) => setToken(event.target.value)}
-              required
-              type="password"
-              value={token}
-            />
-          </label>
           <button className={primary} disabled={busy} type="submit">Open onboarding</button>
         </form>
       ) : (
@@ -229,7 +216,7 @@ export default function OnboardingSection({ backendUrl }: { backendUrl: string }
                 <button className={button} disabled={busy} onClick={() => void refresh("reopen")} type="button">Reopen onboarding</button>
               )}
               <button className={button} disabled={busy} onClick={() => void refresh()} type="button">Refresh review</button>
-              <button className={button} disabled={busy} onClick={lock} type="button">Lock onboarding</button>
+              <button className={button} disabled={busy} onClick={lock} type="button">Close onboarding</button>
             </div>
           </div>
         </>

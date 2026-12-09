@@ -1,5 +1,7 @@
 "use client";
 
+import { apiFetch } from "./session";
+
 import { useState } from "react";
 
 const kinds = {
@@ -25,8 +27,8 @@ const button = "retry-button rounded-lg border px-3 py-2";
 const input = "profile-input block rounded-lg border p-2";
 const caption = (value: string) => value.replaceAll("_", " ");
 
-export default function MemoryPanel({ backendUrl, token, context, onScope }: {
-  backendUrl: string; token: string; context: Context; onScope: (scope: Context) => void;
+export default function MemoryPanel({ context, onScope }: {
+  context: Context; onScope: (scope: Context) => void;
 }) {
   const [view, setView] = useState<Memory | null>(null);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
@@ -40,8 +42,8 @@ export default function MemoryPanel({ backendUrl, token, context, onScope }: {
   const [recall, setRecall] = useState<{ id: string; category: string; kind: string; option: string | null }[] | null>(null);
 
   async function request(path = "", method = "GET", body?: object) {
-    const response = await fetch(backendUrl + "/api/memory" + path, {
-      method, cache: "no-store", headers: { Authorization: "Bearer " + token.trim(), ...(body && { "Content-Type": "application/json" }) },
+    const response = await apiFetch("/api/memory" + path, {
+      method, cache: "no-store", headers: { ...(body && { "Content-Type": "application/json" }) },
       body: body && JSON.stringify(body),
     });
     if (response.status === 204) return null;

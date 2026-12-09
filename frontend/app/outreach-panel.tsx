@@ -1,5 +1,7 @@
 "use client";
 
+import { apiFetch } from "./session";
+
 import { useState } from "react";
 
 type App = { id: string; title: string | null; company: string | null };
@@ -16,8 +18,8 @@ const button = "retry-button rounded-lg border px-3 py-2";
 const input = "profile-input block w-full rounded-lg border p-2";
 const name = (app?: App | null) => app ? [app.title, app.company].filter(Boolean).join(" · ") : "Application";
 
-export default function OutreachPanel({ backendUrl, token, applications, selected }: {
-  backendUrl: string; token: string; applications: App[]; selected: App | null;
+export default function OutreachPanel({ applications, selected }: {
+  applications: App[]; selected: App | null;
 }) {
   const [sender, setSender] = useState<Sender | null>(null);
   const [queue, setQueue] = useState<Queue | null>(null);
@@ -31,8 +33,8 @@ export default function OutreachPanel({ backendUrl, token, applications, selecte
   const [notice, setNotice] = useState("");
 
   async function request<T>(path: string, method = "GET", data?: object): Promise<T> {
-    const response = await fetch(backendUrl + "/api/communications" + path, {
-      method, cache: "no-store", headers: { Authorization: "Bearer " + token.trim(),
+    const response = await apiFetch("/api/communications" + path, {
+      method, cache: "no-store", headers: {
         ...(data && { "Content-Type": "application/json" }) }, body: data && JSON.stringify(data),
     });
     const payload = await response.json();

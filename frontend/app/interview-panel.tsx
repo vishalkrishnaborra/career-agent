@@ -1,5 +1,7 @@
 "use client";
 
+import { apiFetch } from "./session";
+
 import { useRef, useState } from "react";
 
 type App = { id: string; title: string | null; company: string | null };
@@ -15,8 +17,8 @@ const button = "retry-button rounded-lg border px-3 py-2";
 const input = "profile-input block w-full rounded-lg border p-2";
 const local = (value: string, timezone?: string) => new Date(value).toLocaleString(undefined, timezone ? { timeZone: timezone, timeZoneName: "short" } : undefined);
 
-export default function InterviewPanel({ backendUrl, token, applications }: {
-  backendUrl: string; token: string; applications: App[];
+export default function InterviewPanel({ applications }: {
+  applications: App[];
 }) {
   const [grant, setGrant] = useState<Connection | null>(null);
   const [data, setData] = useState<{ items: Record[]; sources: Source[] } | null>(null);
@@ -33,8 +35,8 @@ export default function InterviewPanel({ backendUrl, token, applications }: {
   const endRef = useRef<HTMLInputElement>(null);
 
   async function request<T>(path: string, method = "GET", body?: object): Promise<T> {
-    const response = await fetch(backendUrl + "/api/communications" + path, {
-      method, cache: "no-store", headers: { Authorization: "Bearer " + token.trim(),
+    const response = await apiFetch("/api/communications" + path, {
+      method, cache: "no-store", headers: {
         ...(body && { "Content-Type": "application/json" }) }, body: body && JSON.stringify(body),
     });
     const result = await response.json();

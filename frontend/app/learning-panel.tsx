@@ -1,5 +1,7 @@
 "use client";
 
+import { apiFetch } from "./session";
+
 import { useState } from "react";
 
 const keys = {
@@ -20,7 +22,7 @@ const button = "retry-button rounded-lg border px-3 py-2";
 const input = "profile-input block rounded-lg border p-2";
 const label = (value: string) => value.replaceAll("_", " ");
 
-export default function LearningPanel({ backendUrl, token }: { backendUrl: string; token: string }) {
+export default function LearningPanel() {
   const [state, setState] = useState<State | null>(null);
   const [review, setReview] = useState<Review | null>(null);
   const [key, setKey] = useState<Key>("work_mode");
@@ -33,8 +35,8 @@ export default function LearningPanel({ backendUrl, token }: { backendUrl: strin
   const scope = { setting: key, career_id: career || null, task: task ? keys[key].task : null };
 
   async function request<T>(path = "", method = "GET", body?: object): Promise<T> {
-    const response = await fetch(backendUrl + "/api/learning" + path, { method, cache: "no-store",
-      headers: { Authorization: "Bearer " + token.trim(), ...(body && { "Content-Type": "application/json" }) },
+    const response = await apiFetch("/api/learning" + path, { method, cache: "no-store",
+      headers: { ...(body && { "Content-Type": "application/json" }) },
       body: body && JSON.stringify(body) });
     const data = await response.json();
     if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Learning request failed.");

@@ -1,5 +1,7 @@
 "use client";
 
+import { apiFetch } from "./session";
+
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
@@ -48,8 +50,7 @@ function Diagnostics({ issues }: { issues: Issue[] }) {
   </ul> : null;
 }
 
-export default function ResumeTemplateSection({ backendUrl }: { backendUrl: string }) {
-  const [token, setToken] = useState("");
+export default function ResumeTemplateSection() {
   const [templates, setTemplates] = useState<Summary[] | null>(null);
   const [masters, setMasters] = useState<MasterSummary[]>([]);
   const [masterId, setMasterId] = useState("");
@@ -76,9 +77,9 @@ export default function ResumeTemplateSection({ backendUrl }: { backendUrl: stri
   useEffect(() => () => { if (previewPdf) URL.revokeObjectURL(previewPdf); }, [previewPdf]);
 
   async function responseFor(path = "", method = "GET", payload?: object) {
-    const response = await fetch(backendUrl + "/api/templates" + path, {
+    const response = await apiFetch("/api/templates" + path, {
       method, cache: "no-store",
-      headers: { Authorization: "Bearer " + token.trim(), ...(payload ? { "Content-Type": "application/json" } : {}) },
+      headers: { ...(payload ? { "Content-Type": "application/json" } : {}) },
       body: payload ? JSON.stringify(payload) : undefined,
     });
     if (!response.ok) {
@@ -220,10 +221,6 @@ export default function ResumeTemplateSection({ backendUrl }: { backendUrl: stri
   return <section id="resume-templates" aria-labelledby="resume-template-title" className="info-panel mt-5 rounded-2xl border p-6 md:p-8">
     <h2 id="resume-template-title" className="text-2xl font-medium">Resume templates</h2>
     {templates === null ? <form className="mt-3 space-y-2" onSubmit={(event) => { event.preventDefault(); void run(open); }}>
-      <label className="profile-field block max-w-lg">Local authorization token
-        <input className={input} type="password" autoComplete="off" required disabled={busy} value={token}
-          onChange={(event) => setToken(event.target.value)} />
-      </label>
       <button className={button} disabled={busy} type="submit">Open resume templates</button>
     </form> : <div className="mt-4 space-y-5">
       <div className="flex flex-wrap items-end gap-3">
@@ -240,11 +237,11 @@ export default function ResumeTemplateSection({ backendUrl }: { backendUrl: stri
           </select>
         </label>
         <button className={button} type="button" disabled={busy || !!dirty} onClick={() => {
-          setToken(""); setTemplates(null); setSelected(null); setDraft(null); setInspection(null);
+          setTemplates(null); setSelected(null); setDraft(null); setInspection(null);
           setPreviewSource(null); setPreviewPdf(null); setHistoryView(null); setFile(null); setImportName(""); setCopyName("");
           setSlotName(""); setMessage(""); setIssues([]);
           setMasters([]); setMasterId(""); setMasterView(null);
-        }}>Lock template workspace</button>
+        }}>Close template workspace</button>
       </div>
       {dirty && <p className="supporting-text">Unsaved edits <button className="underline" type="button" disabled={busy}
         onClick={() => { if (selected) show(selected); }}>Discard edits</button></p>}

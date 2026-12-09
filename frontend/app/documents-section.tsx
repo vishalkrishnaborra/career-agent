@@ -1,5 +1,7 @@
 "use client";
 
+import { apiFetch } from "./session";
+
 import { useState } from "react";
 import type { FormEvent } from "react";
 
@@ -43,10 +45,6 @@ type DocumentCategory =
   | "project_report"
   | "experience_letter"
   | "other";
-
-type DocumentsSectionProps = {
-  backendUrl: string;
-};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -121,10 +119,7 @@ function statusLabel(status: DocumentStatus): string {
   }
 }
 
-export default function DocumentsSection({
-  backendUrl,
-}: DocumentsSectionProps) {
-  const [authorizationToken, setAuthorizationToken] = useState("");
+export default function DocumentsSection() {
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [fileInputKey, setFileInputKey] = useState(0);
@@ -135,19 +130,12 @@ export default function DocumentsSection({
   const [message, setMessage] = useState("");
   const [loaded, setLoaded] = useState(false);
 
-  const token = authorizationToken.trim();
-
   async function loadDocuments(): Promise<void> {
-    if (token.length < 32) {
-      setMessage("Enter the local profile token to view documents.");
-      return;
-    }
     setBusy(true);
     setMessage("");
     try {
-      const response = await fetch(`${backendUrl}/api/documents`, {
+      const response = await apiFetch(`/api/documents`, {
         cache: "no-store",
-        headers: { Authorization: `Bearer ${token}` },
       });
       if (!response.ok) {
         throw new Error(await responseError(response));
@@ -177,17 +165,13 @@ export default function DocumentsSection({
       setMessage("Choose a document to upload.");
       return;
     }
-    if (token.length < 32) {
-      setMessage("Enter the local profile token before uploading.");
-      return;
-    }
+
     setBusy(true);
     setMessage("");
     try {
-      const response = await fetch(`${backendUrl}/api/documents`, {
+      const response = await apiFetch(`/api/documents`, {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${token}`,
           "Content-Type": "application/octet-stream",
           "X-Document-Filename": encodeURIComponent(selectedFile.name),
           "X-Document-Category": category,
@@ -215,11 +199,10 @@ export default function DocumentsSection({
     setMessage("");
     setCandidates([]);
     try {
-      const response = await fetch(
-        `${backendUrl}/api/documents/${documentId}/preview`,
+      const response = await apiFetch(
+        `/api/documents/${documentId}/preview`,
         {
           cache: "no-store",
-          headers: { Authorization: `Bearer ${token}` },
         },
       );
       if (!response.ok) {
@@ -244,11 +227,10 @@ export default function DocumentsSection({
     setMessage("");
     setPreview(null);
     try {
-      const response = await fetch(
-        `${backendUrl}/api/documents/${documentId}/candidates`,
+      const response = await apiFetch(
+        `/api/documents/${documentId}/candidates`,
         {
           cache: "no-store",
-          headers: { Authorization: `Bearer ${token}` },
         },
       );
       if (!response.ok) {
@@ -275,12 +257,11 @@ export default function DocumentsSection({
     setBusy(true);
     setMessage("");
     try {
-      const response = await fetch(
-        `${backendUrl}/api/documents/${candidate.document_id}/candidates/${candidate.candidate_id}`,
+      const response = await apiFetch(
+        `/api/documents/${candidate.document_id}/candidates/${candidate.candidate_id}`,
         {
           method: "PATCH",
           headers: {
-            Authorization: `Bearer ${token}`,
             "Content-Type": "application/json",
           },
           body: JSON.stringify({ decision }),
@@ -320,11 +301,10 @@ export default function DocumentsSection({
     setBusy(true);
     setMessage("");
     try {
-      const response = await fetch(
-        `${backendUrl}/api/documents/${document.document_id}`,
+      const response = await apiFetch(
+        `/api/documents/${document.document_id}`,
         {
           method: "DELETE",
-          headers: { Authorization: `Bearer ${token}` },
         },
       );
       if (!response.ok) {
@@ -368,19 +348,6 @@ export default function DocumentsSection({
       </div>
 
       <div className="mt-5 grid gap-4 md:grid-cols-[minmax(0,1fr)_auto]">
-        <label className="profile-field">
-          Local profile token
-          <input
-            autoComplete="off"
-            className="profile-input mt-2 w-full rounded-lg border p-3"
-            type="password"
-            value={authorizationToken}
-            onChange={(event) => setAuthorizationToken(event.target.value)}
-          />
-          <span className="supporting-text mt-1 block">
-            Used for document access only; it is not saved in the browser.
-          </span>
-        </label>
         <button
           className="profile-save self-end rounded-lg border px-5 py-3"
           disabled={busy}

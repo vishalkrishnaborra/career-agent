@@ -1,5 +1,7 @@
 "use client";
 
+import { apiFetch } from "./session";
+
 import { useState } from "react";
 
 type Career = { id: string; name: string };
@@ -35,8 +37,8 @@ const progress = { planned: "Planned", in_progress: "In progress", completed: "C
 const title = (text: string) => text.replaceAll("_", " ");
 const time = (value: string) => new Date(value).toLocaleString();
 
-export default function CareerWorkflowsPanel({ backendUrl, token, runs, memory, onStarted }: {
-  backendUrl: string; token: string; runs: Run[]; memory: { career_id: string | null; thread_id: string | null };
+export default function CareerWorkflowsPanel({ runs, memory, onStarted }: {
+  runs: Run[]; memory: { career_id: string | null; thread_id: string | null };
   onStarted: (id: string) => Promise<void>;
 }) {
   const [careers, setCareers] = useState<Career[]>();
@@ -56,8 +58,8 @@ export default function CareerWorkflowsPanel({ backendUrl, token, runs, memory, 
   const [busy, setBusy] = useState(false);
 
   async function request<T>(path: string, method = "GET", body?: object): Promise<T> {
-    const response = await fetch(backendUrl + "/api" + path, {
-      method, cache: "no-store", headers: { Authorization: "Bearer " + token.trim(), ...(body && { "Content-Type": "application/json" }) },
+    const response = await apiFetch("/api" + path, {
+      method, cache: "no-store", headers: { ...(body && { "Content-Type": "application/json" }) },
       body: body && JSON.stringify(body),
     });
     const data = await response.json();

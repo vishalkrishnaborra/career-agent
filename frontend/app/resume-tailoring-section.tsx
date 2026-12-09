@@ -1,5 +1,7 @@
 "use client";
 
+import { apiFetch } from "./session";
+
 import { useEffect, useRef, useState } from "react";
 import TailoringPolicyEditor from "./tailoring-policy-editor";
 import type { FormEvent } from "react";
@@ -85,8 +87,7 @@ function countryWeights(value: FormDataEntryValue | null) {
   }));
 }
 
-export default function ResumeTailoringSection({ backendUrl }: { backendUrl: string }) {
-  const [token, setToken] = useState("");
+export default function ResumeTailoringSection() {
   const [space, setSpace] = useState<Space | null>(null);
   const [draftOffset, setDraftOffset] = useState(0);
   const [careerEdit, setCareerEdit] = useState("");
@@ -143,9 +144,9 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
   }, []);
 
   async function request<T>(path = "", method = "GET", body?: object, service = "tailoring"): Promise<T> {
-    const response = await fetch(backendUrl + "/api/" + service + path, {
+    const response = await apiFetch("/api/" + service + path, {
       method, cache: "no-store",
-      headers: { Authorization: "Bearer " + token.trim(), ...(body ? { "Content-Type": "application/json" } : {}) },
+      headers: { ...(body ? { "Content-Type": "application/json" } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
     const result = await response.json().catch(() => ({}));
@@ -223,8 +224,8 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
     && !detail.stale_evidence_slots.length && !!pdfPreview && detail.status === "preliminary_approved";
 
   async function file(path: string) {
-    const response = await fetch(backendUrl + "/api/tailoring" + path, {
-      cache: "no-store", headers: { Authorization: "Bearer " + token.trim() },
+    const response = await apiFetch("/api/tailoring" + path, {
+      cache: "no-store",
     });
     if (!response.ok) {
       const result = await response.json().catch(() => ({}));
@@ -290,8 +291,6 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
   return <section id="resume-tailoring" className="info-panel mt-5 rounded-2xl border p-6 md:p-8">
     <h2 className="text-2xl font-medium">Resume preparation</h2>
     {space === null ? <form className="mt-3 space-y-2" onSubmit={(event) => { event.preventDefault(); void act(refresh); }}>
-      <label className="block max-w-lg">Local authorization token<input className={input} type="password" autoComplete="off" value={token}
-        onChange={(event) => setToken(event.target.value)} required disabled={busy} /></label>
       <button className={button} type="submit" disabled={busy}>Open resume preparation</button>
     </form> : <div className="mt-4 space-y-5">
       <TailoringPolicyEditor careers={space.careers} request={request} busy={busy || dirty || letterDirty}
@@ -639,10 +638,10 @@ export default function ResumeTailoringSection({ backendUrl }: { backendUrl: str
           onClick={() => void act(() => reviewLetters("reject", letterBatch))}>Reject selected cover letters</button>
       </div>}
       <button className={button} disabled={busy || dirty || letterDirty} type="button" onClick={() => {
-        setSpace(null); setDraftOffset(0); show(null); setToken(""); setBatch({}); setRenderBatch([]); setLetterBatch([]);
+        setSpace(null); setDraftOffset(0); show(null); setBatch({}); setRenderBatch([]); setLetterBatch([]);
         setRequestedDraft(""); setCareerEdit(""); setCareerPick(""); setJob("");
         setMessage("");
-      }}>Lock resume preparation</button>
+      }}>Close resume preparation</button>
     </div>}
     <p className="profile-message mt-3" role="status">{busy ? "Working…" : message}</p>
   </section>;
