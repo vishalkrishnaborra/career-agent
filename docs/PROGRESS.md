@@ -46,6 +46,7 @@
 | M8.1 — Centralized authentication and session management | Implemented with persistent local sessions |
 | M8.2 — Dashboard navigation and workspace organization | Implemented with responsive navigation and deep links |
 | M8.3 — Conversational agent interface | Implemented with encrypted history and supervisor workflows |
+| M8.4 — Integrated job, resume, and application workspace | Implemented with approval-scoped batch preparation and application tracking |
 
 ## M0.5 verified results
 
@@ -372,3 +373,9 @@ This file records milestone status only; it does not define requirements for pen
 - Verified checkpoint `a5c3e20`. Added Conversation as the primary dashboard workspace. Encrypted turns retain thread context and reference actual supervisor workflows. Deterministic commands cover discovery, evaluation, document and application preparation, career advice, and workflow management. Career reviews use existing scoped memory.
 - Added live stages, redacted tool activity, exact inline approvals, retry with a stable scope, cancellation and resume, structured matches and document previews, and contextual links into existing review and intervention panels. Existing session and action approval controls remain in effect. No model calls or application dependencies were added.
 - All 243 backend tests passed with real LaTeX enabled, including opening a generated resume PDF from a conversation-started workflow. Frontend type checking, the production build, `npm audit`, and `pip check` passed. Local Chrome verified sign-in, clarification, inline approval and discovery, job handoffs, cancellation, restored history, context reset, and mobile layout using synthetic data. Removed the test environment after verification.
+
+## M8.4 integrated job, resume, and application workspace
+
+- Verified checkpoint `e366067`. Connected job filters, evidence, and individual and bulk shortlisting to resume review and application preparation. Resume review keeps editing, regeneration, highlighted differences, estimated fit, and exact PDF approval in the existing editor.
+- Added independent preparation results with approval pinned to each record version and input digest. The application board shows persisted status, listing deadlines, upcoming calendar records, and matched communication history. The review queue links to employer listings, unresolved questions, and currently approved PDFs. Submission batches retain their existing transfer and submission authorization and show per-job outcomes.
+- All 244 backend tests passed with real LaTeX enabled. They covered stale preparation scope isolation, document approval invalidation, and mixed outcomes against a controlled submission portal. Frontend type checking, production build, `npm audit`, and `pip check` passed. Chrome verified the ranked job, batch preparation, application board, and Conversation handoffs. It also verified mobile board navigation, workflow recovery links, cancellation, real one-page compilation, both PDF previews, and exact PDF approval using synthetic data. No real applications were submitted and no application dependencies were added.

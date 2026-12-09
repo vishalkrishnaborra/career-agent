@@ -5,6 +5,7 @@ import { apiFetch } from "./session";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import ApplicationBatchPanel from "./application-batch-panel";
+import { ApplicationBoard, ApplicationPreparationMonitor, type TrackerCard } from "./application-workspace";
 import RecruitmentPanel from "./recruitment-panel";
 import OutreachPanel from "./outreach-panel";
 import InterviewPanel from "./interview-panel";
@@ -24,6 +25,7 @@ type Entry = {
   career_id: string | null; prepared: string | null;
 };
 type Application = Entry & {
+  intervention?: string | null;
   recruitment?: { kind: string; received: string } | null;
   application_link: string | null;
   context: Scope; country_override: string | null; ready: boolean; concerns: string[]; unanswered: number;
@@ -37,7 +39,8 @@ type Answer = {
   id: string; version: number; question: string; answer: string; scope: Scope; evidence_ids: string[];
   valid_until: string | null; status: string; created: string; confirmed: boolean;
 };
-type Workspace = { applications: Entry[]; careers: Career[]; jobs: Job[]; fields: Record<string, string>; more: boolean };
+type Workspace = { applications: (Entry & TrackerCard)[]; careers: Career[]; jobs: Job[]; fields: Record<string, string>; more: boolean };
+type TimelineEntry = { channel: string; label: string; at: string };
 type Editor = { id?: string; version?: number; question: string; answer: string; scope: Scope; evidence: string; valid: string };
 type BrowserInspection = {
   id: string; application_id: string; status: string;
@@ -107,6 +110,10 @@ export default function ApplicationSection() {
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [offset, setOffset] = useState(0);
   const [selectedJob, setSelectedJob] = useState<Job | null>(null);
+  const [incomingJobs, setIncomingJobs] = useState<Job[]>([]);
+  const [selectedRecords, setSelectedRecords] = useState<string[]>([]);
+  const [preparationRun, setPreparationRun] = useState("");
+  const [timeline, setTimeline] = useState<TimelineEntry[] | null>(null);
   const [requestedApplication, setRequestedApplication] = useState("");
   const [detail, setDetail] = useState<Application | null>(null);
   const [queue, setQueue] = useState<{ items: Application[]; more: boolean } | null>(null);
@@ -136,6 +143,16 @@ export default function ApplicationSection() {
       if (item?.id) setSelectedJob(item);
     }
     window.addEventListener("friday:prepare-application", select);
+    function selectBatch(event: Event) {
+      const items = (event as CustomEvent<Job[]>).detail;
+      if (Array.isArray(items) && items.length <= 6) setIncomingJobs(items.filter((item) => item?.id));
+    }
+    window.addEventListener("friday:prepare-applications-batch", selectBatch);
+    function selectRun(event: Event) {
+      const id = (event as CustomEvent<string>).detail;
+      if (typeof id === "string" && /^[\da-f-]{36}$/i.test(id)) setPreparationRun(id);
+    }
+    window.addEventListener("friday:open-application-preparation", selectRun);
     function selectRecord(event: Event) {
       const id = (event as CustomEvent<string>).detail;
       if (/^[\da-f-]{36}$/i.test(id)) setRequestedApplication(id);
@@ -143,6 +160,8 @@ export default function ApplicationSection() {
     window.addEventListener("friday:open-application-record", selectRecord);
     return () => {
       window.removeEventListener("friday:prepare-application", select);
+      window.removeEventListener("friday:prepare-applications-batch", selectBatch);
+      window.removeEventListener("friday:open-application-preparation", selectRun);
       window.removeEventListener("friday:open-application-record", selectRecord);
     };
   }, []);
@@ -196,12 +215,32 @@ export default function ApplicationSection() {
   async function refresh(page = offset) {
     setWorkspace(await request<Workspace>("?offset=" + page));
     setOffset(page);
+    setSelectedRecords([]);
+  }
+
+  async function planPreparation(body: object) {
+    const result = await request<{ workflow: { id: string } | null; issues: { job_id: string; issue: string }[] }>(
+      "/preparation-batch", "POST", { ...body, request_id: crypto.randomUUID() },
+    );
+    setPreparationRun(result.workflow?.id ?? "");
+    setMessage(result.issues.map((issue) =>
+      `${incomingJobs.find((job) => job.id === issue.job_id)?.title ?? "Job"}: ${issue.issue}`).join(" · "));
+    setIncomingJobs([]);
+    await refresh(0);
+  }
+
+  function reviewRecord(identifier: string) {
+    void act(async () => {
+      await open(identifier);
+      requestAnimationFrame(() => document.getElementById("application-record")?.scrollIntoView({ block: "start" }));
+    });
   }
 
   async function open(identifier: string) {
     if (detail?.id !== identifier) await closeInspection();
     const next = await request<Application>("/" + identifier + "?options=true");
     if (detail?.id !== identifier) {
+      setTimeline(null);
       setInspection(null);
       setHandoffAuthorized(false);
       setLiveReview(null);
@@ -342,10 +381,32 @@ export default function ApplicationSection() {
     {!workspace ? <form className="mt-3 space-y-2" onSubmit={(event) => { event.preventDefault(); void act(() => refresh(0)); }}>
       <button data-open-workspace className={button} type="submit" disabled={busy}>Open applications</button>
     </form> : <div className="mt-4 space-y-5">
-      <RecruitmentPanel applications={workspace.applications}
-        onReview={async () => { if (detail) await open(detail.id); }} />
-      <OutreachPanel applications={workspace.applications} selected={detail} />
-      <InterviewPanel applications={workspace.applications} />
+      <ApplicationBoard cards={workspace.applications} busy={busy || dispatching} selected={selectedRecords}
+        setSelected={setSelectedRecords} open={reviewRecord} />
+      <div className="flex flex-wrap items-center gap-3">
+        <a className="underline" href="#application-intervention">Manual intervention</a>
+        <button type="button" className={button} disabled={busy || dispatching || !selectedRecords.length}
+          onClick={() => void act(() => planPreparation({ items: workspace.applications.filter((entry) =>
+            selectedRecords.includes(entry.id)).map(({ id, version }) => ({ application_id: id, version })) }))}>
+          Plan preparation for selected records</button>
+      </div>
+      {incomingJobs.length > 0 && <form className="space-y-2 rounded-lg border p-3" onSubmit={(event) => {
+        event.preventDefault();
+        const career = field(new FormData(event.currentTarget), "career");
+        void act(() => planPreparation({ job_ids: incomingJobs.map((job) => job.id), career_id: career || null }));
+      }}>
+        <h3 className="font-semibold">Selected jobs</h3>
+        <ul className="list-disc pl-5">{incomingJobs.map((job) => <li key={job.id}>{title(job)}</li>)}</ul>
+        <label className="block max-w-sm">Batch career profile
+          <select className={input} name="career"><option value="">Match each job to a profile</option>
+            {workspace.careers.map((career) => <option value={career.id} key={career.id}>{career.name}</option>)}
+          </select>
+        </label>
+        <button className={button} type="submit" disabled={busy || dispatching}>Open records and plan preparation</button>
+      </form>}
+      {preparationRun && <div id="application-preparation-progress"><ApplicationPreparationMonitor
+        key={preparationRun} id={preparationRun} cards={workspace.applications} open={reviewRecord}
+        finished={() => void refresh().catch(() => setMessage("Refresh the board to see the latest records."))} /></div>}
       <form id="application-preparation" className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
         event.preventDefault();
         if (dispatching) return;
@@ -387,8 +448,21 @@ export default function ApplicationSection() {
         <button className={button} type="button" disabled={busy || offset === 0} onClick={() => void act(() => refresh(offset - 20))}>Newer applications</button>
         <button className={button} type="button" disabled={busy || !workspace.more} onClick={() => void act(() => refresh(offset + 20))}>Older applications</button>
       </div>}
-      {detail && <article className="space-y-4 rounded-lg border p-4">
+      {detail && <article id="application-record" className="space-y-4 rounded-lg border p-4">
         <h3 className="font-medium">{title(detail)}</h3>
+        <div className="flex flex-wrap gap-3">
+          <a className="underline" href="#conversation" onClick={() => window.dispatchEvent(new CustomEvent("friday:discuss-job", {
+            detail: { id: detail.job_id, title: detail.title, company: detail.company },
+          }))}>Discuss application in Conversation</a>
+          <a className="underline" href="#prepare-documents" onClick={() => window.dispatchEvent(new CustomEvent("friday:queue-preparation", {
+            detail: [{ id: detail.job_id, title: detail.title, company: detail.company }],
+          }))}>Open document preparation for this job</a>
+          <button type="button" className="underline" disabled={busy} onClick={() => void act(async () =>
+            setTimeline(await request<TimelineEntry[]>(path + "/timeline")))}>Load communication history</button>
+        </div>
+        {timeline && (timeline.length ? <ul aria-label="Communication history" className="list-disc pl-5">
+          {timeline.map((item, index) => <li key={index}>{item.label} · {item.channel} · {new Date(item.at).toLocaleString()}</li>)}
+        </ul> : <p>No matched communication history yet.</p>)}
         <p>{detail.ready ? "Ready for your review" : "Preparation needs attention"} · {detail.unanswered} required questions unresolved</p>
         {detail.recruitment && <p>Recruitment status · {detail.recruitment.kind} · {new Date(detail.recruitment.received).toLocaleString()}</p>}
         {detail.prepared && <p>Last supervisor preparation · {new Date(detail.prepared).toLocaleString()}</p>}
@@ -638,13 +712,22 @@ export default function ApplicationSection() {
       </article>}
       <ApplicationBatchPanel request={request} selected={detail} reviewId={liveReview?.review_id}
         openApplication={open} download={downloadApproved} answerText={answerText} />
-      <div className="space-y-2 border-t pt-3">
-        <h3 className="font-medium">Application review queue</h3>
+      <div id="application-intervention" className="space-y-2 border-t pt-3">
+        <h3 className="font-medium">Application review and intervention queue</h3>
         <button className={button} type="button" disabled={busy} onClick={() => void act(() => loadQueue(0))}>Refresh review queue</button>
         {queue && <>
           {queue.items.length === 0 && <p>No unresolved items on this page.</p>}
           <ul className="space-y-2">{queue.items.map((item) => <li className="rounded-lg border p-3" key={item.id}>
-            <button type="button" className="underline" disabled={busy} onClick={() => void act(() => open(item.id))}>{title(item)}</button>
+            <button type="button" className="underline" disabled={busy} onClick={() => reviewRecord(item.id)}>{title(item)}</button>
+            {item.intervention && <p className="capitalize">{item.intervention.replaceAll("_", " ")}</p>}
+            <div className="flex flex-wrap gap-3">
+              {item.application_link && <a className="underline" href={item.application_link} target="_blank" rel="noreferrer">Open employer listing</a>}
+              {(["resume", "letter"] as const).map((kind) => {
+                const { scope, status } = item.documents[kind];
+                return scope && status === "approved" && <button key={kind} className="underline" type="button" disabled={busy}
+                  onClick={() => void act(() => downloadApproved(item, kind, scope))}>Download approved {kind === "resume" ? "resume" : "cover letter"}</button>;
+              })}
+            </div>
             <p>{item.unanswered} required questions unresolved · Resume {label(item.documents.resume.status)} · Cover letter {label(item.documents.letter.status)}</p>
             {item.questions.map((entry) => <p key={entry.id}>{entry.text} · {label(entry.status)}</p>)}
           </li>)}</ul>
@@ -652,6 +735,12 @@ export default function ApplicationSection() {
           {queue.more && <button className={button} type="button" disabled={busy} onClick={() => void act(() => loadQueue(queueOffset + 20))}>Next review page</button>}
         </>}
       </div>
+      <details><summary>Recruitment communications and interviews</summary>
+        <RecruitmentPanel applications={workspace.applications}
+          onReview={async () => { if (detail) await open(detail.id); }} />
+        <OutreachPanel applications={workspace.applications} selected={detail} />
+        <InterviewPanel applications={workspace.applications} />
+      </details>
       <div id="application-answer-bank" className="space-y-3 border-t pt-3">
         <h3 className="font-medium">Answer bank</h3>
         <form className="space-y-2" onSubmit={submitAnswer}>

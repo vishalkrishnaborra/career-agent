@@ -259,6 +259,21 @@ class Interviews:
         with self.apps._db() as db:
             return {"calendar_records": db.execute("SELECT count(*) FROM interviews WHERE status <> 'cancelled'").fetchone()[0]}
 
+    def upcoming(self, applications):
+        if not applications:
+            return {}
+        after = datetime.now(UTC)
+        upcoming = {}
+        with self.apps._db() as db:
+            for row in db.execute(f"""SELECT * FROM interviews WHERE status<>'cancelled'
+                                      AND application_id IN ({','.join('?' for _ in applications)})""", applications):
+                state = self.apps._open(db, "interview", row["id"], row["version"], row["data"], State)
+                event = state.published.event if state.published else state.event
+                current = upcoming.get(row["application_id"])
+                if event.start >= after and (current is None or event.start < current["at"]):
+                    upcoming[row["application_id"]] = {"kind": event.kind, "at": event.start}
+        return upcoming
+
     def dashboard(self):
         with self.apps._db() as db:
             rows = list(db.execute("SELECT id FROM interviews ORDER BY rowid DESC LIMIT 200"))

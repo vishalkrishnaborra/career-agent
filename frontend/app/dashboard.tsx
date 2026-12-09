@@ -50,6 +50,10 @@ const overviewActions = [
 const parentAnchors = new Map([
   ["add-job-source", "job-discovery"],
   ["application-preparation", "applications"],
+  ["application-preparation-progress", "applications"],
+  ["application-intervention", "applications"],
+  ["application-record", "applications"],
+  ["resume-pdf-review", "resume-tailoring"],
   ["career-practice", "career-workflows"],
   ["listing-details", "ranked-matches"],
   ["prepare-documents", "workflows"],

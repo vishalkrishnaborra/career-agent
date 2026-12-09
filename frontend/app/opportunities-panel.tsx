@@ -199,6 +199,8 @@ export default function OpportunitiesPanel<T>({
 
   return <div id="ranked-matches" className="space-y-4 border-t pt-4">
     <h3 className="text-xl font-medium">Opportunities</h3>
+    <details>
+      <summary>Search in your own words</summary>
     <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
       event.preventDefault();
       void act(async () => {
@@ -212,6 +214,7 @@ export default function OpportunitiesPanel<T>({
       </label>
       <button className={button} disabled={busy} type="submit">Interpret request</button>
     </form>
+    </details>
     <div className="flex flex-wrap gap-2" aria-label="Opportunity views">
       {Object.entries({ active: "Opportunities", shortlisted: "Preparation queue", dismissed: "Dismissed", all: "All listings" }).map(([key, name]) =>
         <button className={button} disabled={busy} key={key} type="button" aria-pressed={search.view === key}
@@ -222,7 +225,7 @@ export default function OpportunitiesPanel<T>({
     </div>
     {search.view === "shortlisted" && <p className="supporting-text">Shortlisted listings are queued for future preparation. Open one to review its requirements and source links.</p>}
     <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); apply(draft); }}>
-      <fieldset className="grid gap-2 md:grid-cols-3" disabled={busy}>
+      <fieldset className="grid gap-2 grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))]" disabled={busy}>
         <legend className="font-medium">Search and sort</legend>
         {Object.entries({ query: "Keywords", location: "Location", company: "Company", employment_type: "Employment type" }).map(([key, name]) =>
           <label key={key}>{name}<input className={input} maxLength={key === "query" ? 240 : key === "employment_type" ? 80 : 120}
@@ -334,11 +337,16 @@ export default function OpportunitiesPanel<T>({
         window.dispatchEvent(new CustomEvent("friday:queue-preparation", {
           detail: page.items.filter((item) => checked.includes(item.id)),
         }))}>Prepare selected jobs</a>}
+      {checked.length > 0 && checked.length <= 6 && <a className="underline" href="#application-preparation" onClick={() =>
+        window.dispatchEvent(new CustomEvent("friday:prepare-applications-batch", {
+          detail: page.items.filter((item) => checked.includes(item.id)),
+        }))}>Prepare selected applications</a>}
+      {checked.length > 6 && <p className="supporting-text">Select up to six jobs to plan preparation.</p>}
     </div>
     {learningCareer && <p>Ranking and feedback use the selected career scope. <button type="button" className="underline"
       onClick={() => { sessionStorage.removeItem("friday:ranking-career"); setLearningCareer(""); setOffset(0); }}>Use global preferences</button></p>}
     <p role="status">{loading ? "Loading opportunities…" : `${page.total} ${page.total === 1 ? "opportunity" : "opportunities"}`}</p>
-    <ul className="divide-y" aria-busy={loading}>
+    <ul className="job-feed divide-y" aria-busy={loading}>
       {page.items.map((item) => <li key={item.id} className="flex items-start gap-3 py-2">
         <input type="checkbox" className="mt-1" disabled={busy || loading} aria-label={`Select ${item.title ?? "listing"} at ${item.company ?? "unknown company"}`}
           checked={checked.includes(item.id)} onChange={(event) => setChecked(event.target.checked ? [...checked, item.id] : checked.filter((id) => id !== item.id))} />
@@ -346,6 +354,8 @@ export default function OpportunitiesPanel<T>({
           <button type="button" className="text-left font-medium underline" disabled={busy || loading} onClick={() => show(item.id)}>{item.title ?? "Untitled listing"} · {item.company ?? "Unknown company"}</button>
           <p className="supporting-text capitalize">{item.eligibility} · Fit {item.score}/100 · {item.status}
             {item.disposition !== "new" && ` · ${item.disposition}`}{item.locations.length ? ` · ${item.locations.join(", ")}` : ""}</p>
+          {item.disposition !== "shortlisted" && <button type="button" className="underline mr-3" disabled={busy || loading}
+            aria-label={`Shortlist ${item.title ?? "listing"}`} onClick={() => void act(() => bulk("shortlisted", [item.id]))}>Shortlist</button>}
           <a className="underline" href="#prepare-documents"
             onClick={() => window.dispatchEvent(new CustomEvent("friday:queue-preparation", { detail: [item] }))}>Prepare documents</a>
           {" · "}<a className="underline" href="#application-preparation"

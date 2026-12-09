@@ -22,7 +22,8 @@ from backend.jobs import JobDiscovery
 from backend.job_workspace import JobWorkspace
 from backend.resume_tailoring import RewriteResult, TailoringStore
 from backend.resume_preparation import Preparation, PreparationProgress
-from backend.applications import Applications
+from backend.applications import ApplicationBatchResult, ApplicationBatchTarget, Applications
+from backend.vault import VaultError
 from backend.application_analytics import AnalyticsQuery
 from backend.career_guidance import GuidanceQuery
 from backend.resume_templates import TemplateError
@@ -139,14 +140,14 @@ class WorkflowEngine:
         if not self.store.needs_review(policy, state) or self.store.approval(state.id):
             return None
         model, configuration = self._provider_configuration(state.model_provider) if state.model_provider else (None, None)
-        kind = ("local_preparation" if state.preparation or state.application else "model_generation" if state.model_provider else
+        kind = ("local_preparation" if state.preparation or state.application or state.application_batch else "model_generation" if state.model_provider else
                 "local_compute" if state.context else "workspace_read")
         agents = state.plan.delegates if state.plan else []
         return self._checkpoint(state, owner, preview=ActionPreview(
             kind=kind, objective=state.objective, agents=agents,
             tools=planned_tools(agents, bool(state.plan and state.plan.job_catalogue), bool(state.plan and state.plan.job_matching),
                                 discovery_refresh=bool(state.discovery.source_ids) if state.discovery is not None else None,
-                                preparation=state.preparation is not None, application=state.application is not None,
+                                preparation=state.preparation is not None, application=state.application is not None or bool(state.application_batch),
                                 include_recruitment=bool(state.plan and state.plan.recruitment_summary), career=bool(state.career_focus)),
             values=state.context, provider=state.model_provider, model=model,
             job_id=state.job_id, input_digest=state.input_digest,
@@ -154,6 +155,7 @@ class WorkflowEngine:
             resume=state.resume,
             preparation=state.preparation_targets if state.preparation else None,
             application=state.application,
+            application_batch=state.application_targets if state.application_batch else None,
             career_focus=state.career_focus,
             career_id=str(state.memory_career_id) if state.career_focus else None,
             career_thread_id=str(state.memory_thread_id) if state.career_focus and state.memory_thread_id else None,
@@ -188,8 +190,15 @@ class WorkflowEngine:
             if not self.applications:
                 raise WorkflowError(409, "Application preparation is unavailable.")
             state.input_digest = self.applications.plan(state.application)
+        if state.application_batch:
+            for scope in state.application_batch:
+                try:
+                    digest = await asyncio.to_thread(self.applications.plan, scope)
+                except (TemplateError, JobError, VaultError):
+                    digest = None
+                state.application_targets.append(ApplicationBatchTarget(scope=scope, digest=digest))
         state.plan = WorkflowPlan(
-            operation=state.objective, item_count=len(state.preparation_targets) if state.preparation else len(state.context),
+            operation=state.objective, item_count=len(state.application_batch or state.preparation_targets or state.context),
             delegates=delegates, job_catalogue="job_discovery" in delegates,
             job_matching=True if self._tools and self._tools.has_matching and "job_evaluation" in delegates else None,
             recruitment_summary=True if self._tools and "communication" in delegates and self._tools.has_recruitment() else None,
@@ -206,7 +215,7 @@ class WorkflowEngine:
         owner = runtime.context.owner
         plan = state.plan
         if (
-            plan is None or plan.item_count != (len(state.preparation_targets) if state.preparation else len(state.context))
+            plan is None or plan.item_count != len(state.application_batch or state.preparation_targets or state.context)
             or plan.operation != state.objective
             or plan.delegates != select_specialists(state.objective)
         ):
@@ -217,6 +226,8 @@ class WorkflowEngine:
             return review
         self.store.authorize(state.id, owner)
         policy, _ = self.store.policy()
+        if state.application_batch:
+            return await self._execute_application_batch(state, owner)
         if state.application is not None:
             if not state.attempts:
                 state.attempts = 1
@@ -509,6 +520,36 @@ class WorkflowEngine:
         self._advance(state, "validation")
         return self._checkpoint(state, owner)
 
+    async def _execute_application_batch(self, state, owner):
+        if not self.applications or [item.scope for item in state.application_targets] != state.application_batch:
+            raise WorkflowError(409, "Application preparation scope changed.")
+        if not state.attempts:
+            state.attempts = 1
+            self._checkpoint(state, owner)
+        finished = {item.application_id for item in state.application_results}
+        for target in state.application_targets:
+            identifier = target.scope.application_id
+            if identifier in finished:
+                continue
+            self.store.authorize(state.id, owner)
+            issue = "Application changed or is unavailable."
+            if target.digest:
+                event = AuditEvent(event="tool_started", workflow_id=state.id, agent="application", tool="prepare_application_record")
+                self.store.authorize(state.id, owner, event=event, preparation_key=f"application:{identifier}")
+                try:
+                    await asyncio.to_thread(self.applications.prepare, target.scope, target.digest,
+                                            lambda: self.store.authorize(state.id, owner))
+                    issue = None
+                except (TemplateError, JobError, VaultError):
+                    pass
+                self.store.authorize(state.id, owner)
+                self.store.append_event(AuditEvent(event="tool_finished", workflow_id=state.id, agent="application",
+                                                   tool="prepare_application_record", tool_status="failed" if issue else "succeeded"))
+            state.application_results.append(ApplicationBatchResult(application_id=identifier, prepared=issue is None, issue=issue))
+            self._checkpoint(state, owner)
+        self._advance(state, "validation")
+        return self._checkpoint(state, owner)
+
     async def _execute_preparation(self, state, owner):
         if not self.preparation:
             raise WorkflowError(409, "Document preparation is unavailable.")
@@ -587,6 +628,8 @@ class WorkflowEngine:
         assigned = select_specialists(state.objective)
         if state.application is not None:
             valid = state.application_prepared is True
+        elif state.application_batch:
+            valid = [item.application_id for item in state.application_results] == [item.application_id for item in state.application_batch]
         elif state.preparation is not None:
             valid = ([item.job_id for item in state.preparation_progress] == state.preparation.job_ids and
                      all(item.phase == "complete" for item in state.preparation_progress))
@@ -665,7 +708,7 @@ class WorkflowEngine:
     async def _run(self, state: WorkflowState, owner: str) -> None:
         try:
             with tracing_context(enabled=False):
-                deadline = (_PREPARATION_SECONDS if state.preparation is not None else
+                deadline = (_PREPARATION_SECONDS if state.preparation is not None or state.application_batch else
                             _DISCOVERY_SECONDS if state.discovery is not None else _EXECUTION_SECONDS)
                 async with asyncio.timeout(deadline):
                     await self._graph.ainvoke(
@@ -679,7 +722,7 @@ class WorkflowEngine:
             self._settle(state.id, owner, "interrupted", "interrupted")
             raise
         except TimeoutError:
-            self._settle(state.id, owner, "interrupted" if state.preparation or state.application or state.career_focus else "timed_out", "deadline")
+            self._settle(state.id, owner, "interrupted" if state.preparation or state.application or state.application_batch or state.career_focus else "timed_out", "deadline")
         except (WorkflowError, JobError, TemplateError):
             self._settle(state.id, owner, "failed", "permission_denied")
         except Exception:

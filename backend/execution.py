@@ -12,7 +12,7 @@ from backend.specialists import SpecialistObjective
 from backend.job_models import DiscoveryScope
 from backend.resume_tailoring import DraftScope
 from backend.resume_preparation import PreparationTarget
-from backend.applications import ApplicationScope
+from backend.applications import ApplicationBatchTarget, ApplicationScope
 
 Stage = Literal["planning", "execution", "validation", "completion"]
 Status = Literal["running", "interrupted", "awaiting_approval", "completed", "cancelled", "failed", "timed_out"]
@@ -66,6 +66,7 @@ class ActionPreview(BaseModel):
     resume: DraftScope | None = Field(default=None, exclude_if=lambda value: value is None)
     preparation: list[PreparationTarget] | None = Field(default=None, exclude_if=lambda value: value is None)
     application: ApplicationScope | None = Field(default=None, exclude_if=lambda value: value is None)
+    application_batch: list[ApplicationBatchTarget] | None = Field(default=None, exclude_if=lambda value: value is None)
     career_focus: CareerFocus | None = Field(default=None, exclude_if=lambda value: value is None)
     career_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     career_thread_id: str | None = Field(default=None, exclude_if=lambda value: value is None)

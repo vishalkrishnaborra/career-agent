@@ -100,6 +100,8 @@ export default function ApplicationBatchPanel({ request, selected, reviewId, ope
   }
 
   const queued = batch?.items.some((item) => item.status === "queued");
+  const settled = batch?.items.filter((item) =>
+    ["submitted", "failed", "uncertain", "manual_intervention", "cancelled"].includes(item.status)).length ?? 0;
   const requiresTransfer = Object.keys(items).some((id) => transfers[id]);
   const reviewed = details && batch?.items.some((item) => item.application_id === details.item.application_id &&
     item.revision === details.item.revision && item.status === "pending_review");
@@ -123,6 +125,10 @@ export default function ApplicationBatchPanel({ request, selected, reviewId, ope
     {index && <p>Daily UTC limit {index.daily_limit} · Concurrent dispatch limit {index.concurrency}</p>}
     {batch && <>
       <p role="status">Batch status {batch.status}</p>
+      {batch.items.length > 0 && <div>
+        <progress className="w-full" value={settled} max={batch.items.length} aria-label="Batch entries with an outcome" />
+        <p>{settled} of {batch.items.length} entries have an outcome. <a className="underline" href="#application-intervention">Review interventions</a></p>
+      </div>}
       <div className="flex flex-wrap gap-2">
         <button className={button} disabled={busy || !selected || !reviewId || ["running", "cancelled"].includes(batch.status)}
           onClick={() => void action(() => add(reviewId))}>Save current submission review</button>

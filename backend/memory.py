@@ -320,7 +320,7 @@ class Memory:
         if (stopped or not policy.allow_workspace_reads or state.model_provider or state.status != "completed"
                 or not state.plan or not state.plan.delegates):
             return
-        if state.application or state.resume:
+        if state.application or state.application_batch or state.resume:
             return  # These workflows have separate private, versioned records.
         career = state.memory_career_id
         if state.preparation:

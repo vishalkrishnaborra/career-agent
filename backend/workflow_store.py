@@ -17,7 +17,7 @@ from backend.job_matching import SemanticPairs
 from backend.job_models import DiscoveryScope, OpportunityRunResult, SourceOutcome
 from backend.resume_tailoring import DraftScope, RewriteResult
 from backend.resume_preparation import MAX_PREPARATIONS, PreparationProgress, PreparationScope, PreparationTarget
-from backend.applications import ApplicationScope
+from backend.applications import ApplicationBatchResult, ApplicationBatchTarget, ApplicationScope
 
 from backend.execution import (
     ActionPreview, Approval, ApprovalDecision, AuditEvent, CareerFocus, Destination, ErrorCode,
@@ -41,6 +41,8 @@ class WorkflowStart(BaseModel):
     resume: DraftScope | None = Field(default=None, exclude_if=lambda value: value is None)
     preparation: PreparationScope | None = Field(default=None, exclude_if=lambda value: value is None)
     application: ApplicationScope | None = Field(default=None, exclude_if=lambda value: value is None)
+    application_batch: list[ApplicationScope] | None = Field(default=None, min_length=1, max_length=MAX_PREPARATIONS,
+                                                           exclude_if=lambda value: value is None)
     memory_career_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     memory_thread_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     career_focus: CareerFocus | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -50,14 +52,16 @@ class WorkflowStart(BaseModel):
         if self.career_focus and (self.objective != "career_intelligence" or not self.memory_career_id or not self.request_id):
             raise ValueError("A coordinated career review requires a profile and request ID.")
         if (self.memory_career_id or self.memory_thread_id) and (self.model_provider or self.values or self.preparation
-                                                               or self.application or self.resume or self.discovery):
+                                                               or self.application or self.application_batch or self.resume or self.discovery):
             raise ValueError("Memory scope is available for local specialist reviews.")
         if self.objective == "prepare_application":
-            if (self.application is None or self.values or self.job_id or self.discovery or self.resume
+            if (bool(self.application) == bool(self.application_batch) or self.values or self.job_id or self.discovery or self.resume
                     or self.preparation or self.model_provider or self.request_id is None):
                 raise ValueError("Application preparation requires an application version and request ID.")
+            if self.application_batch and len({item.application_id for item in self.application_batch}) != len(self.application_batch):
+                raise ValueError("Choose distinct application records.")
             return self
-        if self.application is not None:
+        if self.application is not None or self.application_batch:
             raise ValueError("Only application preparation accepts an application scope.")
         if self.objective == "prepare_documents":
             if (self.preparation is None or self.values or self.job_id or self.discovery or self.resume
@@ -140,6 +144,9 @@ class WorkflowState(BaseModel):
     preparation_tools: list[str] = Field(default_factory=list, max_length=2 * MAX_PREPARATIONS, exclude_if=lambda value: not value)
     application: ApplicationScope | None = Field(default=None, exclude_if=lambda value: value is None)
     application_prepared: Literal[True] | None = Field(default=None, exclude_if=lambda value: value is None)
+    application_batch: list[ApplicationScope] = Field(default_factory=list, max_length=MAX_PREPARATIONS, exclude_if=lambda value: not value)
+    application_targets: list[ApplicationBatchTarget] = Field(default_factory=list, max_length=MAX_PREPARATIONS, exclude_if=lambda value: not value)
+    application_results: list[ApplicationBatchResult] = Field(default_factory=list, max_length=MAX_PREPARATIONS, exclude_if=lambda value: not value)
     result: int | None = None
     specialist_reports: list[SpecialistReport] = Field(default_factory=list, max_length=6)
     specialist_summary: SpecialistSummary | None = None
@@ -338,7 +345,7 @@ class WorkflowStore:
     @staticmethod
     def needs_review(policy: ExecutionPolicy, state: WorkflowState) -> bool:
         return (
-            state.model_provider is not None or state.preparation is not None or state.application is not None or policy.mode == "manual"
+            state.model_provider is not None or state.preparation is not None or state.application is not None or bool(state.application_batch) or policy.mode == "manual"
             or (policy.mode == "assisted" and not state.context)
         )
 
@@ -368,7 +375,7 @@ class WorkflowStore:
                     id=str(uuid4()), objective=workflow.objective, context=workflow.values,
                     pause_after_plan=workflow.pause_after_plan, model_provider=workflow.model_provider,
                     use_learned_pause=True if "pause_after_plan" not in workflow.model_fields_set and not any((
-                        workflow.values, workflow.model_provider, workflow.preparation, workflow.application,
+                        workflow.values, workflow.model_provider, workflow.preparation, workflow.application, workflow.application_batch,
                         workflow.resume, workflow.discovery, workflow.job_id,
                     )) else None,
                     job_id=str(workflow.job_id) if workflow.job_id else None,
@@ -376,6 +383,7 @@ class WorkflowStore:
                     resume=workflow.resume,
                     preparation=workflow.preparation,
                     application=workflow.application,
+                    application_batch=workflow.application_batch or [],
                     memory_career_id=workflow.memory_career_id, memory_thread_id=workflow.memory_thread_id, career_focus=workflow.career_focus,
                 )
             if stopped:
@@ -388,7 +396,7 @@ class WorkflowStore:
             state.retry_after = None
             owner = uuid4().hex
             lease = discovery_lease_seconds if state.discovery is not None and discovery_lease_seconds else lease_seconds
-            if state.preparation is not None:
+            if state.preparation is not None or state.application_batch:
                 lease = PREPARATION_LEASE_SECONDS
             self._save(db, state, owner, timestamp + lease)
             if isinstance(workflow, WorkflowStart) and workflow.request_id:
@@ -422,7 +430,7 @@ class WorkflowStore:
                 state.status = "failed"
                 state.add_issue("delivery_uncertain")
                 state.finished_at = now()
-            lease_until = time.time() + PREPARATION_LEASE_SECONDS if state.preparation else row["lease_until"]
+            lease_until = time.time() + PREPARATION_LEASE_SECONDS if state.preparation or state.application_batch else row["lease_until"]
             self._save(db, state, owner, lease_until)
             if previous.stage != state.stage or previous.status != state.status or previous.errors != state.errors:
                 issue = state.errors[-1].code if previous.errors != state.errors else None
@@ -504,6 +512,7 @@ class WorkflowStore:
                     or preview.resume != state.resume
                     or preview.preparation != (state.preparation_targets if state.preparation else None)
                     or preview.application != state.application
+                    or preview.application_batch != (state.application_targets if state.application_batch else None)
                     or preview.career_focus != state.career_focus
                     or preview.career_id != (str(state.memory_career_id) if state.career_focus else None)
                     or preview.career_thread_id != (str(state.memory_thread_id) if state.career_focus and state.memory_thread_id else None)
@@ -512,7 +521,7 @@ class WorkflowStore:
                         preview.agents, bool(state.plan and state.plan.job_catalogue), bool(state.plan and state.plan.job_matching),
                         discovery_refresh=bool(state.discovery.source_ids) if state.discovery is not None else None,
                         preparation=state.preparation is not None,
-                        application=state.application is not None,
+                        application=state.application is not None or bool(state.application_batch),
                         include_recruitment=bool(state.plan and state.plan.recruitment_summary),
                         career=bool(state.career_focus),
                     )

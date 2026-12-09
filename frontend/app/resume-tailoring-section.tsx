@@ -143,6 +143,12 @@ export default function ResumeTailoringSection() {
     return () => window.removeEventListener("friday:open-prepared-draft", prepared);
   }, []);
 
+  useEffect(() => {
+    if (!space || !requestedDraft || busy || dirty || letterDirty) return;
+    setRequestedDraft("");
+    void act(() => change("/drafts/" + requestedDraft));
+  }, [space, requestedDraft, busy, dirty, letterDirty]);
+
   async function request<T>(path = "", method = "GET", body?: object, service = "tailoring"): Promise<T> {
     const response = await apiFetch("/api/" + service + path, {
       method, cache: "no-store",
@@ -295,10 +301,7 @@ export default function ResumeTailoringSection() {
     </form> : <div id="resume-drafts" className="mt-4 space-y-5">
       <TailoringPolicyEditor careers={space.careers} request={request} busy={busy || dirty || letterDirty}
         act={act} changed={async () => { if (detail) await change(draftPath); }} />
-      {requestedDraft && <button className={button} type="button" disabled={busy || dirty || letterDirty} onClick={() => void act(async () => {
-        await change("/drafts/" + requestedDraft);
-        setRequestedDraft("");
-      })}>Load prepared documents</button>}
+      {requestedDraft && (dirty || letterDirty) && <p role="status">Save or discard your edits to open the requested draft.</p>}
       <details className="space-y-3">
         <summary className="font-medium">Career profiles</summary>
         <label className="block max-w-md">Profile to edit<select className={input} value={careerEdit}
@@ -363,7 +366,7 @@ export default function ResumeTailoringSection() {
           </option>)}
         </optgroup>)}
       </select></label>
-      {detail && <article className="space-y-4 rounded-lg border p-4">
+      {detail && <article className="resume-comparison space-y-4 rounded-lg border p-4">
         <div>
           <h3 className="font-medium">{detail.job_title} · {detail.company || "Unknown employer"}</h3>
           <p>{detail.career_name} · Resume version {detail.version} · Pinned template version {detail.template_version}</p>
@@ -400,6 +403,7 @@ export default function ResumeTailoringSection() {
         </div>
         {detail.scores && <p>FRIDAY estimated job fit · {detail.scores.before} to {detail.scores.after} out of 100.
           The estimate uses visible confirmed skills and FRIDAY&apos;s matching rules. Employer ATS scores are unavailable.</p>}
+        <a className="underline" href="#resume-pdf-review">Jump to PDF comparison and exact approval</a>
         <p>Estimated keyword coverage moved from {detail.fit_before} to {detail.fit_after} of {detail.keywords.length} identified terms.</p>
         {detail.keywords.length > 0 && <p className="supporting-text">Job terms · {detail.keywords.join(", ")}</p>}
         {detail.missing.length > 0 && <p>Missing or unconfirmed qualifications · {detail.missing.join(", ")}</p>}
@@ -481,7 +485,7 @@ export default function ResumeTailoringSection() {
           {dirty && <button className={button} type="button" disabled={busy} onClick={() => show(detail)}>Discard unsaved edits</button>}
         </div>
         {preview !== null && <label className="block">Composed LaTeX<textarea className={input + " font-mono"} readOnly rows={10} value={preview} /></label>}
-        <div className="space-y-2 border-t pt-3">
+        <div id="resume-pdf-review" className="space-y-2 border-t pt-3">
           <h4 className="font-medium">Rendered resume</h4>
           {rendered && <p>{rendered.pages} {rendered.pages === 1 ? "page" : "pages"} · Limit {rendered.page_limit} · {
             rendered.approved ? "Rendered PDF approved" : !rendered.current ? "Earlier draft or template" : "PDF approval pending"
@@ -515,6 +519,10 @@ export default function ResumeTailoringSection() {
                 onClick={() => void act(() => reviewRendered("reject", [
                   { draft_id: detail.id, version: detail.version, render_id: rendered.id },
                 ]))}>Revoke PDF approval</button>}
+              {rendered.current && rendered.approved && !dirty && <a className="underline" href="#application-preparation"
+                onClick={() => window.dispatchEvent(new CustomEvent("friday:prepare-application", {
+                  detail: { id: detail.job_id, title: detail.job_title, company: detail.company },
+                }))}>Open application for this job</a>}
             </>}
           </div>
           {pdfPreview && <div className={priorPdf ? "grid gap-3 md:grid-cols-2" : ""}>

@@ -6,7 +6,9 @@ FRIDAY (`career-agent`) is a personal-first project for career research and appl
 
 ## Status
 
-**M8.3 conversational agent interface.**
+**M8.4 integrated job, resume, and application workspace.**
+
+In Opportunities, open a listing to review its requirements and match evidence. Shortlist jobs or select up to six to plan document or application preparation. The Application tracker groups records by status and links to communication history, preparation progress, and unresolved work. Resume preparation shows FRIDAY's estimated match change, the original and tailored PDFs, and the exact PDF approval controls.
 
 The local app supports encrypted profile details, document review, a professional knowledge base, and guided onboarding. The dashboard includes public job-board discovery, manual listings, specialist workflows, provider settings, approvals, and execution history. Model generation is off by default.
 

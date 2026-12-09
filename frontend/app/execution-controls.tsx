@@ -33,6 +33,7 @@ export type Approval = {
     resume?: { draft_id: string; version: number };
     preparation?: { job_id: string; career_id: string | null; template_version: number | null; issue: string | null }[];
     application?: { application_id: string; version: number };
+    application_batch?: { scope: { application_id: string; version: number }; digest: string | null }[];
     career_focus?: string;
     career_id?: string;
     career_thread_id?: string;
@@ -97,6 +98,11 @@ function ApprovalPreview({ approval, busy, decide, reviewScope }: {
         Generated documents await separate review. <a className="underline" href="#workflows">See the preparation report for scope.</a></p>}
       {preview.application && <p>Allow a local readiness check and attachment of current approved documents for application{" "}
         {preview.application.application_id.slice(0, 8)} v{preview.application.version}.</p>}
+      {!!preview.application_batch?.length && <div>
+        <p>Allow local readiness checks and attachment of current approved documents for these versions.</p>
+        <ul className="list-disc pl-5">{preview.application_batch.map(({ scope, digest }) =>
+          <li key={scope.application_id}>Application {scope.application_id.slice(0, 8)} v{scope.version}{digest ? "" : " · Unavailable at planning"}</li>)}</ul>
+      </div>}
       {preview.career_focus && <p>Allow a local {readable(preview.career_focus)} review for career profile {preview.career_id?.slice(0, 8)}
         {preview.career_thread_id && ` with memory thread ${preview.career_thread_id.slice(0, 8)}`}.</p>}
       {preview.discovery && <p>Review the search filters and selected sources in <a className="underline" href="#ranked-matches">Job discovery</a>.</p>}

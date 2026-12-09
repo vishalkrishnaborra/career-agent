@@ -189,6 +189,12 @@ The roadmap gives direction only; milestone-specific instructions and architect 
 - Provide encrypted conversation history and thread-scoped context. Route supported natural-language commands through the existing supervisor and specialist workflows. Use deterministic routing and clarify ambiguous commands.
 - Show live workflow stages, redacted tool activity, actual results, and the exact approval preview. Preserve the supervisor’s approval and recovery boundaries. Link jobs, document previews, and unresolved application work to the authenticated dashboard workspaces.
 
+### M8.4 integrated job, resume, and application workspace
+
+- Connect ranked listings and job evidence to resume review and application preparation. Retain selections during workspace handoffs and keep conversation links available for the selected job.
+- Allow a user-selected application batch to create or reopen existing records and plan local readiness checks. Bind approval to each record version and its preparation inputs. Record each result independently and persist progress through interruptions.
+- Group application records by workflow and recruitment status. Include deadlines, matched communication history, per-job batch outcomes, and links to unresolved questions and exact approved documents. Keep document approval, data transfer, and submission authorization separate.
+
 ## Operational limitations
 
 - BYOK does not remove provider quotas or availability limits.

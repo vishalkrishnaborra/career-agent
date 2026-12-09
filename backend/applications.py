@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from hashlib import sha256
 from uuid import UUID, uuid4
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from backend.application_answers import (
     DEFAULT_FIELDS, PERSONAL_PATHS, STANDARD, AnswerEdit, AnswerScope, AnswerUpdate, AnswerVersion,
@@ -18,7 +18,7 @@ from backend.cover_letters import CoverLetters
 from backend.learning import Scope as LearningScope
 from backend.job_matching import _COMMON_COUNTRIES, _countries, _country, evaluate, listing_requirements
 from backend.job_models import JobError, OpportunitySearch, safe_job_url
-from backend.resume_preparation import _career_for
+from backend.resume_preparation import MAX_PREPARATIONS, _career_for
 from backend.resume_tailoring import RenderDecision, TailoringStore, _job_digest
 from backend.resume_templates import TemplateError, TemplateModel, VersionGuard
 from backend.vault import Vault, VaultError
@@ -27,6 +27,33 @@ from backend.vault import Vault, VaultError
 class ApplicationScope(TemplateModel):
     application_id: UUID
     version: int = Field(strict=True, ge=1, le=2_000_000_000)
+
+
+class ApplicationBatchPlan(TemplateModel):
+    items: list[ApplicationScope] = Field(default_factory=list, max_length=MAX_PREPARATIONS)
+    job_ids: list[UUID] = Field(default_factory=list, max_length=MAX_PREPARATIONS)
+    career_id: UUID | None = None
+    request_id: UUID
+
+    @model_validator(mode="after")
+    def distinct_selection(self):
+        if bool(self.items) == bool(self.job_ids):
+            raise ValueError("Choose jobs or existing application records.")
+        keys = self.job_ids or [item.application_id for item in self.items]
+        if len(set(keys)) != len(keys):
+            raise ValueError("Choose distinct jobs or applications.")
+        return self
+
+
+class ApplicationBatchTarget(TemplateModel):
+    scope: ApplicationScope
+    digest: str | None
+
+
+class ApplicationBatchResult(TemplateModel):
+    application_id: UUID
+    prepared: bool
+    issue: str | None = None
 
 
 class ApplicationSettings(TemplateModel):
@@ -571,10 +598,7 @@ class Applications:
         with self._db() as db:
             row, data = self._application(db, identifier)
             answers = self._answers(db)
-            recruitment = db.execute("""SELECT kind, received FROM recruitment_mail
-                WHERE application_id = ? AND kind <> 'recruiter'
-                ORDER BY CASE WHEN kind IN ('offer', 'rejected') THEN 0 WHEN kind = 'acknowledged' THEN 2 ELSE 1 END,
-                         received DESC, id LIMIT 1""", (row["id"],)).fetchone()
+            recruitment = self._recruitment(db, row["id"])
         view = self._details(row, data, answers, privacy=True)
         learning = getattr(self, "learning", None)
         if learning and learning.effective("answer_review", data.career_id, "application") == "screening_first":
@@ -588,20 +612,82 @@ class Applications:
         with self._db() as db:
             rows = list(db.execute("SELECT id FROM applications ORDER BY created DESC, id LIMIT 21 OFFSET ?", (offset,)))
             records = [self._application(db, row["id"]) for row in rows[:20]]
+            summaries = [self._tracking(db, row, data) for row, data in records]
         jobs = self.workspace.search(OpportunitySearch(view="shortlisted", show_filtered=True), 50, 0, private=False)
-        return {"applications": [self._summary(row, data) for row, data in records], "more": len(rows) > 20,
+        return {"applications": summaries, "more": len(rows) > 20,
                 "careers": [{"id": career.id, "name": career.name} for career in self.tailoring.configured_careers()],
                 "jobs": [{"id": item.id, "title": item.title, "company": item.company} for item in jobs.items], "fields": STANDARD}
+
+    @staticmethod
+    def _recruitment(db, identifier):
+        return db.execute("""SELECT kind,received FROM recruitment_mail
+            WHERE application_id=? AND decision IN ('automatic','confirmed') AND kind<>'recruiter'
+            ORDER BY CASE kind WHEN 'offer' THEN 0 WHEN 'rejected' THEN 0 WHEN 'interview' THEN 1
+                               WHEN 'assessment' THEN 1 ELSE 2 END,received DESC,id LIMIT 1""", (identifier,)).fetchone()
+
+    def _tracking(self, db, row, data):
+        summary = self._summary(row, data)
+        identifier = row["id"]
+        job, _ = self._job(row)
+        execution = db.execute("SELECT status FROM application_executions WHERE application_id=?", (identifier,)).fetchone()
+        batch = db.execute("""SELECT status,reason FROM application_batch_items WHERE application_id=?
+            ORDER BY rowid DESC LIMIT 1""", (identifier,)).fetchone()
+        inspection = db.execute("SELECT status FROM browser_inspections WHERE application_id=?", (identifier,)).fetchone()
+        recruitment = self._recruitment(db, identifier)
+        status = execution["status"] if execution else None
+        intervention = None
+        if status in {"failed", "uncertain", "manual_intervention"}:
+            intervention = status
+        elif status != "submitted" and batch and batch["status"] in {"manual_intervention", "failed", "uncertain"}:
+            intervention = batch["reason"] or batch["status"]
+        elif status != "submitted" and inspection and inspection["status"] in {
+            "captcha", "login", "mfa", "restricted", "unsupported", "manual_only", "manual_navigation", "expired",
+        }:
+            intervention = inspection["status"]
+        lane = ("outcome" if recruitment and recruitment["kind"] in {"offer", "rejected"} else
+                "interview" if recruitment and recruitment["kind"] in {"interview", "assessment"} else
+                "submitted" if status == "submitted" or recruitment else
+                "intervention" if intervention else "prepared" if row["prepared"] else "draft")
+        return {**summary, "lane": lane, "execution_status": status,
+                "recruitment": dict(recruitment) if recruitment else None,
+                "intervention": intervention,
+                "deadline": job.details.deadline if job else None, "application_link": application_link(job)}
+
+    def timeline(self, identifier):
+        with self._db() as db:
+            self._application(db, identifier)
+            events = [dict(item) for item in db.execute("""SELECT 'recruitment' AS channel,kind AS label,received AS at
+                FROM recruitment_mail WHERE application_id=? AND decision IN ('confirmed','automatic') AND received IS NOT NULL
+                UNION ALL SELECT 'outreach',kind || ' ' || status,updated FROM outreach_messages WHERE application_id=?
+                ORDER BY at DESC LIMIT 30""", (str(identifier), str(identifier)))]
+        return events
 
     def review_queue(self, offset):
         with self._db() as db:
             rows = list(db.execute("SELECT id FROM applications ORDER BY updated DESC, id LIMIT 21 OFFSET ?", (offset,)))
             records = [self._application(db, row["id"]) for row in rows[:20]]
             answers = self._answers(db)
+            tracking = {row["id"]: self._tracking(db, row, data) for row, data in records}
         return {"items": [
-            {**item, "questions": [question for question in item["questions"] if question["status"] != "answered"]}
-            for row, data in records for item in [self._details(row, data, answers, privacy=False)] if not item["ready"]
+            {**item, **tracking[row["id"]], "questions": [question for question in item["questions"] if question["status"] != "answered"]}
+            for row, data in records if tracking[row["id"]]["lane"] in {"draft", "prepared", "intervention"}
+            for item in [self._details(row, data, answers, privacy=False)]
+            if not item["ready"] or tracking[row["id"]]["intervention"]
         ], "more": len(rows) > 20}
+
+    def intake_batch(self, command):
+        if command.items:
+            return command.items, []
+        scopes, issues = [], []
+        for job_id in command.job_ids:
+            try:
+                record = self.create(ApplicationStart(job_id=job_id, career_id=command.career_id))
+                scope = ApplicationScope(application_id=record["id"], version=record["version"])
+                if scope not in scopes:
+                    scopes.append(scope)
+            except (JobError, TemplateError, VaultError):
+                issues.append({"job_id": job_id, "issue": "Application record could not be prepared."})
+        return scopes, issues
 
     def plan(self, scope):
         with self._db() as db:

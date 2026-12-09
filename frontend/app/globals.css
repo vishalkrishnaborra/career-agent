@@ -320,3 +320,42 @@ footer {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+.job-feed li {
+  align-items: baseline;
+}
+
+.application-board {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(13rem, 1fr);
+  align-items: start;
+  gap: 0.75rem;
+  overflow-x: auto;
+  padding: 0.25rem 0.125rem 0.75rem;
+}
+
+.application-lane {
+  display: grid;
+  gap: 0.65rem;
+  border: 1px solid currentColor;
+  border-color: color-mix(in srgb, currentColor 22%, transparent);
+  border-radius: 0.75rem;
+  padding: 0.75rem;
+}
+
+.application-card {
+  display: grid;
+  gap: 0.4rem;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  border-radius: 0.5rem;
+  padding: 0.65rem;
+  overflow-wrap: anywhere;
+}
+
+.resume-comparison del {
+  background: color-mix(in srgb, #d33d4e 23%, transparent);
+}
+
+.resume-comparison ins {
+  background: color-mix(in srgb, #24a96c 23%, transparent);
+}

@@ -124,6 +124,7 @@ type Workflow = {
   specialist_summary: { agents: number; successful_tools: number; unsuccessful_tools: number } | null;
   updated_at: string;
   application?: { application_id: string; version: number };
+  application_batch?: { application_id: string; version: number }[];
   career_assessment_id?: string;
 };
 
@@ -470,6 +471,10 @@ export default function WorkflowsSection() {
               <p className="supporting-text">Execution attempts {selected.attempts}</p>
               {selected.application && <p>Application {selected.application.application_id.slice(0, 8)} · v{selected.application.version} ·{" "}
                 <a className="underline" href="#applications">Open application workspace</a></p>}
+              {!!selected.application_batch?.length && <p>{selected.application_batch.length} application records ·{" "}
+                <a className="underline" href="#application-preparation-progress" onClick={() =>
+                  window.dispatchEvent(new CustomEvent("friday:open-application-preparation", { detail: selected.id }))}>
+                  Open preparation progress</a></p>}
               {report && report.id === reportId && <div className="space-y-2">
                 <h3 className="font-medium">Preparation report</h3>
                 <button className={button} type="button" disabled={busy} onClick={() => void run(async () => {

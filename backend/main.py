@@ -87,7 +87,7 @@ from backend.application_answers import AnswerEdit, AnswerUpdate
 from backend.browser_inspection import BrowserHandoff, BrowserSessions, BrowserStart, BrowserTarget
 from backend.application_batches import ApplicationBatches, BatchApproval, BatchItem, ManualSubmission
 from backend.live_applications import LiveApplications, LiveReview, LiveSubmit
-from backend.applications import ApplicationDocuments, ApplicationRun, ApplicationScope, ApplicationStart, ApplicationUpdate, QuestionEdit
+from backend.applications import ApplicationBatchPlan, ApplicationDocuments, ApplicationRun, ApplicationScope, ApplicationStart, ApplicationUpdate, QuestionEdit
 from backend.application_analytics import OutcomeAnalytics, analytics_router
 from backend.career_guidance import CareerGuidance, guidance_router
 from backend.career_workflows import CareerWorkflows, career_router
@@ -617,7 +617,11 @@ def create_app(
 
     @application.get("")
     def application_workspace(offset: int = Query(default=0, ge=0, le=2_000_000_000)):
-        return applications.workspace_view(offset)
+        view = applications.workspace_view(offset)
+        upcoming = interviews.upcoming([item["id"] for item in view["applications"]])
+        for item in view["applications"]:
+            item["upcoming"] = upcoming.get(item["id"])
+        return view
 
     @application.post("", status_code=201)
     async def create_application(request: Request):
@@ -626,6 +630,22 @@ def create_app(
     @application.get("/review")
     def application_review_queue(offset: int = Query(default=0, ge=0, le=2_000_000_000)):
         return applications.review_queue(offset)
+
+    @application.post("/preparation-batch", status_code=202)
+    async def prepare_application_batch(command: ApplicationBatchPlan):
+        policy, stopped = workflows.store.policy()
+        if stopped or not policy.allow_workspace_reads:
+            raise WorkflowError(403, "Supervisor controls currently block application preparation.")
+        scopes, issues = await run_in_threadpool(applications.intake_batch, command)
+        if not scopes:
+            return {"workflow": None, "issues": issues}
+        state = workflows.start(WorkflowStart(objective="prepare_application", request_id=command.request_id,
+                                              application_batch=scopes))
+        return {"workflow": state, "issues": issues}
+
+    @application.get("/{application_id}/timeline")
+    def application_timeline(application_id: UUID):
+        return applications.timeline(application_id)
 
     @application.get("/answers")
     def answer_bank():
