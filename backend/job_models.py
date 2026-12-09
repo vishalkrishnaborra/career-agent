@@ -311,6 +311,13 @@ class OpportunitySearch(JobModel):
 class DiscoveryScope(JobModel):
     search: OpportunitySearch = Field(default_factory=OpportunitySearch)
     source_ids: list[UUID] = Field(default_factory=list, max_length=4)
+    job_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @model_validator(mode="after")
+    def selected_job_stays_local(self):
+        if self.job_id and self.source_ids:
+            raise ValueError("Evaluate a selected listing locally.")
+        return self
 
     @field_validator("source_ids")
     @classmethod
@@ -329,6 +336,15 @@ class SourceOutcome(JobModel):
     message: str | None = None
 
 
+class OpportunityMatchSummary(JobModel):
+    id: UUID
+    title: str | None
+    company: str | None
+    score: float
+    eligibility: Eligibility
+
+
 class OpportunityRunResult(JobModel):
     total: int
     job_ids: list[UUID] = Field(max_length=20)
+    matches: list[OpportunityMatchSummary] = Field(default_factory=list, max_length=20)

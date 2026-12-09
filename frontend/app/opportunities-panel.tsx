@@ -38,10 +38,10 @@ const workflowIssues: Record<string, string> = {
 };
 
 export default function OpportunitiesPanel<T>({
-  request, workflow, startReview, sources, revision, imported, reloadSources, renderJob,
+  request, workflow, startReview, sources, revision, imported, reloadSources, renderJob, selectedListing,
 }: {
   request: Request; workflow: Request; startReview: (id: string, requestId: string) => Promise<string>;
-  sources: Source[]; revision: number; imported: string | null; reloadSources: () => Promise<void>;
+  sources: Source[]; revision: number; imported: string | null; reloadSources: () => Promise<void>; selectedListing: string;
   renderJob: (job: T, sources: Record<string, string>) => ReactNode;
 }) {
   const [draft, setDraft] = useState<Search | null>(null);
@@ -182,6 +182,10 @@ export default function OpportunitiesPanel<T>({
       requestAnimationFrame(() => document.getElementById("listing-details")?.scrollIntoView({ block: "nearest" }));
     });
   }
+
+  useEffect(() => {
+    if (selectedListing) show(selectedListing);
+  }, [selectedListing]);
 
   const sourceName = (id: string) => {
     const source = sources.find((item) => item.id === id);
@@ -346,6 +350,8 @@ export default function OpportunitiesPanel<T>({
             onClick={() => window.dispatchEvent(new CustomEvent("friday:queue-preparation", { detail: [item] }))}>Prepare documents</a>
           {" · "}<a className="underline" href="#application-preparation"
             onClick={() => window.dispatchEvent(new CustomEvent("friday:prepare-application", { detail: item }))}>Prepare application</a>
+          {" · "}<a className="underline" href="#conversation"
+            onClick={() => window.dispatchEvent(new CustomEvent("friday:discuss-job", { detail: item }))}>Discuss job</a>
         </div>
       </li>)}
     </ul>

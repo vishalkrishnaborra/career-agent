@@ -1,0 +1,365 @@
+"""Encrypted conversations that reference real supervisor workflows."""
+
+from datetime import UTC, datetime
+import re
+from typing import Literal
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, Depends
+from fastapi.concurrency import run_in_threadpool
+from pydantic import Field, StrictBool, ValidationError, field_validator
+
+from backend.applications import ApplicationScope
+from backend.career_workflows import question_focus
+from backend.execution import ApprovalDecision, WorkflowError
+from backend.job_models import DiscoveryScope, JobError, OpportunitySearch
+from backend.job_workspace import interpret_search
+from backend.memory import _PRIVATE_TEXT
+from backend.resume_preparation import PreparationCommand, interpret_preparation
+from backend.resume_templates import TemplateError, TemplateModel
+from backend.workflow_store import WorkflowStart
+
+Action = Literal["approve", "reject", "pause", "resume", "cancel", "retry"]
+Intent = Literal["discovery", "evaluation", "documents", "application", "career", "management", "clarification"]
+MANAGEMENT = re.compile(r"(?:please )?(pause|resume|continue|cancel|stop|status|show status)(?: (?:the |this |my )?(?:current |last )?(?:workflow|run))?[.!]?", re.I)
+
+
+class Message(TemplateModel):
+    request_id: UUID
+    text: str = Field(min_length=2, max_length=400)
+    job_id: UUID | None = None
+    clear_job: StrictBool = False
+    career_id: UUID | None = None
+    application_id: UUID | None = None
+    source_ids: list[UUID] = Field(default_factory=list, max_length=4)
+
+    @field_validator("text")
+    @classmethod
+    def safe_text(cls, text):
+        text = " ".join(text.split())
+        if len(text) < 2 or not text.isprintable() or _PRIVATE_TEXT.search(text):
+            raise ValueError("Use plain text without credentials or contact addresses.")
+        return text
+
+
+class Turn(TemplateModel):
+    message: Message
+    intent: Intent
+    note: str | None = None
+    plan: WorkflowStart | None = None
+    workflow_id: UUID | None = None
+    selected_job: UUID | None = None
+    selected_career: UUID | None = None
+    selected_application: UUID | None = None
+    action: Action | None = None
+    target_turn: UUID | None = None
+
+
+class Control(TemplateModel):
+    action: Action
+    revision: int | None = Field(default=None, strict=True, ge=1)
+
+
+def classify(text):
+    clean = text.casefold()
+    if match := MANAGEMENT.fullmatch(clean):
+        return "management", {"stop": "cancel", "continue": "resume", "status": None, "show status": None}.get(match[1], match[1])
+    if re.match(r"(?:please )?(?:prepare|tailor|draft|generate) (?:my |a )?(?:resumes?|cover letters?|(?:application )?documents?)\b", clean):
+        return "documents", None
+    if re.fullmatch(r"(?:please )?(?:prepare|review|check) (?:my |the |this |an? )?application(?: readiness)?[.!?]?", clean):
+        return "application", None
+    if re.match(r"(?:please )?(?:evaluate|rank|score|compare|assess)\b", clean) and re.search(r"\b(jobs?|roles?|matches|listings?|opportunities|fit)\b", clean):
+        return "evaluation", None
+    if re.match(r"(?:please )?(?:find|show(?: me)?|search for|look for|list|discover)\b", clean) and re.search(
+            r"\b(jobs?|roles?|internships?|listings?|opportunities|positions|openings)\b", clean):
+        return "discovery", None
+    if re.search(r"\b(fit|match)\b.*\b(this|selected) (?:job|role|listing)\b", clean):
+        return "evaluation", None
+    if clean.startswith(("what ", "which ", "how ", "why ", "can i ", "assess ", "review ", "career ")):
+        try:
+            return "career", question_focus(text)
+        except TemplateError:
+            pass
+    return "clarification", None
+
+
+class Conversations:
+    def __init__(self, workflows):
+        self.workflows = workflows
+        self.apps = workflows.applications
+        self.workspace = self.apps.workspace
+
+    @staticmethod
+    def _thread(db, identifier):
+        if not db.execute("SELECT 1 FROM conversations WHERE id=?", (str(identifier),)).fetchone():
+            raise TemplateError(404, "Conversation not found.")
+
+    def _decode(self, db, row):
+        return self.apps._open(db, "conversation", f"{row['conversation_id']}:{row['id']}", 1, row["data"], Turn)
+
+    def _turn(self, db, identifier, turn_id):
+        row = db.execute("SELECT * FROM conversation_turns WHERE conversation_id=? AND id=?",
+                         (str(identifier), str(turn_id))).fetchone()
+        if row is None:
+            raise TemplateError(404, "Conversation turn not found.")
+        return self._decode(db, row)
+
+    def _save(self, db, identifier, turn):
+        stamp = datetime.now(UTC).isoformat()
+        key = str(turn.message.request_id)
+        data = self.apps._seal(db, "conversation", f"{identifier}:{key}", 1, turn)
+        db.execute("""INSERT INTO conversation_turns VALUES (?,?,?,?)
+            ON CONFLICT(id) DO UPDATE SET data=excluded.data""", (key, str(identifier), stamp, data))
+        db.execute("UPDATE conversations SET updated=? WHERE id=?", (stamp, str(identifier)))
+
+    def index(self):
+        with self.apps._db() as db:
+            return [dict(row) for row in db.execute("SELECT id,updated FROM conversations ORDER BY updated DESC,id LIMIT 100")]
+
+    def create(self):
+        identifier = uuid4()
+        with self.apps._db(write=True) as db:
+            if db.execute("SELECT count(*) FROM conversations").fetchone()[0] >= 100:
+                raise TemplateError(409, "The local conversation limit has been reached.")
+            db.execute("INSERT INTO conversations VALUES (?,?)", (str(identifier), datetime.now(UTC).isoformat()))
+        return {"id": identifier}
+
+    def history(self, identifier):
+        with self.apps._db() as db:
+            self._thread(db, identifier)
+            return [self.public(self._decode(db, row)) for row in db.execute(
+                "SELECT * FROM conversation_turns WHERE conversation_id=? ORDER BY rowid", (str(identifier),))]
+
+    @staticmethod
+    def public(turn):
+        return {"id": turn.message.request_id, "text": turn.message.text, "intent": turn.intent, "note": turn.note,
+                "workflow_id": turn.workflow_id, "retryable": bool(turn.plan and not turn.workflow_id),
+                "action": turn.action, "target_turn": turn.target_turn, "selected_job": turn.selected_job}
+
+    def _plan(self, identifier, message, previous):
+        intent, option = classify(message.text)
+        def inherit(field, explicit):
+            return explicit or (getattr(previous[0], field) if previous else None)
+
+        turn = Turn(message=message, intent=intent,
+                    selected_job=None if message.clear_job else inherit("selected_job", message.job_id),
+                    selected_career=inherit("selected_career", message.career_id),
+                    selected_application=inherit("selected_application", message.application_id))
+        request = {"request_id": message.request_id}
+        if message.source_ids and intent != "discovery":
+            turn.note = "Source selections apply to discovery. Clear them for this command."
+            return turn
+        if intent not in {"management", "clarification"}:
+            policy, stopped = self.workflows.store.policy()
+            if stopped or not policy.allow_workspace_reads:
+                turn.note = "Supervisor controls currently block new workspace runs."
+                return turn
+        try:
+            if intent == "management":
+                target = next((item for item in previous if item.workflow_id), None)
+                if target:
+                    turn.target_turn, turn.action = target.message.request_id, option
+                    turn.note = "Use the workflow controls to apply this action to the attached run." if option else "Here is the current state of the attached run."
+                else:
+                    turn.note = "This conversation has no workflow to manage."
+            elif intent == "discovery":
+                search = interpret_search(re.sub(r"^(?:please )?discover\s+", "", message.text, flags=re.I))
+                turn.plan = WorkflowStart(objective="discover_opportunities", discovery=DiscoveryScope(
+                    search=search, source_ids=message.source_ids), **request)
+            elif intent == "evaluation":
+                prior = next((item.plan.discovery.search for item in previous if item.plan and item.plan.discovery
+                              and item.intent == "discovery"), None)
+                many = re.search(r"\b(these|those|previous|results|matches)\b", message.text, re.I)
+                if many and prior:
+                    scope = DiscoveryScope(search=prior)
+                elif turn.selected_job:
+                    job, _ = self.workspace.jobs.identity(str(turn.selected_job))
+                    scope = DiscoveryScope(job_id=job.id, search=OpportunitySearch(view="all", show_filtered=True))
+                elif prior and not re.search(r"\b(this|selected|that)\b", message.text, re.I):
+                    scope = DiscoveryScope(search=prior)
+                else:
+                    turn.note = "Choose a job from results or find jobs before asking for an evaluation."
+                    return turn
+                turn.plan = WorkflowStart(objective="discover_opportunities", discovery=scope, **request)
+            elif intent == "documents":
+                shortlist = interpret_preparation(message.text)
+                if not shortlist and not turn.selected_job:
+                    turn.note = "Choose a job, or ask to prepare resumes for shortlisted jobs."
+                    return turn
+                scope = self.workflows.preparation.command_scope(PreparationCommand(
+                    command=message.text, request_id=message.request_id, career_id=turn.selected_career,
+                    job_ids=[] if shortlist else [turn.selected_job]))
+                turn.plan = WorkflowStart(objective="prepare_documents", preparation=scope, **request)
+            elif intent == "application":
+                if not turn.selected_application:
+                    turn.note = "Choose an existing application, or open Applications to create a record for the selected job."
+                    return turn
+                with self.apps._db() as db:
+                    row, data = self.apps._application(db, turn.selected_application)
+                if (not message.application_id and turn.selected_job and str(turn.selected_job) != row["job_id"]):
+                    turn.note = "Choose an existing application for the selected job."
+                    return turn
+                turn.selected_career = data.career_id
+                scope = ApplicationScope(application_id=row["id"], version=row["version"])
+                turn.plan = WorkflowStart(objective="prepare_application", application=scope, **request)
+            elif intent == "career":
+                careers = self.apps.tailoring.configured_careers()
+                if not turn.selected_career and len(careers) == 1:
+                    turn.selected_career = careers[0].id
+                if not turn.selected_career or turn.selected_career not in {item.id for item in careers}:
+                    turn.note = "Choose a career profile before starting this review."
+                    return turn
+                turn.plan = WorkflowStart(objective="career_intelligence", career_focus=option, **request,
+                                          memory_career_id=turn.selected_career, memory_thread_id=identifier)
+            else:
+                turn.note = "Try finding jobs, evaluating a selected job, preparing a resume or application, or asking for career advice."
+        except (TemplateError, JobError) as error:
+            if error.status >= 500:
+                raise
+            turn.note = str(error)
+        except ValidationError:
+            turn.note = "Narrow the command or choose a valid job, source, or career profile."
+        return turn
+
+    def record(self, identifier, message):
+        with self.apps._db() as db:
+            self._thread(db, identifier)
+            existing = db.execute("SELECT * FROM conversation_turns WHERE id=?", (str(message.request_id),)).fetchone()
+            if existing:
+                if existing["conversation_id"] != str(identifier):
+                    raise TemplateError(409, "This message ID is already in use.")
+                turn = self._decode(db, existing)
+                if turn.message != message:
+                    raise TemplateError(409, "This message ID has different content.")
+                return turn
+            rows = db.execute("SELECT * FROM conversation_turns WHERE conversation_id=? ORDER BY rowid DESC",
+                              (str(identifier),)).fetchall()
+            if len(rows) >= 100:
+                raise TemplateError(409, "Start a new conversation to continue.")
+            recent = [self._decode(db, row) for row in rows]
+        turn = self._plan(identifier, message, recent)
+        with self.apps._db(write=True) as db:
+            latest = db.execute("SELECT id FROM conversation_turns WHERE conversation_id=? ORDER BY rowid DESC LIMIT 1",
+                                (str(identifier),)).fetchone()
+            if (latest[0] if latest else None) != (rows[0]["id"] if rows else None):
+                raise TemplateError(409, "Conversation changed. Refresh it before sending another message.")
+            if db.execute("SELECT 1 FROM conversation_turns WHERE id=?", (str(message.request_id),)).fetchone():
+                raise TemplateError(409, "This message ID is already in use.")
+            self._save(db, identifier, turn)
+        return turn
+
+    def attach(self, identifier, turn_id, workflow_id):
+        with self.apps._db(write=True) as db:
+            turn = self._turn(db, identifier, turn_id)
+            if not turn.workflow_id:
+                turn.workflow_id, turn.note = UUID(workflow_id), None
+                self._save(db, identifier, turn)
+        return self.public(turn)
+
+    def failed_start(self, identifier, turn_id, detail):
+        with self.apps._db(write=True) as db:
+            turn = self._turn(db, identifier, turn_id)
+            if not turn.workflow_id:
+                turn.note = detail
+                self._save(db, identifier, turn)
+        return self.public(turn)
+
+    async def launch(self, identifier, turn):
+        if turn.plan is None or turn.workflow_id:
+            return self.public(turn)
+        try:
+            run = self.workflows.start(turn.plan)
+        except WorkflowError as error:
+            return await run_in_threadpool(self.failed_start, identifier, turn.message.request_id, str(error))
+        return await run_in_threadpool(self.attach, identifier, turn.message.request_id, run.id)
+
+    def load_turn(self, identifier, turn_id):
+        with self.apps._db() as db:
+            return self._turn(db, identifier, turn_id)
+
+    def run(self, identifier, turn_id):
+        turn = self.load_turn(identifier, turn_id)
+        if turn.target_turn:
+            turn = self.load_turn(identifier, turn.target_turn)
+        if not turn.workflow_id:
+            raise TemplateError(404, "No workflow is attached to this message.")
+        return turn, str(turn.workflow_id)
+
+    def projection(self, identifier, turn_id):
+        turn, workflow = self.run(identifier, turn_id)
+        state = self.workflows.store.get(workflow)
+        result = {"id": workflow, "status": state.status, "stage": state.stage, "attempts": state.attempts,
+                  "completed_stages": state.completed_stages, "intent": turn.intent,
+                  "agents": state.plan.delegates if state.plan else [], "tool_calls": state.tool_calls,
+                  "activity": [item for item in reversed(self.workflows.store.history())
+                               if item.workflow_id == workflow and item.tool][-10:],
+                  "issues": [item.code for item in state.errors], "approval": self.workflows.store.approval(workflow),
+                  "discovery": state.opportunities, "sources": state.source_outcomes}
+        policy, stopped = self.workflows.store.policy()
+        if state.status == "completed" and policy.allow_workspace_reads and not stopped:
+            if state.preparation:
+                result["documents"] = self.workflows.preparation.report(state.preparation_targets, state.preparation_progress)
+            if state.application:
+                record = self.apps.detail(state.application.application_id)
+                result["application"] = {key: record[key] for key in ("id", "job_id", "title", "company", "ready", "unanswered", "concerns")}
+            if state.career_assessment_id:
+                report = self.workflows.career_reviews.get(state.memory_career_id, state.career_assessment_id)
+                result["career"] = {key: report[key] for key in ("id", "roles", "counts", "recommendations")}
+        return result
+
+    def options(self):
+        careers = self.apps.tailoring.configured_careers()
+        with self.apps._db() as db:
+            applications = [self.apps._summary(*self.apps._application(db, row["id"]))
+                            for row in db.execute("SELECT id FROM applications ORDER BY updated DESC LIMIT 30")]
+        return {"careers": [{"id": item.id, "name": item.name} for item in careers],
+                "applications": [{key: item[key] for key in ("id", "title", "company")} for item in applications],
+                "sources": [{"id": item.id, "name": item.company} for item in self.workspace.jobs.sources() if item.enabled]}
+
+
+def conversation_router(service, authorize):
+    router = APIRouter(prefix="/api/conversations", dependencies=[Depends(authorize)])
+
+    @router.get("")
+    def index():
+        return service.index()
+
+    @router.post("", status_code=201)
+    def create():
+        return service.create()
+
+    @router.get("/options")
+    def options():
+        return service.options()
+
+    @router.get("/{identifier}")
+    def history(identifier: UUID):
+        return service.history(identifier)
+
+    @router.post("/{identifier}/messages", status_code=202)
+    async def send(identifier: UUID, message: Message):
+        turn = await run_in_threadpool(service.record, identifier, message)
+        return await service.launch(identifier, turn)
+
+    @router.get("/{identifier}/turns/{turn_id}")
+    def projection(identifier: UUID, turn_id: UUID):
+        return service.projection(identifier, turn_id)
+
+    @router.post("/{identifier}/turns/{turn_id}")
+    async def control(identifier: UUID, turn_id: UUID, command: Control):
+        if command.action == "retry":
+            turn = await run_in_threadpool(service.load_turn, identifier, turn_id)
+            return await service.launch(identifier, turn)
+        _, workflow = await run_in_threadpool(service.run, identifier, turn_id)
+        if command.action in {"approve", "reject"}:
+            if command.revision is None:
+                raise TemplateError(422, "Review the current approval revision first.")
+            await run_in_threadpool(service.workflows.decide, workflow,
+                                    ApprovalDecision(revision=command.revision, decision=command.action))
+        elif command.action == "resume":
+            service.workflows.start(workflow)
+        else:
+            service.workflows.stop(workflow, cancel=command.action == "cancel")
+        return await run_in_threadpool(service.projection, identifier, turn_id)
+
+    return router

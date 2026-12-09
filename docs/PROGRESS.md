@@ -45,6 +45,7 @@
 | M7.5 — Personalized career intelligence workflows | Implemented with scoped reviews and persistent action plans |
 | M8.1 — Centralized authentication and session management | Implemented with persistent local sessions |
 | M8.2 — Dashboard navigation and workspace organization | Implemented with responsive navigation and deep links |
+| M8.3 — Conversational agent interface | Implemented with encrypted history and supervisor workflows |
 
 ## M0.5 verified results
 
@@ -365,3 +366,9 @@ This file records milestone status only; it does not define requirements for pen
 - Preserved in-page state when switching workspaces. Existing job handoffs carry the selection into document or application preparation for review. Kept the M8.1 session and approval checks in place. No application dependencies or external deployments were required.
 - Verified the previously reported M8.1 temporary directory contained only browser-test packages and removed it.
 - All 241 backend tests passed with real LaTeX compilation enabled. Frontend type checking, the production build, `npm audit`, and `pip check` passed. Local Chrome tests with synthetic records verified mobile and desktop navigation, deep links before and after sign-in, keyboard focus, browser history, both job handoffs, session recovery, CSRF rejection, and sign-out. Removed temporary test dependencies and synthetic data after validation.
+
+## M8.3 conversational agent interface
+
+- Verified checkpoint `a5c3e20`. Added Conversation as the primary dashboard workspace. Encrypted turns retain thread context and reference actual supervisor workflows. Deterministic commands cover discovery, evaluation, document and application preparation, career advice, and workflow management. Career reviews use existing scoped memory.
+- Added live stages, redacted tool activity, exact inline approvals, retry with a stable scope, cancellation and resume, structured matches and document previews, and contextual links into existing review and intervention panels. Existing session and action approval controls remain in effect. No model calls or application dependencies were added.
+- All 243 backend tests passed with real LaTeX enabled, including opening a generated resume PDF from a conversation-started workflow. Frontend type checking, the production build, `npm audit`, and `pip check` passed. Local Chrome verified sign-in, clarification, inline approval and discovery, job handoffs, cancellation, restored history, context reset, and mobile layout using synthetic data. Removed the test environment after verification.

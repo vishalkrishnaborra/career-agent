@@ -6,7 +6,7 @@ FRIDAY (`career-agent`) is a personal-first project for career research and appl
 
 ## Status
 
-**M8.2 dashboard navigation and workspace organization.**
+**M8.3 conversational agent interface.**
 
 The local app supports encrypted profile details, document review, a professional knowledge base, and guided onboarding. The dashboard includes public job-board discovery, manual listings, specialist workflows, provider settings, approvals, and execution history. Model generation is off by default.
 
@@ -65,7 +65,15 @@ The browser receives a Secure, HttpOnly, host-only cookie with SameSite Strict. 
 
 ### Dashboard workspaces
 
-After signing in, start in **Overview** for briefings and links to common tasks. Use the workspace navigation for opportunities, resumes, applications, workflows and insights, profile and evidence, and settings. Each workspace keeps its open view while you switch sections. Direct links and browser Back and Forward select the linked workspace. Jobs can hand a selection to document or application preparation for review. Follow the existing action and approval controls to proceed.
+After signing in, start in **Conversation**, or open **Overview** for briefings and links to common tasks. Use the workspace navigation for opportunities, resumes, applications, workflows and insights, profile and evidence, and settings. Each workspace keeps its open view while you switch sections. Direct links and browser Back and Forward select the linked workspace. Jobs can hand a selection to document or application preparation for review. Follow the existing action and approval controls to proceed.
+
+### Conversation
+
+Ask FRIDAY to find jobs, evaluate a selected listing or the previous results, prepare resumes for shortlisted jobs, prepare an existing application, or review your career strategy. Discovery searches the saved catalogue unless you select configured sources to refresh. Use the scope controls to choose a career profile or an existing application. **Discuss job** carries a listing from Opportunities into Conversation.
+
+Conversation history is stored encrypted locally. Follow-up commands can reuse the thread’s selected job, career profile, application, and previous search. Career reviews use the same scoped memory as the Career Intelligence Agent. Supported commands run locally without a model provider. When a command is unclear, the interface asks for the missing selection or offers supported examples.
+
+The conversation shows live workflow stages, activity, results, and the exact approval preview. Approval and execution are separate actions. To manage a run, ask for its status, pause, resume, or cancellation, then use the controls for the attached workflow. If a launch fails, retrying the same message retains its original scope and workflow identity. Job results, PDF previews, application questions, and further manual work link to the existing authenticated workspaces. Document and submission approvals stay in those workspaces.
 
 Run backend tests, frontend type checking, and the production build:
 

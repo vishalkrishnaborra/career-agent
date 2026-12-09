@@ -495,14 +495,17 @@ class WorkflowEngine:
         ))
         cancel_ranking = Event()
         try:
-            page = await asyncio.to_thread(self._workspace.search, scope.search, 20, 0, private=False, cancelled=cancel_ranking)
+            page = await asyncio.to_thread(self._workspace.search, scope.search, 20, 0, private=False,
+                                           cancelled=cancel_ranking, job_id=scope.job_id)
         finally:
             cancel_ranking.set()
         self.store.authorize(state.id, owner)
         self.store.append_event(AuditEvent(
             event="tool_finished", workflow_id=state.id, agent="job_evaluation", tool="rank_opportunities", tool_status="succeeded",
         ))
-        state.opportunities = OpportunityRunResult(total=page.total, job_ids=[item.id for item in page.items])
+        state.opportunities = OpportunityRunResult(total=page.total, job_ids=[item.id for item in page.items],
+                                                   matches=[item.model_dump(include={"id", "title", "company", "score", "eligibility"})
+                                                            for item in page.items])
         self._advance(state, "validation")
         return self._checkpoint(state, owner)
 

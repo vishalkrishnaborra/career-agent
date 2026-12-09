@@ -107,6 +107,7 @@ export default function ApplicationSection() {
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [offset, setOffset] = useState(0);
   const [selectedJob, setSelectedJob] = useState<Job | null>(null);
+  const [requestedApplication, setRequestedApplication] = useState("");
   const [detail, setDetail] = useState<Application | null>(null);
   const [queue, setQueue] = useState<{ items: Application[]; more: boolean } | null>(null);
   const [queueOffset, setQueueOffset] = useState(0);
@@ -135,8 +136,22 @@ export default function ApplicationSection() {
       if (item?.id) setSelectedJob(item);
     }
     window.addEventListener("friday:prepare-application", select);
-    return () => window.removeEventListener("friday:prepare-application", select);
+    function selectRecord(event: Event) {
+      const id = (event as CustomEvent<string>).detail;
+      if (/^[\da-f-]{36}$/i.test(id)) setRequestedApplication(id);
+    }
+    window.addEventListener("friday:open-application-record", selectRecord);
+    return () => {
+      window.removeEventListener("friday:prepare-application", select);
+      window.removeEventListener("friday:open-application-record", selectRecord);
+    };
   }, []);
+
+  useEffect(() => {
+    if (!workspace || !requestedApplication || dispatching || busy) return;
+    setRequestedApplication("");
+    void act(() => open(requestedApplication));
+  }, [workspace, requestedApplication, dispatching, busy]);
 
   useEffect(() => {
     if (!detail?.id) return;

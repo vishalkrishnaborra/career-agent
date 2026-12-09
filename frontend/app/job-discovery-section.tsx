@@ -2,7 +2,7 @@
 
 import { apiFetch } from "./session";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import OpportunitiesPanel from "./opportunities-panel";
 
@@ -105,6 +105,15 @@ function Listing({ job, sources }: { job: Posting; sources: Record<string, strin
 }
 
 export default function JobDiscoverySection() {
+  const [selectedListing, setSelectedListing] = useState("");
+  useEffect(() => {
+    function select(event: Event) {
+      const id = (event as CustomEvent<string>).detail;
+      if (/^[\da-f-]{36}$/i.test(id)) setSelectedListing(id);
+    }
+    window.addEventListener("friday:open-listing", select);
+    return () => window.removeEventListener("friday:open-listing", select);
+  }, []);
   const [sources, setSources] = useState<Source[] | null>(null);
   const [employers, setEmployers] = useState<Employer[]>([]);
   const [employerQuery, setEmployerQuery] = useState("");
@@ -266,7 +275,7 @@ export default function JobDiscoverySection() {
       ) : (
         <div className="mt-4 space-y-5">
           <OpportunitiesPanel<Posting> request={request} workflow={workflow} startReview={startReview}
-            sources={sources} revision={revision} imported={imported} reloadSources={reloadSources}
+            sources={sources} revision={revision} imported={imported} reloadSources={reloadSources} selectedListing={selectedListing}
             renderJob={(job, names) => <Listing job={job} sources={names} />} />
           <details className="space-y-4">
             <summary className="font-medium">Employers, sources, and manual import</summary>

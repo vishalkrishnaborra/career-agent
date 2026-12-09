@@ -128,6 +128,14 @@ class Applications:
                         id TEXT PRIMARY KEY, career_id TEXT NOT NULL, version INTEGER NOT NULL, data BLOB NOT NULL
                     );
                     CREATE INDEX IF NOT EXISTS career_learning_goals_scope ON career_learning_goals(career_id);
+                    CREATE TABLE IF NOT EXISTS conversations (
+                        id TEXT PRIMARY KEY, updated TEXT NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS conversation_turns (
+                        id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id),
+                        created TEXT NOT NULL, data BLOB NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS conversation_turns_scope ON conversation_turns(conversation_id);
                     CREATE TABLE IF NOT EXISTS career_assessments (
                         id TEXT PRIMARY KEY, career_id TEXT NOT NULL, created TEXT NOT NULL, data BLOB NOT NULL
                     );
@@ -208,6 +216,7 @@ class Applications:
         return bool(db.execute("""SELECT EXISTS(SELECT 1 FROM applications) OR EXISTS(SELECT 1 FROM answer_versions)
             OR EXISTS(SELECT 1 FROM agent_memory) OR EXISTS(SELECT 1 FROM career_learning_goals)
             OR EXISTS(SELECT 1 FROM career_assessments) OR EXISTS(SELECT 1 FROM career_actions)
+            OR EXISTS(SELECT 1 FROM conversation_turns)
             OR EXISTS(SELECT 1 FROM gmail_connection) OR EXISTS(SELECT 1 FROM gmail_send_connection)
             OR EXISTS(SELECT 1 FROM calendar_connection) OR EXISTS(SELECT 1 FROM interviews)
             OR EXISTS(SELECT 1 FROM outreach_versions) OR EXISTS(SELECT 1 FROM recruitment_mail WHERE data IS NOT NULL)""").fetchone()[0])

@@ -98,7 +98,8 @@ class JobWorkspace:
     def search(self, criteria: OpportunitySearch, limit: int, offset: int, *,
                private: bool = True, cancelled: Event | None = None,
                discovery_window: tuple[float, float] | None = None,
-               minimum_fit: int | None = None, moment: datetime | None = None, career_id: UUID | None = None) -> OpportunityPage:
+               minimum_fit: int | None = None, moment: datetime | None = None, career_id: UUID | None = None,
+               job_id: UUID | None = None) -> OpportunityPage:
         now = moment or datetime.now(UTC)
         context = self.matching.context(now.date(), private=private, career_id=career_id)
         eligibility = criteria.eligibility or ("eligible" if context.settings.eligible_only and not criteria.show_filtered else None)
@@ -110,7 +111,7 @@ class JobWorkspace:
         ))
         sql_paged = criteria.sort != "fit" and eligibility is None and not hide_filtered and minimum_fit is None
         rows = self.jobs.opportunity_candidates(now.timestamp(), criteria, window=(limit, offset) if sql_paged else None,
-                                               discovery_window=discovery_window)
+                                               discovery_window=discovery_window, ids=(str(job_id),) if job_id else ())
         total = next(rows) if sql_paged else 0
 
         def active_rows():

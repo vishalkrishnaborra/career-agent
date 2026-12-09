@@ -91,6 +91,7 @@ from backend.applications import ApplicationDocuments, ApplicationRun, Applicati
 from backend.application_analytics import OutcomeAnalytics, analytics_router
 from backend.career_guidance import CareerGuidance, guidance_router
 from backend.career_workflows import CareerWorkflows, career_router
+from backend.conversations import Conversations, conversation_router
 from backend.sessions import CSRF_HEADER, Sessions, dashboard_origins, session_router
 from backend.resume_preparation import PreparationCommand
 from backend.tailoring_policy import PolicyFeedback, PolicyRestore, PolicySave, PolicyScope
@@ -252,6 +253,7 @@ def create_app(
     workflows.career_reviews = career_reviews
     app.state.career_reviews = career_reviews
     app.include_router(career_router(career_reviews, workflows, authorize_sensitive_operation))
+    app.include_router(conversation_router(Conversations(workflows), authorize_sensitive_operation))
     background = scheduled_handlers(discovery, workspace, communications, interviews, outreach, preparation_service)
     scheduler = Scheduler(profiles.data_dir, workflows.store.policy, background)
     briefings = Briefings(scheduler, applications, workflows.store, background["alerts"], analytics=analytics, guidance=guidance,
@@ -295,6 +297,8 @@ def create_app(
     async def validation_error_handler(
         request: Request, error: RequestValidationError
     ) -> JSONResponse:
+        if request.url.path.startswith("/api/conversations"):
+            return JSONResponse(status_code=422, content={"detail": "Check the conversation message and selected context."})
         if request.url.path.startswith("/api/career-workflows"):
             return JSONResponse(status_code=422, content={"detail": "Check the career scope, question, or review fields."})
         if request.url.path.startswith("/api/career-guidance"):

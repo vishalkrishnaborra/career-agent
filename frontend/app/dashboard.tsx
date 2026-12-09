@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import AISettingsSection from "./ai-settings-section";
 import ApplicationSection from "./application-section";
 import BriefingSection from "./briefing-section";
+import ConversationPanel from "./conversation-panel";
 import DocumentsSection from "./documents-section";
 import JobDiscoverySection from "./job-discovery-section";
 import KnowledgeSection from "./knowledge-section";
@@ -15,6 +16,8 @@ import ResumeTemplateSection from "./resume-template-section";
 import WorkflowsSection from "./workflows-section";
 
 const workspaces = [
+  { id: "conversation", label: "Conversation", links: [["conversation", "Conversation"]],
+    content: <ConversationPanel /> },
   { id: "overview", label: "Overview", links: [["briefings", "Briefings and notifications"]],
     content: <BriefingSection /> },
   { id: "opportunities", label: "Opportunities", links: [["job-discovery", "Job discovery"], ["ranked-matches", "Ranked matches"]],

@@ -184,6 +184,11 @@ The roadmap gives direction only; milestone-specific instructions and architect 
 - Organize the authenticated dashboard around overview, opportunities, resumes, applications, workflows and insights, evidence, and settings. Provide responsive workspace navigation and an overview with briefings and access to common tasks.
 - Preserve existing fragment links and browser history. Route nested review links to their owning workspace, keep in-progress views mounted on section changes, and carry selected jobs through existing preparation handoffs. Workspace navigation retains the existing session and action approval boundaries.
 
+### M8.3 conversational agent interface
+
+- Provide encrypted conversation history and thread-scoped context. Route supported natural-language commands through the existing supervisor and specialist workflows. Use deterministic routing and clarify ambiguous commands.
+- Show live workflow stages, redacted tool activity, actual results, and the exact approval preview. Preserve the supervisor’s approval and recovery boundaries. Link jobs, document previews, and unresolved application work to the authenticated dashboard workspaces.
+
 ## Operational limitations
 
 - BYOK does not remove provider quotas or availability limits.

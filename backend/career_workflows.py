@@ -123,6 +123,15 @@ class CareerWorkflows:
                     for row in db.execute("SELECT * FROM career_assessments WHERE career_id=? ORDER BY created DESC,id DESC LIMIT 20",
                                           (str(career),))]
 
+    def get(self, career, identifier):
+        self.guard()
+        with self.apps._db() as db:
+            row = db.execute("SELECT * FROM career_assessments WHERE id=? AND career_id=?",
+                             (str(identifier), str(career))).fetchone()
+            if row is None:
+                raise TemplateError(404, "Career assessment not found.")
+            return {"id": row["id"], **self._assessment(db, row).model_dump(mode="json")}
+
     def _opportunities(self, career, catalogue, now):
         context = self.guidance.matching.context(now.date(), private=False, career_id=career.id)
         prefs = self.guidance.matching.apply_learned_preferences(career.preferences, career.id)
