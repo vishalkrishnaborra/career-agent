@@ -118,6 +118,9 @@ def test_notifications_reports_dedup_and_persistence(tmp_path):
             assert report["upcoming_by_kind"] == {"interview": 1}
             assert any(row["link"] == "#applications" for row in report["recommendations"])
             assert items["weekly"]["detail"]["applications_created"] == 1
+            analytics = items["weekly"]["detail"]["analytics"]
+            assert analytics["funnel"]["offered"] == 1 and analytics["metrics"]["submitted"] == 0
+            assert "Private synthetic offer title" not in str(analytics)
             alert = BASE + "/notifications/" + items["reply"]["id"]
             assert (await client.post(alert, json={"action": "read"})).is_success
             assert (await client.post(alert, json={"action": "unread"})).is_success

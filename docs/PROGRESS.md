@@ -40,6 +40,7 @@
 | M6.5 — Notifications and personalized briefings | Completed with local runtime and synthetic records |
 | M7.1 — Persistent agent memory | Completed with local encrypted storage |
 | M7.2 — Adaptive learning from feedback and corrections | Implemented with explicit approval and rollback |
+| M7.3 — Application outcome analytics | Implemented with local reporting and evidence review |
 
 ## M0.5 verified results
 
@@ -327,3 +328,10 @@ This file records milestone status only; it does not define requirements for pen
 - The dashboard shows supporting and conflicting evidence by global, career, or task scope. Applying a recommendation requires an approval bound to the current evidence and version. The dashboard provides version history and rollback. Pausing learning stops new capture and application while retaining previously approved preferences.
 - Approved settings can change work-mode ranking, resume summary policy, screening-question review order, outreach wording, and pausing during local specialist workflows. Resume changes use the existing tailoring policy and require an active baseline. Existing qualification evidence, provider controls, and external-action authorizations remain authoritative. No dependencies were added.
 - All 228 backend tests passed with real LaTeX compilation enabled. Tests covered repeated and conflicting feedback, profile isolation, unauthorized access, stale approvals, rollback, and protection against instructions from untrusted job text. Frontend type checking, the production build, `npm audit`, and `pip check` passed.
+
+## M7.3 application outcome analytics
+
+- Verified checkpoint `a6b4899`. Added an authenticated dashboard report with a dated funnel, weekly activity, submission-cohort rates and response times, and comparisons by profile, role, region, industry, employer, source, resume version, and strategy. Reports use actual listing, tracker, and matched recruitment records.
+- Preserved first shortlist and preparation activity in the existing databases. Deduplicated canonical listings and repeated recruitment events. Recorded encrypted dispatch context for exact resume and policy associations. Reports surface unavailable associations and distinguish pending records from rejections.
+- Added local Career Intelligence and weekly briefing summaries. Recommendations use evidence and minimum sample rules. The dashboard links to Adaptive learning for explicit user decisions. Analytics uses no model or external API and adds no dependencies.
+- All 230 backend regression tests passed with real LaTeX compilation enabled. Tests covered cohort arithmetic and timing, repeated recruitment messages, unknown outcomes, profile scope, authenticated access, small samples, weekly reporting, and exact document attribution on a controlled submission portal. Frontend type checking, the production build, `npm audit`, and `pip check` passed.

@@ -9,6 +9,7 @@ from pydantic import Field, StrictBool
 from backend.execution import AuditEvent
 from backend.browser_inspection import BrowserTarget, PLATFORMS
 from backend.applications import application_link
+from backend.application_analytics import record_submission_context
 from backend.live_applications import DailyLimitReached, DispatchDeferred, ReviewedPayload
 from backend.resume_templates import TemplateError, TemplateModel
 from backend.vault import VaultError
@@ -239,7 +240,7 @@ class ApplicationBatches:
             item = self._item(db, batch, application)
             if item["status"] != "manual_intervention":
                 raise TemplateError(409, "This application is outside the manual queue.")
-            row, _ = self.applications._application(db, application, command.expected_version)
+            row, data = self.applications._application(db, application, command.expected_version)
             job, _ = self.applications._job(row)
             if application_link(job) != command.expected_link:
                 raise TemplateError(409, "The selected destination changed.")
@@ -248,6 +249,7 @@ class ApplicationBatches:
                        ON CONFLICT(application_id) DO UPDATE SET destination_key=excluded.destination_key,
                        job_key=excluded.job_key,request_id=excluded.request_id,status='submitted',updated=excluded.updated""",
                        (str(application), destination, job_key, str(uuid4()), self.live.browser._now()))
+            record_submission_context(self.applications, db, row, data)
             db.execute("UPDATE application_batch_items SET status='submitted',reason='user_confirmed' WHERE batch_id=? "
                        "AND application_id=?", (str(batch), str(application)))
         self._audit(batch, "application_manual_submission_recorded")

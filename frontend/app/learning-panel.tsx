@@ -62,6 +62,7 @@ export default function LearningPanel({ backendUrl, token }: { backendUrl: strin
         setState({ ...state, settings }); clearReview();
       })}>{state.settings.enabled ? "Pause learning" : "Enable learning"}</button>
       <p className="text-sm">Approved changes stay in effect until rolled back.</p>
+      <p className="text-sm"><a className="underline" href="#analytics">Review application outcome evidence</a> before recording a preference from past results.</p>
       <label>Preference<select className={input} value={key} onChange={(e) => { setKey(e.target.value as Key); clearReview(); }}>
         {Object.entries(keys).map(([id, item]) => <option value={id} key={id}>{item.name}</option>)}
       </select></label>

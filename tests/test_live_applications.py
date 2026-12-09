@@ -210,6 +210,13 @@ def test_network_application_dispatch(tmp_path, monkeypatch, portal, suffix, exp
                 assert (await send(client, endpoint, method="GET")) == result
                 db = service.applications.path.read_bytes()
                 assert b"Synthetic Network Candidate" not in db and PDF not in db and url.encode() not in db
+                day = datetime.now(UTC).date().isoformat()
+                analytics = await send(client, "/api/analytics", {"start": day, "end": day, "group": "resume"})
+                assert analytics["metrics"]["submitted"] == int(expected == "submitted")
+                if expected == "submitted":
+                    submitted = next(item for item in analytics["groups"] if item["submitted"])
+                    assert submitted["key"] == f"{draft['id']} / v1"
+                    assert submitted["pending"] == 1 and draft["id"].encode() not in db
                 if expected == "uncertain":
                     with service.applications._db(write=True) as connection:
                         connection.execute("UPDATE application_executions SET status='dispatching' WHERE application_id=?",

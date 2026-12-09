@@ -88,9 +88,10 @@ def periods(at, prefs, zone):
 
 
 class Briefings:
-    def __init__(self, scheduler, applications, supervisor, collect_alerts):
+    def __init__(self, scheduler, applications, supervisor, collect_alerts, *, analytics=None):
         self.scheduler, self.apps, self.supervisor, self.collect_alerts = scheduler, applications, supervisor, collect_alerts
         self.workspace = applications.workspace
+        self.analytics = analytics
 
     @staticmethod
     def _preferences(db):
@@ -235,7 +236,11 @@ class Briefings:
                 if db.execute("SELECT 1 FROM notifications WHERE id=?", (identifier,)).fetchone():
                     continue
             upcoming = Counter(row["kind"] for row in alerts if at <= row["due"] <= at + 3 * 86400)
-            records.append((kind, key, 1, None, self._reports(start, end, at, upcoming, len(needs_attention))))
+            report = self._reports(start, end, at, upcoming, len(needs_attention))
+            if kind == "weekly" and self.analytics:
+                report["analytics"] = self.analytics.summary(
+                    datetime.fromtimestamp(start, UTC), datetime.fromtimestamp(end, UTC), datetime.fromtimestamp(at, UTC))
+            records.append((kind, key, 1, None, report))
         guard()
         with self.scheduler._db(write=True) as db:
             if self._preferences(db)[0] != revision:

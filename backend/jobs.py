@@ -129,6 +129,10 @@ class JobStore:
                     CREATE TABLE IF NOT EXISTS job_saved_searches (
                         id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE, data TEXT NOT NULL
                     );
+                    CREATE TABLE IF NOT EXISTS job_shortlist_activity (
+                        job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+                        first_shortlisted REAL NOT NULL
+                    );
                     CREATE TABLE IF NOT EXISTS job_view_preferences (
                         id INTEGER PRIMARY KEY CHECK(id = 1), data TEXT NOT NULL
                     );
@@ -324,6 +328,13 @@ class JobStore:
         for duplicate in matches:
             if duplicate != job_id:
                 db.execute("UPDATE job_observations SET job_id = ? WHERE job_id = ?", (job_id, duplicate))
+                db.execute("""
+                    INSERT INTO job_shortlist_activity SELECT ?, MIN(first_shortlisted) FROM (
+                        SELECT first_shortlisted FROM job_shortlist_activity WHERE job_id IN (?,?)
+                        UNION ALL SELECT updated_at FROM job_dispositions WHERE job_id IN (?,?) AND state='shortlisted'
+                    ) HAVING COUNT(*) > 0
+                    ON CONFLICT(job_id) DO UPDATE SET first_shortlisted=MIN(first_shortlisted, excluded.first_shortlisted)
+                """, (job_id, job_id, duplicate, job_id, duplicate))
                 db.execute("""
                     INSERT INTO job_dispositions(job_id, state, updated_at)
                     SELECT ?, state, updated_at FROM job_dispositions WHERE job_id = ?
@@ -599,6 +610,9 @@ class JobStore:
         with self._connection(write=True) as db:
             placeholders = ",".join("?" for _ in ids)
             existing = [row[0] for row in db.execute(f"SELECT id FROM jobs WHERE id IN ({placeholders})", ids)]
+            db.executemany("""INSERT OR IGNORE INTO job_shortlist_activity
+                SELECT job_id,updated_at FROM job_dispositions WHERE job_id=? AND state='shortlisted'""",
+                           [(job_id,) for job_id in existing])
             if state == "new":
                 db.executemany("DELETE FROM job_dispositions WHERE job_id = ?", [(job_id,) for job_id in existing])
             else:
@@ -607,6 +621,9 @@ class JobStore:
                     INSERT INTO job_dispositions VALUES (?, ?, ?)
                     ON CONFLICT(job_id) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at
                 """, [(job_id, state, now) for job_id in existing])
+                if state == "shortlisted":
+                    db.executemany("INSERT OR IGNORE INTO job_shortlist_activity VALUES (?,?)",
+                                   [(job_id, now) for job_id in existing])
             return len(existing)
 
     def is_shortlisted(self, job_id: str) -> bool:

@@ -155,6 +155,12 @@ The roadmap gives direction only; milestone-specific instructions and architect 
 - Authorize changes against the reviewed evidence and current revision. Preserve rollback history and apply resume summary changes through the existing tailoring policy. Keep qualification, answer, and delivery approvals under their existing controls.
 - Use only supported local settings. Untrusted content and private document, answer, and message wording stay out of learning evidence.
 
+### M7.3 application outcome analytics
+
+- Measure first recorded activity per listing and compare submission cohorts using only matched outcomes. Keep acknowledgments, substantive replies, pending submissions, rejections, and offers distinct. Show sample sizes, incomplete data, and observation periods.
+- Compare profiles, roles, locations, industries, employers, and source types. Associate document versions and tailoring policy with a confirmed submission only when recorded at dispatch. Keep exact context in the existing encrypted application store.
+- Show the funnel, weekly trends, and evidence for recommendations in the dashboard. Summarize aggregate outcomes in local Career Intelligence reviews and weekly briefings. Use outcome evidence to inform user-reviewed adaptive learning decisions. Preserve explicit preference approval and keep analytics out of cloud prompts.
+
 ## Operational limitations
 
 - BYOK does not remove provider quotas or availability limits.

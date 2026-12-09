@@ -16,6 +16,8 @@ from uuid import UUID, uuid4
 from lxml import etree, html
 from pydantic import Field, StrictBool, ValidationError
 
+from backend.application_analytics import record_submission_context
+
 from backend.browser_fill import _single_value
 from backend.browser_compatibility import origin, render_public_form, require_native_policy
 from backend.browser_inspection import (
@@ -371,7 +373,7 @@ class LiveApplications:
             raise TemplateError(409, "This application already has a submission attempt.")
         return destination, keys[0]
 
-    def _claim(self, application, command, request_id):
+    def _claim(self, application, command, request_id, *, used_resume=False):
         with self.applications._db(write=True) as db:
             destination, job_key = self._reservation_keys(db, application, command)
             day = datetime.now(UTC).date().isoformat()
@@ -387,6 +389,8 @@ class LiveApplications:
                        "ON CONFLICT(application_id) DO UPDATE SET destination_key=excluded.destination_key,"
                        "job_key=excluded.job_key,request_id=excluded.request_id,status='dispatching',updated=excluded.updated",
                        (str(application), destination, job_key, request_id, self.browser._now()))
+            row, data = self.applications._application(db, application, command.expected_version)
+            record_submission_context(self.applications, db, row, data, used_resume=used_resume)
 
     def cancel(self, application):
         active = self.active.get(application)
@@ -463,7 +467,8 @@ class LiveApplications:
                 raise TemplateError(409, "The reviewed answers, approvals, or required fields changed.")
             body, content_type = multipart(answers, documents)
             guard()
-            self._claim(application, payload, request_id)
+            self._claim(application, payload, request_id,
+                        used_resume=any(kind == "resume" for _, kind, _ in documents))
             claimed = True
             self.browser.supervisor.append_event(AuditEvent(event="application_dispatch_authorized", workflow_id=request_id,
                                                             agent="application", approval="approved"))

@@ -116,6 +116,14 @@ class Applications:
                         destination_key TEXT UNIQUE, job_key TEXT UNIQUE,
                         request_id TEXT UNIQUE, status TEXT NOT NULL, receipt TEXT, updated TEXT NOT NULL
                     );
+                    CREATE TABLE IF NOT EXISTS application_outcome_context (
+                        application_id TEXT PRIMARY KEY REFERENCES applications(id),
+                        data BLOB NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS application_preparation_activity (
+                        application_id TEXT PRIMARY KEY REFERENCES applications(id),
+                        first_prepared TEXT NOT NULL
+                    );
                     CREATE TABLE IF NOT EXISTS gmail_connection (
                         singleton INTEGER PRIMARY KEY CHECK(singleton = 1), data BLOB NOT NULL
                     );
@@ -244,6 +252,8 @@ class Applications:
     def _save(self, db, row, data):
         version = row["version"] + 1
         ciphertext = self._seal(db, "record", f"{row['id']}:{row['job_id']}", version, data)
+        if row["prepared"]:
+            db.execute("INSERT OR IGNORE INTO application_preparation_activity VALUES (?,?)", (row["id"], row["prepared"]))
         db.execute("""UPDATE applications SET version = ?, data = ?, updated = ?, prepared = NULL,
                       preparation_digest = NULL, prepared_input_version = NULL, prepared_ready = NULL WHERE id = ?""",
                    (version, ciphertext, _now().isoformat(), row["id"]))
@@ -606,5 +616,7 @@ class Applications:
             if self._plan(row, data) != digest:
                 raise TemplateError(409, "The listing or career profile changed after planning.")
             self._save(db, row, data)
+            prepared = _now().isoformat()
+            db.execute("INSERT OR IGNORE INTO application_preparation_activity VALUES (?,?)", (row["id"], prepared))
             db.execute("UPDATE applications SET prepared = ?, preparation_digest = ?, prepared_input_version = ?, prepared_ready = ? WHERE id = ?",
-                       (_now().isoformat(), digest, scope.version, ready, row["id"]))
+                       (prepared, digest, scope.version, ready, row["id"]))

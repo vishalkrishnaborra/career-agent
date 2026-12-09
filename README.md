@@ -339,6 +339,16 @@ Learning shows the reviewed evidence and version history. Apply changes explicit
 
 The evidence records typed signals. Job feedback uses the listing's recorded work mode. Resume feedback uses summary visibility and review decisions. Application and communication feedback records that a correction or style change occurred. Drafts, answer values, and message content remain in their original stores. Learning cannot add professional qualifications or authorize sending, submission, or cloud generation.
 
+## Application outcome analytics
+
+Open **Workflows → Application outcome analytics** with your local profile token. Select an inclusive UTC date range, choose a comparison, and run the report. After the first run, select a filter value to narrow the view. Compare career profiles, recorded role titles and locations, employer directory industries, employers, discovery sources, submitted resume versions, or tailoring strategy.
+
+Funnel and weekly bars show the first recorded occurrence of each stage per listing. They include matched recruitment activity even when FRIDAY lacks a confirmed submission time. Rates use submissions made in the selected period and matched outcomes observed through report generation. Automatic acknowledgments count separately from substantive replies. Interview conversion measures recorded invitations or scheduling messages. Median response time uses submissions with a timed reply. Pending submissions have neither a recorded rejection nor an offer.
+
+Source uses the earliest automated observation when available, otherwise the manual listing. Region uses the application country where available and recorded listing locations otherwise. Industry comes from an unambiguous employer directory entry. Profile scope includes only listings associated with that profile. Manual submissions and submissions made before analytics may lack a verified resume and tailoring strategy. FRIDAY records the exact resume version and pinned policy when it dispatches a PDF. It does not infer a prior upload from the documents currently attached to an application.
+
+The Career Intelligence Agent shows a local 90-day submission summary, and the weekly career report includes its own dated cohort. Comparisons with small samples remain descriptive. Interview recommendations require at least ten submissions with 30 days of observation in each eligible group and a clear statistical separation from peers. Missing replies, role differences, and other factors can explain observed associations. Review outcome evidence in Adaptive learning before recording a preference you want to approve.
+
 ## Workflows
 
 Open **Workflows** with your local profile token. Select **Career review** to run all six specialists, or select a single specialist. Review the action preview when prompted, then approve and resume. Expand each specialist's report to see tool results and deferred actions. **Sum** and **Maximum** are available as local sample workflows.

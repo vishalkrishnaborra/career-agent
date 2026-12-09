@@ -10,6 +10,8 @@ type Summary = { start: string; end: string; snapshot_at: string; discovered: nu
   recorded_submissions: number; outcomes: Record<string, number>; workflow_approvals: number; document_reviews: number;
   batch_reviews: number; outreach_drafts: number; upcoming_actions: number; interventions: number;
   upcoming_by_kind?: Record<string, number>;
+  analytics?: { metrics: { submitted: number; responded: number; interviewed: number; pending: number };
+    recommendations: { text: string; evidence: string; link: string }[] };
   recommendations: { text: string; link: string }[] };
 type Notice = { id: string; kind: string; priority: number; title: string; created: string; read: boolean; link: string | null;
   detail: Partial<Summary> & { score?: number; due?: string; outcome?: string; received?: string; count?: number } };
@@ -42,6 +44,11 @@ function Report({ report }: { report: Partial<Summary> }) {
     {report.upcoming_by_kind && Object.keys(report.upcoming_by_kind).length > 0 && <ul className="list-disc pl-5">
       {Object.entries(report.upcoming_by_kind).map(([kind, count]) => <li key={kind}>{kind.replaceAll("_", " ")} · {count}</li>)}
     </ul>}
+    {report.analytics && <div>
+      <p>Weekly submission cohort · {report.analytics.metrics.submitted} submitted · {report.analytics.metrics.responded} with a response · {report.analytics.metrics.interviewed} with an interview invitation · {report.analytics.metrics.pending} pending.</p>
+      {report.analytics.recommendations.map((item) => <p key={item.text}>{item.text} {item.evidence}</p>)}
+      <a className="underline" href="#workflows">Open Workflows to review outcome analytics</a>
+    </div>}
     {report.recommendations?.map((item) => <p key={item.text}><a className="underline" href={item.link}>{item.text}</a></p>)}
   </div>;
 }

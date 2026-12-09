@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Event
 from typing import Literal, TypedDict
@@ -22,6 +22,7 @@ from backend.job_workspace import JobWorkspace
 from backend.resume_tailoring import RewriteResult, TailoringStore
 from backend.resume_preparation import Preparation, PreparationProgress
 from backend.applications import Applications
+from backend.application_analytics import AnalyticsQuery
 from backend.resume_templates import TemplateError
 from backend.routing import ModelRouter, RoutePermit, RoutingPaused
 from backend.specialist_tools import ToolRegistry
@@ -86,6 +87,7 @@ class WorkflowEngine:
         self.applications = Applications(tailoring, self.preparation.letters) if self.preparation is not None else None
         self.memory = None
         self.learning = None
+        self.analytics = None
         self._tasks: dict[str, asyncio.Task[None]] = {}
 
         graph = StateGraph(_GraphState, context_schema=_Run)
@@ -399,6 +401,17 @@ class WorkflowEngine:
                     report.learned = await asyncio.to_thread(self.learning.effective, context[0], state.memory_career_id, context[1])
                 except Exception:
                     logging.getLogger(__name__).warning("Approved learning context is unavailable.")
+            if agent == "career_intelligence" and self.analytics and not state.model_provider:
+                try:
+                    self.store.authorize(state.id, owner)
+                    now = datetime.now(UTC)
+                    query = AnalyticsQuery(start=now.date() - timedelta(days=89), end=now.date(),
+                                           career_id=state.memory_career_id)
+                    result = await asyncio.to_thread(self.analytics.report, query, now=now, include_inventory=False)
+                    report.outcomes = {key: result["metrics"][key]
+                                       for key in ("submitted", "responded", "interviewed", "offered", "pending")}
+                except Exception:
+                    logging.getLogger(__name__).warning("Local outcome analytics are unavailable.")
             state.specialist_reports.append(report)
             self._checkpoint(state, owner)
         self._advance(state, "validation")

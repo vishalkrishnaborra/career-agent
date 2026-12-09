@@ -59,6 +59,9 @@ class SpecialistReport(ToolModel):
         default=None, exclude_if=lambda value: value is None,
     )
     learned: str | None = Field(default=None, max_length=40, exclude_if=lambda value: value is None)
+    outcomes: dict[Literal["submitted", "responded", "interviewed", "offered", "pending"], NonNegativeInt] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
 
 
 class SpecialistSummary(ToolModel):
