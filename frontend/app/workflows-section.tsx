@@ -352,7 +352,7 @@ export default function WorkflowsSection() {
       <p className="supporting-text mt-2">Review local evidence and see which specialists and tools the supervisor uses.</p>
       {runs === null ? (
         <form className="mt-4 space-y-3" onSubmit={(event) => { event.preventDefault(); void run(refresh); }}>
-          <button className={button} disabled={busy} type="submit">Open workflows</button>
+          <button data-open-workspace className={button} disabled={busy} type="submit">Open workflows</button>
         </form>
       ) : (
         <div className="mt-4 space-y-5">
@@ -365,7 +365,7 @@ export default function WorkflowsSection() {
             setSelectedId(id);
             await refresh();
           }} />
-          <form className="space-y-3 border-b pb-4" onSubmit={(event) => { event.preventDefault(); void run(submitPreparation); }}>
+          <form id="prepare-documents" className="space-y-3 border-b pb-4" onSubmit={(event) => { event.preventDefault(); void run(submitPreparation); }}>
             <label className="profile-field block max-w-xl">Preparation command
               <input className="profile-input mt-1 w-full rounded-lg border p-2" value={command} maxLength={200}
                 required disabled={busy} onChange={(event) => setCommand(event.target.value)} />
@@ -489,7 +489,7 @@ export default function WorkflowsSection() {
                     : job.missing > 0 && <p>{job.missing} qualifications need review.</p>}
                   {[...new Set([...job.issues, ...(job.letter?.issues ?? [])])].map((issue) =>
                     <p className="supporting-text" key={issue}>{preparationIssues[issue] ?? issue}</p>)}
-                  {job.draft_id && <a className="underline" href="#resume-tailoring" onClick={() =>
+                  {job.draft_id && <a className="underline" href="#resume-drafts" onClick={() =>
                     window.dispatchEvent(new CustomEvent("friday:open-prepared-draft", { detail: job.draft_id }))}>Open prepared documents</a>}
                 </li>)}</ul>
               </div>}

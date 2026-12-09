@@ -179,6 +179,11 @@ The roadmap gives direction only; milestone-specific instructions and architect 
 - Use Secure, HttpOnly, host-only cookies with SameSite Strict. Verify the origin and a session-bound CSRF token before cookie-authenticated writes. Store session and setup code hashes locally and enforce expiry and revocation across restarts.
 - Issue a single-use setup code from the local backend environment. Keep existing vault data and key files in place. Preserve explicit workflow authorization and support configuration for a future single-owner HTTPS deployment.
 
+### M8.2 dashboard navigation and workspace organization
+
+- Organize the authenticated dashboard around overview, opportunities, resumes, applications, workflows and insights, evidence, and settings. Provide responsive workspace navigation and an overview with briefings and access to common tasks.
+- Preserve existing fragment links and browser history. Route nested review links to their owning workspace, keep in-progress views mounted on section changes, and carry selected jobs through existing preparation handoffs. Workspace navigation retains the existing session and action approval boundaries.
+
 ## Operational limitations
 
 - BYOK does not remove provider quotas or availability limits.

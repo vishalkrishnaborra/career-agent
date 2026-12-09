@@ -44,6 +44,7 @@
 | M7.4 — Skill-gap analysis and career recommendations | Implemented with local evidence and learning goals |
 | M7.5 — Personalized career intelligence workflows | Implemented with scoped reviews and persistent action plans |
 | M8.1 — Centralized authentication and session management | Implemented with persistent local sessions |
+| M8.2 — Dashboard navigation and workspace organization | Implemented with responsive navigation and deep links |
 
 ## M0.5 verified results
 
@@ -357,3 +358,10 @@ This file records milestone status only; it does not define requirements for pen
 - Verified checkpoint `94bd379`. Replaced all dashboard token fields with one sign-in and shared same-origin API requests. Added persistent cookie sessions, single-use local setup codes, origin and CSRF enforcement, idle and absolute expiry, per-session logout, and revocation of all sessions. Protected the base profile routes and preserved the existing approval checks.
 - All 241 backend tests passed with real LaTeX compilation enabled. Session checks covered unauthorized reads and writes, cookie flags, restart recovery, token reuse, origin and CSRF enforcement, expiry, revocation, and workflow approval. Frontend type checking, production build, `npm audit`, and `pip check` passed. No application dependencies were added.
 - Restarted the Windows production frontend and Debian backend with the existing private data directory. Chrome verified one sign-in across Jobs, Workflows, AI settings, and Resume preparation. It also verified refresh, navigation, session recovery across a real backend restart, CSRF rejection, and logout across tabs.
+
+## M8.2 dashboard navigation and workspace organization
+
+- Verified checkpoint `3bd7261`. The blueprint defined M8 at the dashboard level, so this milestone organized the existing workspaces and preserved their behavior. Added responsive navigation, active section indicators, an overview with common tasks, and direct links to nested review panels.
+- Preserved in-page state when switching workspaces. Existing job handoffs carry the selection into document or application preparation for review. Kept the M8.1 session and approval checks in place. No application dependencies or external deployments were required.
+- Verified the previously reported M8.1 temporary directory contained only browser-test packages and removed it.
+- All 241 backend tests passed with real LaTeX compilation enabled. Frontend type checking, the production build, `npm audit`, and `pip check` passed. Local Chrome tests with synthetic records verified mobile and desktop navigation, deep links before and after sign-in, keyboard focus, browser history, both job handoffs, session recovery, CSRF rejection, and sign-out. Removed temporary test dependencies and synthetic data after validation.

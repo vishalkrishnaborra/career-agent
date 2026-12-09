@@ -291,8 +291,8 @@ export default function ResumeTailoringSection() {
   return <section id="resume-tailoring" className="info-panel mt-5 rounded-2xl border p-6 md:p-8">
     <h2 className="text-2xl font-medium">Resume preparation</h2>
     {space === null ? <form className="mt-3 space-y-2" onSubmit={(event) => { event.preventDefault(); void act(refresh); }}>
-      <button className={button} type="submit" disabled={busy}>Open resume preparation</button>
-    </form> : <div className="mt-4 space-y-5">
+      <button data-open-workspace className={button} type="submit" disabled={busy}>Open resume preparation</button>
+    </form> : <div id="resume-drafts" className="mt-4 space-y-5">
       <TailoringPolicyEditor careers={space.careers} request={request} busy={busy || dirty || letterDirty}
         act={act} changed={async () => { if (detail) await change(draftPath); }} />
       {requestedDraft && <button className={button} type="button" disabled={busy || dirty || letterDirty} onClick={() => void act(async () => {

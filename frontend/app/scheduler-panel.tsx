@@ -68,7 +68,7 @@ export default function SchedulerPanel() {
   const format = (value: string) => new Date(value).toLocaleString(undefined, {
     timeZone: view?.settings.timezone, timeZoneName: "short",
   });
-  return <section aria-label="Background scheduler" className="space-y-3 rounded-lg border p-4">
+  return <section id="scheduler" aria-label="Background scheduler" className="space-y-3 rounded-lg border p-4">
     <h3 className="font-medium">Background scheduler</h3>
     <button className={button} type="button" disabled={busy}
       onClick={() => void act(async () => setView(await request()))}>{view ? "Refresh scheduler" : "Open scheduler"}</button>

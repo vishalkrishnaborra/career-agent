@@ -6,7 +6,7 @@ FRIDAY (`career-agent`) is a personal-first project for career research and appl
 
 ## Status
 
-**M8.1 centralized local authentication and dashboard sessions.**
+**M8.2 dashboard navigation and workspace organization.**
 
 The local app supports encrypted profile details, document review, a professional knowledge base, and guided onboarding. The dashboard includes public job-board discovery, manual listings, specialist workflows, provider settings, approvals, and execution history. Model generation is off by default.
 
@@ -62,6 +62,10 @@ If the backend already has a configured `FRIDAY_PROFILE_TOKEN`, it also works in
 The dashboard session is shared by all sections and survives refreshes and backend restarts. Continue using the same host name and backend data directory. A session expires after seven days at most, with a twelve-hour window that an authenticated write renews. **Sign out** revokes the current session. **Revoke all sessions** also cancels any outstanding setup code. Use a new local code to recover access.
 
 The browser receives a Secure, HttpOnly, host-only cookie with SameSite Strict. Writes require the exact dashboard origin and a session-bound CSRF header. The backend stores only session and setup code hashes. For a future HTTPS deployment, set `FRIDAY_DASHBOARD_ORIGIN` to the exact public HTTPS origin and route `/api` through that origin. This configuration still represents one owner. Existing workflow approvals remain separate.
+
+### Dashboard workspaces
+
+After signing in, start in **Overview** for briefings and links to common tasks. Use the workspace navigation for opportunities, resumes, applications, workflows and insights, profile and evidence, and settings. Each workspace keeps its open view while you switch sections. Direct links and browser Back and Forward select the linked workspace. Jobs can hand a selection to document or application preparation for review. Follow the existing action and approval controls to proceed.
 
 Run backend tests, frontend type checking, and the production build:
 

@@ -261,7 +261,7 @@ export default function JobDiscoverySection() {
       <h2 id="job-discovery-title" className="text-2xl font-medium">Job discovery</h2>
       {sources === null ? (
         <form className="mt-4 space-y-3" onSubmit={(event) => { event.preventDefault(); void run(refresh); }}>
-          <button className={button} disabled={busy} type="submit">Open job discovery</button>
+          <button data-open-workspace className={button} disabled={busy} type="submit">Open job discovery</button>
         </form>
       ) : (
         <div className="mt-4 space-y-5">

@@ -1,0 +1,174 @@
+﻿"use client";
+
+import { useEffect, useRef, useState } from "react";
+
+import AISettingsSection from "./ai-settings-section";
+import ApplicationSection from "./application-section";
+import BriefingSection from "./briefing-section";
+import DocumentsSection from "./documents-section";
+import JobDiscoverySection from "./job-discovery-section";
+import KnowledgeSection from "./knowledge-section";
+import OnboardingSection from "./onboarding-section";
+import ProfileSection from "./profile-section";
+import ResumeTailoringSection from "./resume-tailoring-section";
+import ResumeTemplateSection from "./resume-template-section";
+import WorkflowsSection from "./workflows-section";
+
+const workspaces = [
+  { id: "overview", label: "Overview", links: [["briefings", "Briefings and notifications"]],
+    content: <BriefingSection /> },
+  { id: "opportunities", label: "Opportunities", links: [["job-discovery", "Job discovery"], ["ranked-matches", "Ranked matches"]],
+    content: <JobDiscoverySection /> },
+  { id: "resumes", label: "Resumes", links: [["resume-tailoring", "Resume preparation"], ["resume-templates", "Templates"]],
+    content: <><ResumeTailoringSection /><ResumeTemplateSection /></> },
+  { id: "application-tracker", label: "Application tracker",
+    links: [["applications", "Applications"], ["application-batches", "Batch queue"], ["application-answer-bank", "Answer bank"],
+      ["recruitment-email", "Recruitment email"], ["recruiter-outreach", "Outreach"], ["interviews-and-deadlines", "Interviews and deadlines"]],
+    content: <ApplicationSection /> },
+  { id: "automation", label: "Workflows and insights",
+    links: [["workflows", "Workflows"], ["workflow-approvals", "Approvals"], ["workflow-history", "Execution history"], ["scheduler", "Scheduler"],
+      ["analytics", "Outcome analytics"], ["career-guidance", "Skill gaps"], ["career-workflows", "Career reviews"],
+      ["agent-memory", "Agent memory"], ["adaptive-learning", "Adaptive learning"]],
+    content: <WorkflowsSection /> },
+  { id: "profile-library", label: "Profile and evidence",
+    links: [["profile", "Profile"], ["documents", "Documents"], ["knowledge", "Knowledge base"]],
+    content: <><ProfileSection /><DocumentsSection /><KnowledgeSection /></> },
+  { id: "settings", label: "Settings", links: [["onboarding", "Guided onboarding"], ["ai-settings", "AI provider settings"]],
+    content: <><OnboardingSection /><AISettingsSection /></> },
+] as const;
+
+const overviewActions = [
+  ["ranked-matches", "Review job matches", "Filter listings and add suitable roles to your shortlist."],
+  ["resume-tailoring", "Prepare a resume", "Tailor documents for a shortlisted job and review the exact version."],
+  ["applications", "Review applications", "Open your records, unresolved questions, and submission status."],
+  ["workflow-approvals", "Review workflow approvals", "Inspect the exact scope of pending actions."],
+] as const;
+
+const parentAnchors = new Map([
+  ["add-job-source", "job-discovery"],
+  ["application-preparation", "applications"],
+  ["career-practice", "career-workflows"],
+  ["listing-details", "ranked-matches"],
+  ["prepare-documents", "workflows"],
+  ["profile-private", "profile"],
+  ["resume-drafts", "resume-tailoring"],
+  ["workflow-executions", "workflows"],
+]);
+
+type Workspace = (typeof workspaces)[number];
+
+export default function Dashboard() {
+  const [fragment, setFragment] = useState("");
+  const active = workspaces.find(({ id, links }) => id === fragment ||
+    links.some(([anchor]) => anchor === fragment || anchor === parentAnchors.get(fragment))) ?? workspaces[0];
+  const container = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const sync = () => setFragment(window.location.hash.slice(1));
+    sync();
+    window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
+  }, []);
+
+  useEffect(() => {
+    if (!fragment || !container.current) return;
+    const panel = container.current;
+    const direct = active.links.some(([target]) => target === fragment);
+    const nested = direct ? fragment : parentAnchors.get(fragment);
+    const root = active.links[0][0];
+
+    function focusTarget(target: HTMLElement) {
+      for (let node: HTMLElement | null = target; node && node !== panel; node = node.parentElement) {
+        if (node instanceof HTMLDetailsElement) node.open = true;
+      }
+      if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: "start" });
+    }
+
+    function findTarget() {
+      const target = document.getElementById(fragment);
+      return target && panel.contains(target) ? target : null;
+    }
+
+    const initialTarget = findTarget();
+    if (initialTarget) {
+      focusTarget(initialTarget);
+      return;
+    }
+
+    if (!nested) return;
+    const opener = panel.querySelector<HTMLButtonElement>(`#${root} [data-open-workspace]`);
+    if (!opener) {
+      const fallback = document.getElementById(nested) ?? document.getElementById(root);
+      if (fallback && panel.contains(fallback)) focusTarget(fallback);
+      return;
+    }
+
+    // Deep links can open a workspace's existing read-only view. Leave action buttons to the user.
+    const observer = new MutationObserver(() => {
+      const target = findTarget();
+      if (target) {
+        observer.disconnect();
+        focusTarget(target);
+      }
+    });
+    observer.observe(panel, { childList: true, subtree: true });
+    if (!opener.disabled) opener.click();
+    const limit = window.setTimeout(() => {
+      observer.disconnect();
+      const fallback = document.getElementById(nested) ?? document.getElementById(root);
+      if (fallback && panel.contains(fallback) && !panel.contains(document.activeElement)) focusTarget(fallback);
+    }, 5000);
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(limit);
+    };
+  }, [active, fragment]);
+
+  return (
+    <div className="dashboard-grid">
+      <nav className="dashboard-nav" aria-label="Dashboard workspaces">
+        {workspaces.map((workspace) => (
+          <a key={workspace.id} href={`#${workspace.id}`}
+            aria-current={active.id === workspace.id ? "page" : undefined}>
+            {workspace.label}
+          </a>
+        ))}
+      </nav>
+      <div className="dashboard-content" ref={container}>
+        {workspaces.map((workspace) => (
+          <WorkspacePanel key={workspace.id} workspace={workspace}
+            active={workspace.id === active.id} fragment={fragment} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function WorkspacePanel({ workspace, active, fragment }: { workspace: Workspace; active: boolean; fragment: string }) {
+  return (
+    <section id={workspace.id} hidden={!active} className="dashboard-workspace" aria-labelledby={`${workspace.id}-heading`}>
+      <h2 id={`${workspace.id}-heading`} className="text-2xl font-semibold tracking-tight md:text-3xl">{workspace.label}</h2>
+      {workspace.links.length > 1 && (
+        <nav className="dashboard-section-nav" aria-label={`${workspace.label} sections`}>
+          {workspace.links.map(([target, label]) => (
+            <a href={`#${target}`} key={target}
+              aria-current={fragment === target || parentAnchors.get(fragment) === target ? "location" : undefined}>{label}</a>
+          ))}
+        </nav>
+      )}
+      {workspace.id === "overview" && (
+        <ul className="dashboard-actions" aria-label="Common tasks">
+          {overviewActions.map(([target, label, description]) => (
+            <li key={target}><a href={`#${target}`}>
+              <span>{label}</span>
+              <p>{description}</p>
+            </a></li>
+          ))}
+        </ul>
+      )}
+      {workspace.content}
+    </section>
+  );
+}

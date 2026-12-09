@@ -198,12 +198,12 @@ export default function ExecutionControls({ control, approvals, events, busy, sa
           </fieldset>
         </form>
       </details>
-      <div className="space-y-2">
+      <div id="workflow-approvals" className="space-y-2">
         <h3 className="font-medium">Approvals</h3>
         {approvals.length === 0 && <p className="supporting-text">No approval requests yet.</p>}
         {approvals.slice(0, 12).map((approval) => <ApprovalPreview key={`${approval.workflow_id}:${approval.revision}`} approval={approval} busy={busy || control.emergency_stop} decide={decide} reviewScope={reviewScope} />)}
       </div>
-      <details>
+      <details id="workflow-history">
         <summary className="font-medium">Execution history</summary>
         {events.length === 0 && <p className="supporting-text">No execution events yet.</p>}
         <ul className="supporting-text mt-2 space-y-2">

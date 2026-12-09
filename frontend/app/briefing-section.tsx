@@ -51,10 +51,10 @@ function Report({ report }: { report: Partial<Summary> }) {
     {report.analytics && <div>
       <p>Weekly submission cohort · {report.analytics.metrics.submitted} submitted · {report.analytics.metrics.responded} with a response · {report.analytics.metrics.interviewed} with an interview invitation · {report.analytics.metrics.pending} pending.</p>
       {report.analytics.recommendations.map((item) => <p key={item.text}>{item.text} {item.evidence}</p>)}
-      <a className="underline" href="#workflows">Open Workflows to review outcome analytics</a>
+      <a className="underline" href="#analytics">Review outcome analytics</a>
     </div>}
-    {report.guidance && <p>{report.guidance.profiles_with_priority_gaps} of {report.guidance.profiles_reviewed} reviewed profiles have recurring skill gaps. <a className="underline" href="#workflows">Open Workflows to review career guidance</a></p>}
-    {report.career_reviews && <p>{report.career_reviews.reviews} career assessments saved. <a className="underline" href="#workflows">Compare assessments in Workflows</a></p>}
+    {report.guidance && <p>{report.guidance.profiles_with_priority_gaps} of {report.guidance.profiles_reviewed} reviewed profiles have recurring skill gaps. <a className="underline" href="#career-guidance">Review career guidance</a></p>}
+    {report.career_reviews && <p>{report.career_reviews.reviews} career assessments saved. <a className="underline" href="#career-workflows">Compare career assessments</a></p>}
     {report.recommendations?.map((item) => <p key={item.text}><a className="underline" href={item.link}>{item.text}</a></p>)}
   </div>;
 }

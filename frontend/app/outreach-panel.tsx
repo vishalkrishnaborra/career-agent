@@ -80,7 +80,7 @@ export default function OutreachPanel({ applications, selected }: {
   const scopes = [...new Map([...applications, ...(selected ? [selected] : []), ...(queue?.reminders ?? [])]
     .map((app) => [app.id, app])).values()];
 
-  return <section aria-label="Recruiter outreach" className="space-y-3 rounded-lg border p-4">
+  return <section id="recruiter-outreach" aria-label="Recruiter outreach" className="space-y-3 rounded-lg border p-4">
     <h3 className="font-medium">Recruiter outreach and follow-ups</h3>
     <button className={button} type="button" disabled={busy}
       onClick={() => void act(() => !appId && selected ? open(selected.id) : refresh())}>

@@ -325,13 +325,13 @@ export default function ApplicationSection() {
   return <section id="applications" className="info-panel mt-5 rounded-2xl border p-6 md:p-8">
     <h2 className="text-2xl font-medium">Applications</h2>
     {!workspace ? <form className="mt-3 space-y-2" onSubmit={(event) => { event.preventDefault(); void act(() => refresh(0)); }}>
-      <button className={button} type="submit" disabled={busy}>Open applications</button>
+      <button data-open-workspace className={button} type="submit" disabled={busy}>Open applications</button>
     </form> : <div className="mt-4 space-y-5">
       <RecruitmentPanel applications={workspace.applications}
         onReview={async () => { if (detail) await open(detail.id); }} />
       <OutreachPanel applications={workspace.applications} selected={detail} />
       <InterviewPanel applications={workspace.applications} />
-      <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
+      <form id="application-preparation" className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
         event.preventDefault();
         if (dispatching) return;
         const form = new FormData(event.currentTarget);
@@ -396,7 +396,7 @@ export default function ApplicationSection() {
             setWorkflowId(run.id);
             setMessage("Review the Application Agent preview in Workflows.");
           })}>Plan application preparation</button>
-          {workflowId && <a className="underline self-center" href="#workflows"
+          {workflowId && <a className="underline self-center" href="#workflow-executions"
             onClick={() => window.dispatchEvent(new CustomEvent("friday:open-workflow", { detail: workflowId }))}>Review application workflow</a>}
         </div>
         <section key={detail.application_link} className="space-y-2 rounded-lg border p-3" aria-label="Browser inspection">

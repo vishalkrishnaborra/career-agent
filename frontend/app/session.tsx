@@ -145,7 +145,7 @@ export default function SessionGate({ children }: { children: ReactNode }) {
   }
 
   return <>
-    <section id="dashboard-session" aria-label="Dashboard session" className="info-panel mt-5 space-y-3 rounded-2xl border p-6">
+    <section id="dashboard-session" aria-label="Dashboard session" data-state={status} className="info-panel mt-5 space-y-3 rounded-2xl border p-6">
       {status === "checking" && <p role="status">Checking your dashboard session…</p>}
       {status === "unavailable" && <>
         <p role="status">The session service is unavailable.</p>
