@@ -1,0 +1,100 @@
+﻿"use client";
+
+import { useEffect, useState } from "react";
+import { apiFetch } from "./session";
+
+type Snapshot = {
+  jobs: { seq: number; title: string; location: string; url: string; score: number }[];
+  status: { name: string; status: string; count: number | null }[];
+  tasks: { id: string; title: string; state: string }[];
+  worker_seen: number | null;
+};
+const button = "retry-button rounded-lg border px-4 py-2";
+const labels: Record<string, string> = {
+  queued: "Waiting for local worker", leased: "Import claimed", completed: "Imported locally",
+  released: "Released", expired: "Expired", ok: "Updated", upstream_limited: "Upstream quota or access limit",
+  authorization_required: "Authorization required", not_configured: "Not configured",
+};
+
+export default function CloudWorkspace() {
+  const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [query, setQuery] = useState("");
+  const [term, setTerm] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  async function read(search: string, signal?: AbortSignal) {
+    const response = await apiFetch("/api/cloud?" + new URLSearchParams({ q: search }), { signal });
+    if (!response.ok) throw new Error(response.status === 429 || response.status === 503
+      ? "Cloud work is temporarily unavailable. Retry later or continue in local FRIDAY."
+      : "The cloud workspace could not be loaded.");
+    const result = await response.json();
+    if (!signal?.aborted) setSnapshot(result);
+  }
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void read("", controller.signal).catch((reason) => {
+      if (!controller.signal.aborted) setError(reason.message);
+    });
+    return () => controller.abort();
+  }, []);
+
+  async function act(action: () => Promise<void>) {
+    setBusy(true); setError(""); setNotice("");
+    try { await action(); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : "Cloud work is unavailable."); }
+    finally { setBusy(false); }
+  }
+
+  return <div className="space-y-4 mt-5">
+    <nav className="dashboard-section-nav" aria-label="Cloud workspace">
+      <a href="#cloud-jobs">Opportunities</a><a href="#cloud-notifications">Notifications</a><a href="#cloud-tasks">Local queue</a>
+    </nav>
+    <p role="status">{error ? "Cloud unavailable" : snapshot ? "Cloud connected" : "Loading cloud workspace…"} · {
+      snapshot?.worker_seen && Date.now() - snapshot.worker_seen < 300000 ? "Local worker contacted recently"
+        : "Local worker has no recent contact"}</p>
+    {snapshot?.worker_seen && <p className="supporting-text">Last contact {new Date(snapshot.worker_seen).toLocaleString()}</p>}
+    {error && <p role="alert">{error}</p>}
+    {notice && <p role="status">{notice}</p>}
+    <section id="cloud-jobs" className="info-panel space-y-3 rounded-xl border p-5">
+      <h2 className="text-xl font-semibold">Cloud opportunities</h2>
+      <p className="supporting-text">Scheduled public discovery and preliminary title ranking run in the cloud.</p>
+      <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
+        event.preventDefault(); void act(async () => { await read(query); setTerm(query); });
+      }}>
+        <label>Rank by title keywords<input className="profile-input block rounded border p-2" maxLength={64}
+          value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+        <button className={button} disabled={busy}>Rank and refresh</button>
+      </form>
+      {snapshot?.jobs.length === 0 && <p>No public listings from the latest discovery runs.</p>}
+      <ul className="job-feed">{snapshot?.jobs.map((job) => <li className="space-y-2" key={job.seq}>
+        <a className="underline" href={job.url} target="_blank" rel="noreferrer">{job.title}</a>
+        <p>{job.location}{term && ` · ${job.score} title keyword matches`}</p>
+        <button type="button" className={button} disabled={busy || Boolean(error)} onClick={() => void act(async () => {
+          const response = await apiFetch("/api/cloud/queue", { method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ job_seq: job.seq }) });
+          if (!response.ok) throw new Error(response.status === 409 ? "The listing is unavailable or the queue is full." : "Could not queue local import. Retry later.");
+          setNotice("Queued for local import.");
+          await read(term);
+        })}>Queue for local import</button>
+      </li>)}</ul>
+    </section>
+    <section id="cloud-notifications" className="info-panel space-y-2 rounded-xl border p-5">
+      <h2 className="text-xl font-semibold">Background notifications</h2>
+      {!snapshot?.status.length && <p>No scheduled results yet.</p>}
+      <ul>{snapshot?.status.map((item) => <li key={item.name}>
+        {item.name === "recruitment" ? "Recruitment monitoring" : "Public discovery"} · {labels[item.status] ?? item.status}
+        {item.count !== null && (item.name === "recruitment" ? ` · ${item.count === 21 ? "21+" : item.count} recent subject matches` : ` · ${item.count} listings`)}
+      </li>)}</ul>
+    </section>
+    <section id="cloud-tasks" className="info-panel space-y-2 rounded-xl border p-5">
+      <h2 className="text-xl font-semibold">Local review queue</h2>
+      <p className="supporting-text">Imports wait for your local worker. Resumes, private evidence, workflow approvals and application dispatch remain in local FRIDAY.</p>
+      <button type="button" className={button} disabled={busy} onClick={() => void act(() => read(term))}>Refresh task status</button>
+      {snapshot?.tasks.length === 0 && <p>No recent local tasks.</p>}
+      <ul>{snapshot?.tasks.map((task) => <li key={task.id}>{task.title} · {labels[task.state] ?? task.state}</li>)}</ul>
+    </section>
+  </div>;
+}

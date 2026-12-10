@@ -68,6 +68,7 @@ async function recover(signal?: AbortSignal) {
 }
 
 const button = "retry-button rounded-lg border px-3 py-2";
+const cloud = process.env.NEXT_PUBLIC_FRIDAY_CLOUD === "1";
 
 export default function SessionGate({ children }: { children: ReactNode }) {
   const status = useSyncExternalStore(subscribe, () => state, () => "checking");
@@ -156,24 +157,24 @@ export default function SessionGate({ children }: { children: ReactNode }) {
       </>}
       {status === "signed_out" && <form className="space-y-3" onSubmit={(event) => void signIn(event)}>
         <h2 className="text-xl font-medium">Sign in to FRIDAY</h2>
-        <p>Enter a one-time code from your local terminal or your configured local profile token.</p>
-        <label className="block">Local sign-in code
+        <p>{cloud ? "Enter your cloud owner access key." : "Enter a one-time code from your local terminal or your configured local profile token."}</p>
+        <label className="block">{cloud ? "Cloud owner access key" : "Local sign-in code"}
           <input className="profile-input block w-full max-w-lg rounded-lg border p-2" ref={codeInput}
             type="password" autoComplete="off" spellCheck={false} required minLength={32} maxLength={512} disabled={busy} />
         </label>
         <button type="submit" className={button} disabled={busy}>Sign in</button>
-        <details>
+        {!cloud && <details>
           <summary className="cursor-pointer">Get a new sign-in code</summary>
           <p>From the repository root, run <code>python -m backend.sessions setup</code> in the backend environment. Paste the code here within ten minutes.</p>
-        </details>
+        </details>}
       </form>}
       {status === "active" && <div className="flex flex-wrap items-center gap-3">
         <p className="mr-auto">Signed in to the dashboard</p>
         <button type="button" className={button} disabled={busy} onClick={() => void signOut()}>Sign out</button>
-        <details className="session-actions">
+        {!cloud && <details className="session-actions">
           <summary>Session options</summary>
           <button type="button" className={button} disabled={busy} onClick={() => void signOut(true)}>Revoke all sessions</button>
-        </details>
+        </details>}
       </div>}
       {notice && <p role="status">{notice}</p>}
     </section>

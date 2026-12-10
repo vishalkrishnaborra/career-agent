@@ -36,12 +36,12 @@ function send(env, path, options = {}) {
 }
 
 async function signIn(env) {
-  const response = await send(env, "/login", { method: "POST", headers: { Origin: origin },
-    body: new URLSearchParams({ token: env.CLOUD_OWNER_TOKEN }) });
-  assert.equal(response.status, 303);
+  const response = await send(env, "/api/session", { method: "POST", headers: { Origin: origin },
+    body: JSON.stringify({ code: env.CLOUD_OWNER_TOKEN }) });
+  assert.equal(response.status, 201);
   const cookie = response.headers.get("Set-Cookie");
   assert.match(cookie, /Secure; HttpOnly; SameSite=Strict/);
-  return cookie.split(";")[0];
+  return { Cookie: cookie.split(";")[0], "X-Friday-CSRF": (await response.json()).csrf };
 }
 
 test("independent scheduled discovery and recruitment persist bounded results and back off", async (t) => {
@@ -79,10 +79,11 @@ test("independent scheduled discovery and recruitment persist bounded results an
   assert.equal(db.prepare("SELECT status FROM schedule WHERE name='recruitment'").get().status, "ok");
   await run();
   assert.equal(calls.length, 6);
-  const dashboard = await send(env, "/?q=analyst", { headers: { Cookie: await signIn(env) } });
-  const body = await dashboard.text();
-  assert.ok(body.indexOf("Synthetic Analyst") < body.indexOf("&lt;script&gt;"));
-  assert.doesNotMatch(body, /<script>|do-not-persist|untrusted\.test/);
+  const dashboard = await send(env, "/api/cloud?q=analyst", { headers: await signIn(env) });
+  const body = await dashboard.json();
+  assert.equal(body.jobs[0].title, "Synthetic Analyst");
+  assert.equal(body.jobs[1].title, "<script>synthetic</script>");
+  assert.doesNotMatch(JSON.stringify(body), /do-not-persist|untrusted\.test/);
 });
 
 test("owner and worker scopes are separate, queue leases fence replays and expiry", async () => {
@@ -90,18 +91,22 @@ test("owner and worker scopes are separate, queue leases fence replays and expir
   db.exec("INSERT INTO jobs VALUES(1,'synthetic','42','Analyst','Remote',0,0)");
   assert.equal((await send(env, "/health")).status, 200);
   assert.equal((await send({ ...env, CLOUD_SESSION_KEY: "" }, "/health")).status, 503);
-  assert.equal((await send(env, "/queue", { method: "POST", headers: { Origin: origin } })).status, 401);
-  assert.equal((await send(env, "/login", { method: "POST", headers: { Origin: "https://outside.test" },
+  assert.equal((await send(env, "/api/cloud/queue", { method: "POST", headers: { Origin: origin } })).status, 401);
+  assert.equal((await send(env, "/api/session", { method: "POST", headers: { Origin: "https://outside.test" },
     body: "token=" + env.CLOUD_OWNER_TOKEN })).status, 403);
-  const Cookie = await signIn(env);
-  assert.equal((await send(env, "/worker/v1/jobs", { headers: { Cookie } })).status, 401);
+  const owner = await signIn(env);
+  assert.equal((await send(env, "/api/cloud/queue", { method: "POST",
+    headers: { Cookie: owner.Cookie, Origin: origin }, body: '{"job_seq":1}' })).status, 403);
+  assert.equal((await send(env, "/api/profile", { headers: owner })).status, 404);
+  assert.equal((await send(env, "/api/cloud", { headers: owner })).headers.get("Cache-Control"), "no-store");
+  assert.equal((await send(env, "/worker/v1/jobs", { headers: owner })).status, 401);
   const headers = { Authorization: "Bearer " + env.CLOUD_WORKER_TOKEN };
   const catalogue = await (await send(env, "/worker/v1/jobs?after=0", { headers })).json();
   assert.equal(catalogue.cursor, 1);
   assert.equal(catalogue.jobs[0].url, "https://job-boards.greenhouse.io/synthetic/jobs/42");
   assert.equal((await send(env, "/worker/v1/jobs", { headers: { ...headers, Origin: origin } })).status, 401);
   for (let times = 0; times < 2; times++) {
-    assert.equal((await send(env, "/queue", { method: "POST", headers: { Cookie, Origin: origin }, body: "job_seq=1" })).status, 303);
+    assert.equal((await send(env, "/api/cloud/queue", { method: "POST", headers: { ...owner, Origin: origin }, body: JSON.stringify({ job_seq: 1 }) })).status, 202);
   }
   const claim = async () => (await (await send(env, "/worker/v1/claim", { method: "POST", headers })).json()).task;
   const task = await claim();

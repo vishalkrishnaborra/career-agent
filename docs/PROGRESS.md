@@ -51,6 +51,7 @@
 | M8.6 — Visual refinement, PWA, and UX validation | Implemented with responsive themes and standalone installation |
 | M9.1 — Cloud architecture and free-tier infrastructure | Implemented with a locally verified private HTTPS profile |
 | M9.2 — Independent cloud backend and secure storage | Implemented with local Workers and D1 validation |
+| M9.3 — Frontend deployment and remote accessibility | Implemented with a shared static frontend and Wrangler validation |
 
 ## M0.5 verified results
 
@@ -417,3 +418,10 @@ This file records milestone status only; it does not define requirements for pen
 - Added bounded scheduled jobs with independent persistent leases and retry delays. The durable review queue uses an expiring lease and separate worker credential. Local imports validate public fields, persist the catalogue cursor and retry safely after an interrupted acknowledgement.
 - The 256-test backend regression run with real LaTeX, two focused import tests, two Worker tests, frontend type checking, production build, two service-worker tests, `npm audit`, and `pip check` passed. Wrangler 4.54.0 and local D1 verified migration, cron dispatch, cookie and origin enforcement, persistence, and replay-safe receipts with synthetic data.
 - Owner approval is still needed for Cloudflare enrollment, live free-tier validation, and the separate Gmail grant. Live quota performance and OAuth lifecycle remain unverified. No external account, published Worker, or private-data migration was created.
+
+## M9.3 cloud frontend and remote accessibility
+
+- Verified `2ac7d6d`. Replaced standalone Worker dashboard HTML with the existing frontend shell, theme, session gate, and PWA assets. Cloud builds use static assets on the same origin as protected Worker APIs. The local build retains its existing workspaces.
+- The cloud workspace displays public discovery, title ranking, background notifications, last worker contact and scoped local-import status. It imports no private data and cannot proxy local services.
+- Chrome and local Wrangler with D1 verified mobile layout, sign-in and sign-out, ranking, queue and worker contact, standalone manifest and offline recovery with an empty Cache Storage. Worker and PWA tests verified session scope, CSRF, private response headers, and lease replay protection. Live deployment and installation remain deferred.
+- All 258 backend tests passed with real LaTeX enabled. Cloud and local frontend builds, TypeScript checks, Worker and service-worker tests, `npm audit`, and `pip check` passed.

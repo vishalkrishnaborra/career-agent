@@ -1,6 +1,8 @@
 ﻿import type { MetadataRoute } from "next";
 import { webBrand } from "./web-brand";
 
+export const dynamic = "force-static";
+
 export default function manifest(): MetadataRoute.Manifest {
   return {
     id: "/",

@@ -7,12 +7,10 @@ const headers = {
   "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
   "Content-Security-Policy": "default-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
 };
-const json = (body, status = 200) => Response.json(body, { status, headers });
-const html = (body) => new Response("<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>FRIDAY Cloud</title><main>" + body + "</main>", {
-  headers: { ...headers, "Content-Type": "text/html; charset=utf-8" },
-});
-const escape = (text) => String(text).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
-const redirect = (cookie) => new Response(null, { status: 303, headers: { ...headers, Location: "/", "Set-Cookie": cookie } });
+const json = (body, status = 200, extra = {}) => Response.json(body, { status, headers: { ...headers, ...extra } });
+const unauthorized = () => json({ detail: "Dashboard sign-in is required." }, 401, { "WWW-Authenticate": "Session" });
+const hex = (buffer) => [...new Uint8Array(buffer)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+const csrfFor = async (value) => hex(await crypto.subtle.digest("SHA-256", encoder.encode("friday-cloud-csrf:" + value)));
 const cookie = (value, age) => sessionCookie + "=" + value + "; Max-Age=" + age + "; Path=/; Secure; HttpOnly; SameSite=Strict";
 const allowedKinds = new Set(["completed", "released"]);
 
@@ -42,7 +40,7 @@ async function session(request, env) {
   const match = /^(\d{13}\.[a-f0-9-]{36})\.([a-f0-9]{64})$/.exec(value ?? "");
   if (!match || Number(match[1].split(".")[0]) <= Date.now()) return false;
   const [key, data] = await signed(env, match[1]);
-  return crypto.subtle.verify("HMAC", key, Uint8Array.from(match[2].match(/../g), (part) => parseInt(part, 16)), data);
+  return await crypto.subtle.verify("HMAC", key, Uint8Array.from(match[2].match(/../g), (part) => parseInt(part, 16)), data) ? value : null;
 }
 
 async function makeSession(env) {
@@ -51,7 +49,7 @@ async function makeSession(env) {
   const [key, data] = await signed(env, value);
   const signature = [...new Uint8Array(await crypto.subtle.sign("HMAC", key, data))]
     .map((byte) => byte.toString(16).padStart(2, "0")).join("");
-  return cookie(value + "." + signature, ttl);
+  return value + "." + signature;
 }
 
 async function decode(request) {
@@ -88,17 +86,10 @@ async function dashboard(env, url) {
   const jobs = recent.map((job) => ({
     ...job, score: terms.filter((word) => job.title.toLowerCase().includes(word)).length,
   })).sort((a, b) => b.score - a.score).slice(0, 20);
-  const statusLine = status.map((item) => "<li>" + escape(item.name) + " — " + escape(item.status) +
-    (item.count === null ? "" : item.name === "recruitment" && item.count === 21 ? " · 21+ recent subject matches" : " · " + item.count) + "</li>").join("");
-  return html("<h1>FRIDAY Cloud</h1><form method=post action=/logout><button>Sign out</button></form>" +
-    "<h2>Background work</h2><ul>" + (statusLine || "<li>No scheduled results yet</li>") + "</ul>" +
-    "<h2>Public listings</h2><form action=/><label>Rank by title keywords <input name=q maxlength=64 value=\"" + escape(term) +
-    "\"></label><button>Rank</button></form><ul>" + jobs.map((job) => "<li><a href=\"" +
-    escape(listingUrl(job.board, job.source_id)) + "\">" + escape(job.title) + "</a> · " + escape(job.location) +
-    (terms.length ? " · " + job.score + " keyword matches" : "") +
-    "<form method=post action=/queue><input type=hidden name=job_seq value=" + job.seq +
-    "><button>Queue for local import</button></form></li>").join("") + "</ul><h2>Local review queue</h2><ul>" +
-    pending.map((item) => "<li>" + escape(item.title) + " — " + escape(item.state) + "</li>").join("") + "</ul>");
+  const heartbeat = status.find((item) => item.name === "worker");
+  return json({ jobs: jobs.map((job) => ({ ...job, url: listingUrl(job.board, job.source_id) })),
+    status: status.filter((item) => item.name !== "worker"), tasks: pending,
+    worker_seen: heartbeat?.checked ?? null });
 }
 
 async function workerRequest(request, env, url) {
@@ -107,6 +98,11 @@ async function workerRequest(request, env, url) {
     return json({ error: "Worker authorization required" }, 401);
   }
   const now = Date.now();
+  if ((request.method === "GET" && url.pathname === "/worker/v1/jobs") ||
+      (request.method === "POST" && url.pathname === "/worker/v1/claim")) {
+    await env.DB.prepare(`INSERT INTO schedule(name,status,checked) VALUES('worker','contact',?)
+      ON CONFLICT(name) DO UPDATE SET checked=excluded.checked WHERE schedule.checked<?`).bind(now, now - 60000).run();
+  }
   if (request.method === "GET" && url.pathname === "/worker/v1/jobs") {
     const cursor = Number(url.searchParams.get("after") ?? "0");
     if (!Number.isSafeInteger(cursor) || cursor < 0) return json({ error: "Invalid cursor" }, 400);
@@ -143,22 +139,30 @@ async function handle(request, env) {
     return json({ status: "ready" });
   }
   if (url.pathname.startsWith("/worker/")) return workerRequest(request, env, url);
+  if (request.method === "GET" && url.pathname === "/api/branding") {
+    return json({ display_name: env.CLOUD_DISPLAY_NAME || "FRIDAY", description: "Cloud workspace" });
+  }
+  if (request.method === "GET" && url.pathname === "/api/health") return json({ status: "ok" });
+  const write = ["POST", "DELETE"].includes(request.method);
   const sameOrigin = request.headers.get("Origin") === url.origin && request.headers.get("Sec-Fetch-Site") !== "cross-site";
-  if (request.method === "POST" && !sameOrigin) return json({ error: "Request origin invalid" }, 403);
-  if (url.pathname === "/login" && request.method === "POST") {
-    const body = new URLSearchParams(await decode(request));
-    if (!await equal(body.get("token") ?? "", env.CLOUD_OWNER_TOKEN)) return json({ error: "Authorization required" }, 401);
-    return redirect(await makeSession(env));
+  if (write && !sameOrigin) return json({ error: "Request origin invalid" }, 403);
+  if (url.pathname === "/api/session" && request.method === "POST") {
+    const body = JSON.parse(await decode(request));
+    if (typeof body?.code !== "string" || !await equal(body.code, env.CLOUD_OWNER_TOKEN)) return unauthorized();
+    const value = await makeSession(env);
+    return json({ csrf: await csrfFor(value) }, 201, { "Set-Cookie": cookie(value, 3600) });
   }
-  if (!await session(request, env)) {
-    return url.pathname === "/" && request.method === "GET"
-      ? html("<h1>FRIDAY Cloud</h1><form method=post action=/login><label>Owner access key <input name=token type=password required></label><button>Sign in</button></form>")
-      : json({ error: "Authorization required" }, 401);
+  if (!url.pathname.startsWith("/api/")) return json({ error: "Not found" }, 404);
+  const value = await session(request, env);
+  if (!value) return unauthorized();
+  if (write && request.headers.get("X-Friday-CSRF") !== await csrfFor(value)) return json({ error: "Invalid request proof" }, 403);
+  if (url.pathname === "/api/session") {
+    if (request.method === "GET") return json({ csrf: await csrfFor(value) });
+    if (request.method === "DELETE") return new Response(null, { status: 204, headers: { ...headers, "Set-Cookie": cookie("", 0) } });
   }
-  if (request.method === "GET" && url.pathname === "/") return dashboard(env, url);
-  if (request.method === "POST" && url.pathname === "/logout") return redirect(cookie("", 0));
-  if (request.method === "POST" && url.pathname === "/queue") {
-    const seq = Number(new URLSearchParams(await decode(request)).get("job_seq"));
+  if (request.method === "GET" && url.pathname === "/api/cloud") return dashboard(env, url);
+  if (request.method === "POST" && url.pathname === "/api/cloud/queue") {
+    const seq = JSON.parse(await decode(request))?.job_seq;
     if (!Number.isSafeInteger(seq) || seq <= 0) return json({ error: "Invalid listing" }, 400);
     const now = Date.now();
     await env.DB.batch([
@@ -171,7 +175,7 @@ async function handle(request, env) {
         .bind(crypto.randomUUID(), now, now + 7 * 86_400_000, seq),
     ]);
     const active = await env.DB.prepare("SELECT id FROM tasks WHERE job_seq=? AND state IN ('queued','leased')").bind(seq).first();
-    return active ? new Response(null, { status: 303, headers: { ...headers, Location: "/" } })
+    return active ? json({ queued: true }, 202)
       : json({ error: "Listing unavailable or queue full" }, 409);
   }
   return json({ error: "Not found" }, 404);

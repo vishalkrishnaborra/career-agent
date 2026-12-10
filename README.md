@@ -6,7 +6,7 @@ FRIDAY (`career-agent`) is a personal-first project for career research and appl
 
 ## Status
 
-**M9.2 independent cloud execution and secure hybrid storage.**
+**M9.3 cloud frontend and remote accessibility.**
 
 The cloud Worker can refresh permitted public listings, monitor recruitment subject counts with its own read-only grant, and queue local review while the owner host is offline. The full workspace and vault stay local, with optional private HTTPS through Tailscale. See [deployment, free-tier limits, and activation](./docs/DEPLOYMENT.md).
 

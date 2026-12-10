@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Dashboard from "./dashboard";
+import CloudWorkspace from "./cloud-workspace";
 import SessionGate, { apiFetch } from "./session";
 import AppearanceControls from "./appearance-controls";
 import { webBrand } from "./web-brand";
@@ -70,7 +71,7 @@ export default function Home() {
         </div>
       </header>
       <div id="workspace" tabIndex={-1}>
-        <SessionGate><Dashboard /></SessionGate>
+        <SessionGate>{process.env.NEXT_PUBLIC_FRIDAY_CLOUD === "1" ? <CloudWorkspace /> : <Dashboard />}</SessionGate>
       </div>
     </main>
   );

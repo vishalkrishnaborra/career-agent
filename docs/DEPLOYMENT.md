@@ -1,5 +1,15 @@
 # Cloud execution and private access
 
+## M9.3 cloud frontend
+
+Build the existing Next.js application with `NEXT_PUBLIC_FRIDAY_CLOUD=1` and `npm --prefix frontend run build`. Wrangler serves `frontend/out` from the same Worker origin. The cloud export uses the shared shell, branding, theme, session gate, manifest and offline worker. At build time it selects the cloud workspace. The default build continues to use the full local workspace and its existing API proxy. Build again without the cloud flag before starting the local Next.js server.
+
+Use the exact Wrangler origin in `CLOUD_ORIGIN` and the existing separate owner, signing and worker secrets. Local Wrangler can use loopback with `CLOUD_LOCAL=1` and synthetic keys. Production requires HTTPS on the configured Workers origin. Owner requests use the same session API as the local frontend, with a separate cloud cookie. Cloud writes require the signed session, exact origin and session-bound CSRF proof. A cloud worker token cannot sign in as the owner.
+
+The remote view reads scheduled discovery and recruitment results, ranks recent listings by title, surfaces background outcomes as notifications, and creates scoped public listing imports. The contact indicator measures recent authenticated bridge requests. It does not guarantee the worker is running now. Queue progress is persisted and refreshable. The local bridge still imports a listing only. Documents, approvals, browser work, and dispatch use the private local workspace.
+
+Apply the local D1 migration and run Wrangler using the instructions below after building the export. Static files do not invoke the Worker, while API and worker routes do. Static Assets Free allows 20,000 files per version and 25 MiB per file. APIs remain subject to Worker and D1 quotas. An offline launch shows the shared retry screen, and the service worker stores no private responses. Live deployment, account authorization and production PWA testing require owner review. [Static asset billing and limits](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/) · [Workers limits](https://developers.cloudflare.com/workers/platform/limits/)
+
 ## M9.2 independent cloud runtime
 
 **Selected stack.** A Cloudflare Workers Free deployment serves the authenticated cloud dashboard and runs two bounded scheduled tasks. D1 Free keeps public listings, a redacted job scheduler, and a leased local-review queue between invocations. No Tailscale connection or owner machine is needed for these parts to run. The existing Next.js and FastAPI application, SQLite vault, and optional Tailscale Serve profile remain the local system for professional evidence, PDFs, browser work, inference, and consequential actions.
@@ -23,7 +33,7 @@
 4. On the owner host set `FRIDAY_CLOUD_ORIGIN` and `FRIDAY_CLOUD_WORKER_TOKEN` in the local environment. Use `python -m backend.cloud_sync catalogue` to import one bounded page, or `python -m backend.cloud_sync task` to claim and import one review task. The cursor updates only after local inserts. A lost receipt leaves the task recoverable after lease expiry. Configure the existing `FRIDAY_DATA_DIR` for the desired local catalogue. Never upload or replace the existing SQLite vault.
 5. For quota failure or outages, keep using local FRIDAY. Pause new cloud work by clearing `CLOUD_SCHEDULER`. If a database is restored or replaced, review the source and reset only the matching local cursor after backing up the local catalogue. For a security incident rotate the worker or dashboard secrets and revoke the separate Gmail grant if affected.
 
-No external account, live Worker, or Gmail grant was created during this milestone. Hosted execution capacity and live OAuth grants require an owner-reviewed smoke test. The cloud dashboard is a focused background-work view. Installable PWA support and the full private dashboard remain on the existing local or Tailscale profile.
+Hosted execution capacity and live OAuth grants require an owner-reviewed smoke test. The cloud dashboard is a focused background-work view. The full private dashboard remains on the local or Tailscale profile.
 
 ## Optional Tailscale private HTTPS access (M9.1)
 

@@ -15,3 +15,7 @@ binding = "DB"
 database_name = "friday-cloud"
 # Replace only in an owner-reviewed deployment configuration.
 database_id = "00000000-0000-0000-0000-000000000000"
+
+[assets]
+directory = "../frontend/out"
+run_worker_first = ["/api/*", "/worker/*", "/health"]

@@ -221,6 +221,11 @@ The roadmap gives direction only; milestone-specific instructions and architect 
 - Use an authenticated cloud dashboard and an independent worker credential. Import validated public records through a resumable cursor and fence task receipts with the current lease. Keep sensitive execution and exact approvals on the local runner.
 - Preserve loopback and optional Tailscale access. Treat exhausted quotas, missed schedules, and expired upstream grants as recoverable interruptions. See the [deployment runbook](./DEPLOYMENT.md).
 
+### M9.3 cloud frontend
+
+- Deploy a static build of the shared frontend alongside the cloud API. Reuse the session interface, branding, themes and installable shell. Route authenticated data through uncached Worker endpoints and keep local services private.
+- Distinguish cloud results, local worker contact and queued imports. Keep private processing and approvals in the existing local workspace. See the [deployment runbook](./DEPLOYMENT.md).
+
 ## Operational limitations
 
 - BYOK does not remove provider quotas or availability limits.
