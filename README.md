@@ -314,6 +314,14 @@ Open the prepared documents from the report. Resume and cover letter approvals a
 
 The protected `GET /api/tailoring/approved-cover-letters/{job_id}/{draft_id}/{version}/{render_id}` endpoint returns the exact approved cover letter PDF. The preparation report supplies the current version and render ID for each document. The preparation workflow and cover letter generation run deterministically without a provider. Optional resume wording review continues through its separate approved loopback Ollama workflow.
 
+### Applications submitted elsewhere
+
+In **Applications**, open **Record a manually submitted application**. Use an existing job, a public job URL, or a status link with a role title. Confirm the submission date and status, and choose the exact submitted resume when available. To enter a historical render through the API, provide its draft, version and render IDs for the selected job. A Conversation command such as **I applied to this job on YYYY-MM-DD** also records a submission after you select the job. Keep private status links and application references in the protected Applications form.
+
+Explicitly enable monitoring for a permitted public status page if it presents a clearly labelled application status. The existing alerts schedule checks up to three due records per run, with a 24-hour interval per record. Checks use pinned public HTTPS and respect robots rules. Tokenized links and authenticated, CAPTCHA-protected, or unsupported portals use manual status recording. Authorization and CAPTCHA challenges pause public checks. You can pause monitoring from the application record.
+
+Gmail reconciliation uses the existing verified-reference rules. Without strong matching evidence, review the proposed match locally. External status observations share the tracker, analytics, next actions and briefings with other applications. The tracker uses the time it observed a portal status for activity history. Response-time metrics use dated recruitment messages. The tracker stores the private link and optional reference encrypted on the owner host and omits them from analytics, conversation history, notifications and cloud sync.
+
 ## Application preparation
 
 Choose **Prepare application** from a listing or open **Applications** and select a shortlisted job. FRIDAY reopens an existing record for the same listing, including known listing merges. Choose a career profile if the available profiles do not give a clear match. Set the target country when the posting is ambiguous, and select the standard fields required for this job.

@@ -1,6 +1,6 @@
 """Encrypted conversations that reference real supervisor workflows."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time
 import re
 from typing import Literal
 from uuid import UUID, uuid4
@@ -12,6 +12,7 @@ from pydantic import Field, StrictBool, ValidationError, field_validator
 from backend.applications import ApplicationScope
 from backend.career_workflows import question_focus
 from backend.execution import ApprovalDecision, WorkflowError
+from backend.external_tracking import ExternalImport, public_job_url
 from backend.job_models import DiscoveryScope, JobError, OpportunitySearch
 from backend.job_workspace import interpret_search
 from backend.memory import _PRIVATE_TEXT
@@ -22,6 +23,8 @@ from backend.workflow_store import WorkflowStart
 Action = Literal["approve", "reject", "pause", "resume", "cancel", "retry"]
 Intent = Literal["onboarding", "discovery", "evaluation", "documents", "application", "career", "management", "clarification"]
 MANAGEMENT = re.compile(r"(?:please )?(pause|resume|continue|cancel|stop|status|show status)(?: (?:the |this |my )?(?:current |last )?(?:workflow|run))?[.!]?", re.I)
+MANUAL_APPLICATION = re.compile(r"(?:i applied to|i manually applied to|record my application for)\s+"
+                                r"(this job|https://\S+)\s+on\s+(\d{4}-\d{2}-\d{2})[.!]?", re.I)
 
 
 class Message(TemplateModel):
@@ -39,6 +42,8 @@ class Message(TemplateModel):
         text = " ".join(text.split())
         if len(text) < 2 or not text.isprintable() or _PRIVATE_TEXT.search(text):
             raise ValueError("Use plain text without credentials or contact addresses.")
+        for link in re.findall(r"https://[^\s<>]+", text, re.I):
+            public_job_url(link.rstrip(".,!"))
         return text
 
 
@@ -53,6 +58,7 @@ class Turn(TemplateModel):
     selected_application: UUID | None = None
     action: Action | None = None
     target_turn: UUID | None = None
+    external: ExternalImport | None = None
 
 
 class Control(TemplateModel):
@@ -86,9 +92,10 @@ def classify(text):
 
 
 class Conversations:
-    def __init__(self, workflows):
+    def __init__(self, workflows, external=None):
         self.workflows = workflows
         self.apps = workflows.applications
+        self.external = external
         self.workspace = self.apps.workspace
 
     @staticmethod
@@ -136,7 +143,8 @@ class Conversations:
     def public(turn):
         return {"id": turn.message.request_id, "text": turn.message.text, "intent": turn.intent, "note": turn.note,
                 "workflow_id": turn.workflow_id, "retryable": bool(turn.plan and not turn.workflow_id),
-                "action": turn.action, "target_turn": turn.target_turn, "selected_job": turn.selected_job}
+                "action": turn.action, "target_turn": turn.target_turn, "selected_job": turn.selected_job,
+                "selected_application": turn.selected_application}
 
     def _plan(self, identifier, message, previous):
         intent, option = classify(message.text)
@@ -150,6 +158,28 @@ class Conversations:
         request = {"request_id": message.request_id}
         if intent == "onboarding":
             turn.note = "Open the setup guide to continue from your saved step. Upload documents and confirm private information there."
+            return turn
+        if self.external and (match := MANUAL_APPLICATION.fullmatch(message.text)):
+            turn.intent = "application"
+            target, when = match.groups()
+            turn.selected_application = None
+            try:
+                turn.external = ExternalImport(
+                    job_id=turn.selected_job if target.casefold() == "this job" else None,
+                    job_url=target if target.casefold() != "this job" else None,
+                    submitted_at=datetime.combine(date.fromisoformat(when), time.min, UTC),
+                    career_id=turn.selected_career, confirmed=True,
+                )
+            except ValueError:
+                turn.note = "Use a public job URL or select a job, and include its submission date as YYYY-MM-DD."
+            else:
+                if not turn.external.job_id and not turn.external.job_url:
+                    turn.external = None
+                    turn.note = "Select the job or include its public job URL."
+            return turn
+        if self.external and message.text.casefold().startswith(("i applied", "i manually applied", "record my application")):
+            turn.intent = "application"
+            turn.note = "Tell me “I applied to this job on YYYY-MM-DD” or supply a public job URL. Enter private status links in Applications."
             return turn
         if message.source_ids and intent != "discovery":
             turn.note = "Source selections apply to discovery. Clear them for this command."
@@ -270,6 +300,17 @@ class Conversations:
         return self.public(turn)
 
     async def launch(self, identifier, turn):
+        if turn.external and not turn.selected_application:
+            try:
+                record = await run_in_threadpool(self.external.import_submission, turn.external)
+            except (TemplateError, JobError) as error:
+                return await run_in_threadpool(self.failed_start, identifier, turn.message.request_id, str(error))
+            with self.apps._db(write=True) as db:
+                current = self._turn(db, identifier, turn.message.request_id)
+                current.selected_application = UUID(record["id"])
+                current.note = "Manual submission recorded. Open Applications to review tracking."
+                self._save(db, identifier, current)
+            return self.public(current)
         if turn.plan is None or turn.workflow_id:
             return self.public(turn)
         try:

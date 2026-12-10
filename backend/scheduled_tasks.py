@@ -46,7 +46,7 @@ def next_discovery(at, interval, postings):
     return baseline
 
 
-def handlers(discovery, workspace, gmail, interviews, outreach, preparation):
+def handlers(discovery, workspace, gmail, interviews, outreach, preparation, external=None):
     jobs = workspace.jobs
     cloud_boards = set(os.environ.get("FRIDAY_CLOUD_MANAGED_BOARDS", "").lower().split(","))
     cloud_boards = {board.strip() for board in cloud_boards if board.strip()}
@@ -141,12 +141,22 @@ def handlers(discovery, workspace, gmail, interviews, outreach, preparation):
                 continue
             if deadline:
                 window("job_deadline", item.id, deadline.timestamp())
+        if external:
+            with external.apps._db() as db:
+                imported = db.execute("""SELECT a.id,a.job_id FROM external_applications x
+                    JOIN applications a ON a.id=x.application_id ORDER BY a.created DESC LIMIT 50""").fetchall()
+            for record in imported:
+                job, _ = external.apps._job(record)
+                if job and job.details.deadline:
+                    window("deadline", record["id"], job.details.deadline.timestamp())
         guard()
         with scheduler._db(write=True) as db:
             db.execute("DELETE FROM current_alerts")
             return Result(count=sum(scheduler.alert(db, *item) for item in candidates))
 
     async def alerts(guard, scheduler):
+        if external:
+            await asyncio.to_thread(external.check_due, guard, datetime.fromtimestamp(scheduler.now(), UTC))
         return await asyncio.to_thread(notice_items, scheduler, guard)
 
     def drafts(scheduler, guard):

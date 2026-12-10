@@ -82,6 +82,7 @@ Testing and security are part of every milestone, not deferred to the end.
 | M10 | Evaluation and security hardening |
 | M10.1 | Automatic local worker execution |
 | M10.2 | Real AI integration and evidence-backed resume tailoring |
+| M10.3 | Application workflow and external tracking |
 | M11 | Advanced agentic capabilities where justified |
 | M11.5 | Premium UI/UX redesign, pending approval of visual mockups |
 | M12 | Benchmarks, documentation, and final demonstration |
@@ -258,6 +259,10 @@ Dispatch supported, locally approved application batch items and Ollama semantic
 ### M10.2 real AI integration and resume tailoring
 
 Validate Gemini with public synthetic input under a saved free-tier confirmation. Validate real structured local inference and quota handling without exposing private data. Resume wording review uses bounded options drawn from confirmed evidence and preserves job relevance, the locked template and exact-document approval. Verify conversation tool execution and recovery alongside the model checks.
+
+### M10.3 application workflow and external tracking
+
+Import explicitly confirmed manual submissions into the existing tracker and duplicate ledger. Record the submitted date and exact resume reference when available. Reconcile verified Gmail updates and permitted public status observations with human review for ambiguous or conflicting outcomes. Keep private status links encrypted on the owner host and include external records in analytics, reminders and briefings.
 
 ## Operational limitations
 

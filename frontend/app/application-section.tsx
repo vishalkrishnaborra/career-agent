@@ -25,6 +25,8 @@ type Entry = {
   career_id: string | null; prepared: string | null;
 };
 type Application = Entry & {
+  external?: { submitted_at: string; status: string; resume: Render | null; checked: string | null;
+    monitor: boolean; intervention: string | null; can_monitor: boolean };
   intervention?: string | null;
   recruitment?: { kind: string; received: string } | null;
   application_link: string | null;
@@ -85,6 +87,13 @@ const browserStatus: Record<string, string> = {
   policy_blocked: "Supervisor stopped inspection", browser_unavailable: "Chromium preview unavailable",
   dynamic_not_permitted: "Dynamic inspection is outside the configured site scope",
   failed: "Inspection failed", listing_changed: "The application link changed",
+  ambiguous_status: "The portal status needs review",
+  conflicting_status: "The portal and recruitment records disagree",
+  job_details_unavailable: "Enter the job details manually if needed",
+};
+const externalStatuses: Record<string, string> = {
+  submitted: "Submitted", acknowledged: "Received or under review", interview: "Interview",
+  assessment: "Assessment", offer: "Offer", rejected: "Rejected",
 };
 const browserActive = (inspection: BrowserInspection | null) =>
   !!inspection && ["starting", "inspecting", "preview", "filled_preview"].includes(inspection.status);
@@ -440,6 +449,52 @@ export default function ApplicationSection() {
         </label>
         <button className={button} type="submit" disabled={busy || dispatching}>Open or create application</button>
       </form>
+      <details id="external-applications">
+        <summary>Record a manually submitted application</summary>
+        <form className="grid gap-3 pt-3 sm:grid-cols-2" onSubmit={(event) => {
+          event.preventDefault();
+          const element = event.currentTarget;
+          const form = new FormData(element);
+          void act(async () => {
+            const selected = form.has("use_record") ? detail : null;
+            const date = new Date(field(form, "submitted") + "T00:00:00");
+            const resume = field(form, "resume");
+            const result = await request<{ id: string }>("/external", "POST", {
+              job_id: selected?.job_id ?? null, job_url: selected ? null : field(form, "job_url") || null,
+              title: field(form, "title") || null, company: field(form, "company") || null,
+              status_url: field(form, "status_url") || null, reference: field(form, "reference") || null,
+              submitted_at: date.toISOString(), status: field(form, "status"),
+              resume: selected && resume ? JSON.parse(resume) : null,
+              fetch_details: form.has("fetch_details"), monitor: form.has("monitor"), confirmed: form.has("confirmed"),
+            });
+            element.reset();
+            await open(result.id);
+            await refresh(0);
+          });
+        }}>
+          {detail && <label className="sm:col-span-2"><input type="checkbox" name="use_record" /> Use the open application record</label>}
+          <label>Public job URL<input type="url" name="job_url" className={input} maxLength={2048} /></label>
+          <label>Submission date<input type="date" name="submitted" className={input} required /></label>
+          <label>Role title<input name="title" maxLength={150} className={input} /></label>
+          <label>Employer<input name="company" maxLength={150} className={input} /></label>
+          <label>Application status link<input type="password" name="status_url" maxLength={2048} autoComplete="off" className={input} /></label>
+          <label>Application reference ID<input name="reference" maxLength={80} autoComplete="off" className={input} /></label>
+          <label>Status<select className={input} name="status">
+            {Object.entries(externalStatuses).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+          </select></label>
+          {(detail?.document_options?.resume.length ?? 0) > 0 && <label>Submitted resume for the open record
+            <select name="resume" className={input}><option value="">Unspecified</option>
+              {detail?.document_options?.resume.map((scope) => <option key={scope.render_id} value={JSON.stringify(scope)}>
+                Version {scope.version} · {scope.draft_id.slice(0, 8)}
+              </option>)}
+            </select>
+          </label>}
+          <label><input type="checkbox" name="fetch_details" /> Retrieve job details from the permitted public listing</label>
+          <label><input type="checkbox" name="monitor" /> This status page is public and permits scheduled checks</label>
+          <label><input type="checkbox" name="confirmed" required /> I submitted this application manually</label>
+          <button type="submit" className={button} disabled={busy || dispatching}>Record submission</button>
+        </form>
+      </details>
       <label className="block max-w-xl">Application record
         <select className={input} value={detail?.id ?? ""} disabled={busy || dispatching} onChange={(event) => {
           const id = event.target.value;
@@ -457,6 +512,32 @@ export default function ApplicationSection() {
       </div>}
       {detail && <article id="application-record" className="space-y-4 rounded-lg border p-4">
         <h3 className="font-medium">{title(detail)}</h3>
+        {detail.external && <div className="space-y-2">
+          <p>Manually submitted {new Date(detail.external.submitted_at).toLocaleDateString()} · {externalStatuses[detail.external.status]}</p>
+          {detail.external.resume && <p>Submitted resume version {detail.external.resume.version}</p>}
+          {detail.external.checked && <p>Last public status check {new Date(detail.external.checked).toLocaleString()}</p>}
+          {detail.external.intervention && <p>{browserStatus[detail.external.intervention] ?? "Review the status manually."}</p>}
+          {detail.external.can_monitor && <button type="button" className={button} disabled={busy}
+            onClick={() => void act(async () => {
+              await request(path + "/external/monitor", "PUT", { enabled: !detail.external?.monitor });
+              await open(detail.id);
+            })}>{detail.external.monitor ? "Pause public status checks" : "Allow checks of the permitted public status page"}</button>}
+          <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
+            event.preventDefault();
+            const form = new FormData(event.currentTarget);
+            void act(async () => {
+              await request(path + "/external/status", "POST", { status: field(form, "status"), confirmed: form.has("confirmed") });
+              await open(detail.id);
+              await refresh();
+            });
+          }}>
+            <label>Observed status<select name="status" className={input} defaultValue={detail.external.status}>
+              {Object.entries(externalStatuses).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+            </select></label>
+            <label><input name="confirmed" type="checkbox" required /> I verified this status</label>
+            <button type="submit" className={button} disabled={busy}>Record status</button>
+          </form>
+        </div>}
         <div className="flex flex-wrap gap-3">
           <a className="underline" href="#conversation" onClick={() => window.dispatchEvent(new CustomEvent("friday:discuss-job", {
             detail: { id: detail.job_id, title: detail.title, company: detail.company },

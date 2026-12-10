@@ -159,8 +159,10 @@ class Outreach:
 
     def _conversation(self, db, identifier, submitted):
         row = db.execute("SELECT * FROM outreach_conversations WHERE application_id=?", (identifier,)).fetchone()
-        linked = db.execute("""SELECT 1 FROM recruitment_mail WHERE application_id=?
-                            AND kind IN ('offer','rejected','interview','assessment') LIMIT 1""", (identifier,)).fetchone()
+        linked = db.execute("""SELECT 1 FROM (
+            SELECT application_id,kind FROM recruitment_mail
+            UNION ALL SELECT application_id,kind FROM external_application_events
+        ) WHERE application_id=? AND kind IN ('offer','rejected','interview','assessment') LIMIT 1""", (identifier,)).fetchone()
         reason = ("Conversation closed" if row and row["closed"] else "Reply received" if row and row["reply_at"] else
                   "Recruitment update received" if linked else None)
         if not reason:

@@ -57,6 +57,7 @@
 | M9.6 — Hybrid deployment validation and recovery | Local rehearsal complete. Hosted activation awaits owner approval |
 | M10.1 — Automatic local worker execution | Supported browser and inference dispatch validated locally |
 | M10.2 — Real AI integration and resume tailoring | Gemini, Ollama and evidence-backed PDF preparation validated |
+| M10.3 — Application workflow and external tracking | Local import and reconciliation validated with controlled fixtures |
 
 ## M0.5 verified results
 
@@ -465,3 +466,9 @@ This file records milestone status only; it does not define requirements for pen
 - Two real Ollama tailoring reviews, for synthetic Python analyst and Docker build-engineering roles, produced usable wording edits and distinct, text-extractable, approved one-page PDFs. Both retained the locked template and fixed name. A separate test used real Ollama as fallback after a simulated free-route quota failure. Gemini quota stops and cloud isolation were exercised in controlled regression tests.
 - Conversation tests covered actual supervisor tool execution, clarification without dispatch, and recovery from a simulated busy supervisor. The first CUDA load exceeded the request deadline during initial validation. Warm the local model before trying again with a fresh approval. Personal resumes and profile data were outside the validation scope.
 - The backend regression passed 265 tests with real LaTeX enabled. Its two opt-in tests passed separately with real Ollama. Eight Worker and PWA checks, TypeScript, the frontend production build, `npm audit`, and `pip check` passed.
+
+## M10.3 application workflow and external tracking
+
+- Verified `1f0389f`. External imports share the existing application ledger and store a confirmed submission date, outcome, and exact submitted-render reference when supplied. Applications and Conversation support idempotent intake. Private status links and reference IDs are encrypted and excluded from dashboard responses and cloud data.
+- The existing alerts schedule checks opted-in public pages. Controlled HTTPS fixtures covered listing metadata, status-change deduplication, ambiguous updates, a CAPTCHA pause, and a verified Gmail interview match for a backdated import. Authenticated and unsupported providers remain assisted without automated browser sign-in. No live Gmail account or employer portal was used.
+- Tests verified exact approved PDF association, the duplicate-submit guard, analytics, status notifications, deadlines and conversation replay. The full regression with real LaTeX passed 267 tests with two optional Ollama tests skipped. TypeScript, the production build, eight Worker and PWA checks, dependency checks, and a Chrome import and mobile layout check passed.

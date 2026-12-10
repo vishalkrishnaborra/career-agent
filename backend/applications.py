@@ -229,6 +229,34 @@ class Applications:
                         id TEXT NOT NULL REFERENCES answers(id), version INTEGER NOT NULL, created TEXT NOT NULL, data BLOB NOT NULL,
                         PRIMARY KEY(id, version)
                     );
+                    CREATE TABLE IF NOT EXISTS external_applications (
+                        application_id TEXT PRIMARY KEY REFERENCES applications(id),
+                        link_key TEXT UNIQUE, revision INTEGER NOT NULL,
+                        monitor INTEGER NOT NULL, next_check TEXT, checked TEXT, issue TEXT, data BLOB NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS external_checks ON external_applications(monitor,next_check);
+                    CREATE TABLE IF NOT EXISTS external_application_events (
+                        id TEXT PRIMARY KEY, application_id TEXT NOT NULL REFERENCES applications(id),
+                        kind TEXT NOT NULL, received TEXT NOT NULL, source TEXT NOT NULL,
+                        UNIQUE(application_id,kind,source)
+                    );
+                    CREATE VIEW IF NOT EXISTS application_status_evidence AS
+                        SELECT id,application_id,kind,received,'gmail' AS source FROM recruitment_mail
+                        WHERE decision IN ('automatic','confirmed')
+                        UNION ALL
+                        SELECT id,application_id,kind,received,source FROM external_application_events x
+                        WHERE NOT EXISTS (
+                            SELECT 1 FROM recruitment_mail m WHERE m.application_id=x.application_id
+                              AND m.decision IN ('automatic','confirmed') AND (
+                                m.kind=x.kind OR (m.kind IN ('offer','rejected') AND x.kind IN ('offer','rejected'))
+                              )
+                        );
+                    CREATE VIEW IF NOT EXISTS external_tracking_issues AS
+                        SELECT e.application_id, CASE WHEN EXISTS (
+                            SELECT 1 FROM external_application_events x JOIN recruitment_mail m USING(application_id)
+                            WHERE x.application_id=e.application_id AND x.kind IN ('offer','rejected')
+                              AND m.kind IN ('offer','rejected') AND m.decision IN ('automatic','confirmed') AND x.kind<>m.kind
+                        ) THEN 'conflicting_status' ELSE e.issue END AS issue FROM external_applications e;
                 """)
                 db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                 with db:
@@ -246,7 +274,8 @@ class Applications:
             OR EXISTS(SELECT 1 FROM conversation_turns)
             OR EXISTS(SELECT 1 FROM gmail_connection) OR EXISTS(SELECT 1 FROM gmail_send_connection)
             OR EXISTS(SELECT 1 FROM calendar_connection) OR EXISTS(SELECT 1 FROM interviews)
-            OR EXISTS(SELECT 1 FROM outreach_versions) OR EXISTS(SELECT 1 FROM recruitment_mail WHERE data IS NOT NULL)""").fetchone()[0])
+            OR EXISTS(SELECT 1 FROM outreach_versions) OR EXISTS(SELECT 1 FROM external_applications)
+            OR EXISTS(SELECT 1 FROM recruitment_mail WHERE data IS NOT NULL)""").fetchone()[0])
 
     @staticmethod
     def _binding(kind, identifier, version):
@@ -620,8 +649,8 @@ class Applications:
 
     @staticmethod
     def _recruitment(db, identifier):
-        return db.execute("""SELECT kind,received FROM recruitment_mail
-            WHERE application_id=? AND decision IN ('automatic','confirmed') AND kind<>'recruiter'
+        return db.execute("""SELECT kind,received FROM application_status_evidence
+            WHERE application_id=? AND kind<>'recruiter'
             ORDER BY CASE kind WHEN 'offer' THEN 0 WHEN 'rejected' THEN 0 WHEN 'interview' THEN 1
                                WHEN 'assessment' THEN 1 ELSE 2 END,received DESC,id LIMIT 1""", (identifier,)).fetchone()
 
@@ -635,7 +664,8 @@ class Applications:
         inspection = db.execute("SELECT status FROM browser_inspections WHERE application_id=?", (identifier,)).fetchone()
         recruitment = self._recruitment(db, identifier)
         status = execution["status"] if execution else None
-        intervention = None
+        external = db.execute("SELECT issue FROM external_tracking_issues WHERE application_id=?", (identifier,)).fetchone()
+        intervention = external["issue"] if external else None
         if status in {"failed", "uncertain", "manual_intervention"}:
             intervention = status
         elif status != "submitted" and batch and batch["status"] in {"manual_intervention", "failed", "uncertain"}:
@@ -656,8 +686,9 @@ class Applications:
     def timeline(self, identifier):
         with self._db() as db:
             self._application(db, identifier)
-            events = [dict(item) for item in db.execute("""SELECT 'recruitment' AS channel,kind AS label,received AS at
-                FROM recruitment_mail WHERE application_id=? AND decision IN ('confirmed','automatic') AND received IS NOT NULL
+            events = [dict(item) for item in db.execute("""SELECT CASE source WHEN 'gmail' THEN 'recruitment' ELSE source END
+                AS channel,kind AS label,received AS at
+                FROM application_status_evidence WHERE application_id=? AND received IS NOT NULL
                 UNION ALL SELECT 'outreach',kind || ' ' || status,updated FROM outreach_messages WHERE application_id=?
                 ORDER BY at DESC LIMIT 30""", (str(identifier), str(identifier)))]
         return events
@@ -670,7 +701,8 @@ class Applications:
             tracking = {row["id"]: self._tracking(db, row, data) for row, data in records}
         return {"items": [
             {**item, **tracking[row["id"]], "questions": [question for question in item["questions"] if question["status"] != "answered"]}
-            for row, data in records if tracking[row["id"]]["lane"] in {"draft", "prepared", "intervention"}
+            for row, data in records if (tracking[row["id"]]["lane"] in {"draft", "prepared", "intervention"}
+                                         or tracking[row["id"]]["intervention"])
             for item in [self._details(row, data, answers, privacy=False)]
             if not item["ready"] or tracking[row["id"]]["intervention"]
         ], "more": len(rows) > 20}

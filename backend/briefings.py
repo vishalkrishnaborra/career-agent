@@ -23,6 +23,7 @@ _DEADLINES = {"job_deadline", "deadline", "interview", "assessment", "follow_up"
 _LABELS = {
     "job_deadline": "Job deadline", "deadline": "Recruitment deadline", "interview": "Interview",
     "assessment": "Assessment", "follow_up": "Follow-up due", "reply": "Recruiter reply",
+    "application_status": "External application status changed",
     "strong_match": "Strong estimated job match", "intervention": "Applications need attention",
     "daily": "Daily briefing", "weekly": "Weekly career report",
 }
@@ -143,6 +144,7 @@ class Briefings:
     def _interventions(db):
         return sorted(row[0] for row in db.execute("""
             SELECT application_id FROM application_executions WHERE status IN ('uncertain','manual_intervention')
+            UNION SELECT application_id FROM external_tracking_issues WHERE issue IS NOT NULL
             UNION
             SELECT i.application_id FROM application_batch_items i
             WHERE i.status IN ('manual_intervention','uncertain') AND NOT EXISTS(
@@ -155,8 +157,8 @@ class Briefings:
             applications = db.execute("SELECT count(*) FROM applications WHERE created >= ? AND created < ?", bounds).fetchone()[0]
             submitted = db.execute("""SELECT count(*) FROM application_executions
                 WHERE status='submitted' AND updated >= ? AND updated < ?""", bounds).fetchone()[0]
-            outcomes = dict(db.execute("""SELECT kind,count(*) FROM recruitment_mail WHERE decision IN ('automatic','confirmed')
-                AND application_id IS NOT NULL AND received >= ? AND received < ? GROUP BY kind""", bounds))
+            outcomes = dict(db.execute("""SELECT kind,count(DISTINCT application_id) FROM application_status_evidence
+                WHERE application_id IS NOT NULL AND received >= ? AND received < ? GROUP BY kind""", bounds))
             batch_reviews = db.execute("""SELECT count(DISTINCT i.application_id) FROM application_batch_items i
                 WHERE i.status='pending_review' AND NOT EXISTS(SELECT 1 FROM application_executions e
                 WHERE e.application_id=i.application_id AND e.status='submitted')""").fetchone()[0]
@@ -216,6 +218,9 @@ class Briefings:
             replies = list(db.execute("""SELECT r.message_id, r.application_id, r.received FROM recruitment_replies r
                 JOIN recruitment_mail m ON m.id=r.message_id WHERE r.received>=? AND r.received<=?
                 AND m.decision IS NOT 'dismissed' ORDER BY r.received DESC LIMIT 100""", (iso(at - 14 * 86400), iso(at))))
+            updates = list(db.execute("""SELECT id,kind,application_id,received FROM application_status_evidence
+                WHERE source<>'gmail' AND received>=? AND received<=? ORDER BY received DESC LIMIT 100""",
+                                      (iso(at - 14 * 86400), iso(at))))
         records = []
         if "matches" in prefs.categories:
             page = self._job_matches(at - 7 * 86400, at, prefs, at)
@@ -224,6 +229,8 @@ class Briefings:
             records.extend((row["kind"], row["id"], 3 if row["due"] <= at + 86400 else 2,
                             row["target"], {"due": iso(row["due"])}) for row in alerts if row["kind"] in _DEADLINES)
         if "recruitment" in prefs.categories:
+            records.extend(("application_status", row["id"], 2, row["application_id"],
+                            {"outcome": row["kind"], "received": row["received"]}) for row in updates)
             linked = {row["message_id"]: row for row in replies}
             for row in mail:
                 reply = linked.pop(row["id"], None)

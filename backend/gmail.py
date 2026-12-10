@@ -19,6 +19,7 @@ from pydantic import Field, SecretStr
 from backend.provider_http import read_json
 from backend.job_sources import _retry_seconds
 from backend.recruitment import analyze_mail
+from backend.external_tracking import TrackingData
 from backend.resume_templates import TemplateError, TemplateModel
 
 SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
@@ -251,8 +252,11 @@ class GmailAgent:
 
     def _applications(self):
         with self.apps._db() as db:
-            rows = list(db.execute("""SELECT a.id,a.job_id,a.created,e.status,e.receipt,e.updated FROM applications a
-                LEFT JOIN application_executions e ON a.id=e.application_id"""))
+            rows = list(db.execute("""SELECT a.id,a.job_id,a.created,e.status,e.receipt,e.updated,x.revision,x.data
+                FROM applications a LEFT JOIN application_executions e ON a.id=e.application_id
+                LEFT JOIN external_applications x ON x.application_id=a.id"""))
+            references = {row["id"]: self.apps._open(db, "external", row["id"], row["revision"], row["data"],
+                                                    TrackingData).reference for row in rows if row["data"]}
         candidates = []
         for row in rows:
             job, _ = self.apps._job(row)
@@ -260,7 +264,7 @@ class GmailAgent:
                 candidates.append({"id": row["id"], "title": job.details.title, "company": job.details.company,
                                    "link": job.details.posting_url or job.details.application_url, "created": row["created"],
                                    "submitted": row["updated"] if row["status"] == "submitted" else None,
-                                   "receipt": row["receipt"]})
+                                   "receipt": row["receipt"] or references.get(row["id"])})
         return candidates
 
     def _record(self, identifier, report, *, message=None, account=None):

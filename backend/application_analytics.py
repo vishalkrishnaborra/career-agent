@@ -160,8 +160,8 @@ class OutcomeAnalytics:
                 LEFT JOIN application_outcome_context s ON s.application_id=a.id
                 LEFT JOIN application_preparation_activity p ON p.application_id=a.id"""))
             mail = defaultdict(list)
-            for row in db.execute("""SELECT application_id,kind,received FROM recruitment_mail
-                WHERE application_id IS NOT NULL AND decision IN ('automatic','confirmed') AND received < ? ORDER BY received""",
+            for row in db.execute("""SELECT application_id,kind,received,source FROM application_status_evidence
+                WHERE application_id IS NOT NULL AND received < ? ORDER BY received""",
                                   (cutoff.isoformat(),)):
                 mail[row["application_id"]].append(row)
             replies = defaultdict(list)
@@ -240,7 +240,7 @@ class OutcomeAnalytics:
                     listing.add(stage, event)
                     if submitted and event >= submitted:
                         listing.add(stage, event, cohort=True)
-                if submitted and event >= submitted and kind in RESPONSES:
+                if submitted and event >= submitted and kind in RESPONSES and message["source"] == "gmail":
                     listing.add("response", event)
                     listing.add("response", event, cohort=True)
             if submitted:

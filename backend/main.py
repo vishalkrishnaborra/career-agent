@@ -88,6 +88,7 @@ from backend.application_answers import AnswerEdit, AnswerUpdate
 from backend.browser_inspection import BrowserHandoff, BrowserSessions, BrowserStart, BrowserTarget
 from backend.application_batches import ApplicationBatches, BatchApproval, BatchItem, ManualSubmission
 from backend.live_applications import LiveApplications, LiveReview, LiveSubmit
+from backend.external_tracking import ExternalImport, ExternalTracking, TrackingMonitor, TrackingUpdate
 from backend.applications import ApplicationBatchPlan, ApplicationDocuments, ApplicationRun, ApplicationScope, ApplicationStart, ApplicationUpdate, QuestionEdit
 from backend.application_analytics import OutcomeAnalytics, analytics_router
 from backend.career_guidance import CareerGuidance, guidance_router
@@ -258,8 +259,9 @@ def create_app(
     workflows.career_reviews = career_reviews
     app.state.career_reviews = career_reviews
     app.include_router(career_router(career_reviews, workflows, authorize_sensitive_operation))
-    app.include_router(conversation_router(Conversations(workflows), authorize_sensitive_operation))
-    background = scheduled_handlers(discovery, workspace, communications, interviews, outreach, preparation_service)
+    external = ExternalTracking(applications, workflows.store)
+    app.include_router(conversation_router(Conversations(workflows, external), authorize_sensitive_operation))
+    background = scheduled_handlers(discovery, workspace, communications, interviews, outreach, preparation_service, external)
     scheduler = Scheduler(profiles.data_dir, workflows.store.policy, background)
     briefings = Briefings(scheduler, applications, workflows.store, background["alerts"], analytics=analytics, guidance=guidance,
                           career_reviews=career_reviews)
@@ -632,6 +634,24 @@ def create_app(
     async def create_application(request: Request):
         return await run_in_threadpool(applications.create, await _body(request, ApplicationStart, label="application"))
 
+    @application.post("/external", status_code=201)
+    async def import_external_application(request: Request):
+        return await run_in_threadpool(external.import_submission, await _body(request, ExternalImport, label="external application"))
+
+    @application.get("/{application_id}/external")
+    def external_application(application_id: UUID):
+        return external.view(application_id)
+
+    @application.post("/{application_id}/external/status")
+    async def update_external_status(application_id: UUID, request: Request):
+        return await run_in_threadpool(external.update, application_id,
+                                       await _body(request, TrackingUpdate, label="external status"))
+
+    @application.put("/{application_id}/external/monitor")
+    async def update_external_monitor(application_id: UUID, request: Request):
+        return await run_in_threadpool(external.monitor, application_id,
+                                       await _body(request, TrackingMonitor, label="external monitoring"))
+
     @application.get("/review")
     def application_review_queue(offset: int = Query(default=0, ge=0, le=2_000_000_000)):
         return applications.review_queue(offset)
@@ -720,7 +740,13 @@ def create_app(
 
     @application.get("/{application_id}")
     def application_detail(application_id: UUID, options: bool = False):
-        return applications.detail(application_id, options=options)
+        detail = applications.detail(application_id, options=options)
+        try:
+            detail["external"] = external.view(application_id)
+        except TemplateError as error:
+            if error.status != 404:
+                raise
+        return detail
 
     @application.put("/{application_id}")
     async def edit_application(application_id: UUID, request: Request):

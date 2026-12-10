@@ -94,7 +94,7 @@ def analyze_mail(message, applications):
                     re.search(r"\bdmarc=pass\b[^;]*\bheader\.from=" + re.escape(domain) + r"(?=\s|;|$)", authentication, re.I))
     candidates, strong = [], []
     for app in applications:
-        if received < app["created"]:
+        if received < min(app["created"], app["submitted"] or app["created"]):
             continue
         title = _phrase(text, app["title"])
         company = _phrase(text, app["company"])

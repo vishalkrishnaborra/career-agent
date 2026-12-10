@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ctypes
+import hmac
 import os
 import stat
 from collections.abc import Callable
@@ -146,6 +147,10 @@ class Vault:
         key = self._load_or_create_key(encrypted_data_exists)
         nonce = os.urandom(_NONCE_LENGTH)
         return nonce + AESGCM(key).encrypt(nonce, plaintext, associated_data)
+
+    def fingerprint(self, value: bytes, *, encrypted_data_exists: Callable[[], bool]) -> str:
+        key = self._load_or_create_key(encrypted_data_exists)
+        return hmac.digest(key, value, "sha256").hex()
 
     def decrypt(
         self,
