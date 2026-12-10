@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 from typing import Any
 
@@ -6,10 +7,26 @@ import yaml
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CONFIG_DIR = PROJECT_ROOT / "config"
+_DNS_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+_TAILNET_ORIGIN = re.compile(rf"https://{_DNS_LABEL}\.{_DNS_LABEL}\.ts\.net")
 
 
 class ConfigurationError(ValueError):
     """Raised when required application configuration is missing or invalid."""
+
+
+def validate_deployment(mode: str, *, origin: str | None, auth: str, data_dir: str | None, bearer: bool) -> None:
+    if mode == "local":
+        return
+    if mode != "private-https":
+        raise ConfigurationError("FRIDAY_DEPLOYMENT must be local or private-https.")
+    if not origin or not _TAILNET_ORIGIN.fullmatch(origin):
+        raise ConfigurationError("Private HTTPS requires the exact Tailscale machine HTTPS origin.")
+    if auth != "required" or bearer:
+        raise ConfigurationError("Private HTTPS requires dashboard sessions and no legacy bearer token.")
+    directory = Path(data_dir) if data_dir else None
+    if directory is None or not directory.is_absolute() or not directory.is_dir():
+        raise ConfigurationError("Private HTTPS requires an existing, absolute FRIDAY_DATA_DIR.")
 
 
 def _read_mapping(path: Path) -> dict[str, Any]:

@@ -6,7 +6,9 @@ FRIDAY (`career-agent`) is a personal-first project for career research and appl
 
 ## Status
 
-**M8.6 visual refinement and installable web app.**
+**M9.1 private HTTPS deployment foundation.**
+
+The local workflow remains available. The optional private HTTPS profile keeps FRIDAY and its vault on the owner host while allowing enrolled devices to reach the authenticated dashboard. See [deployment, free-tier limits, and migration](./docs/DEPLOYMENT.md).
 
 Open Guided onboarding from Conversation or Settings. Upload evidence for local extraction, review the proposed details, and map a saved LaTeX master to a working template. Settings shows integration readiness and the background activation checklist. The Approval center brings review queues together and opens the exact approval controls for each action.
 

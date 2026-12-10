@@ -1,0 +1,11 @@
+[Unit]
+Description=FRIDAY private dashboard backend
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Resume_Agent
+EnvironmentFile=%h/.config/friday/private.env
+ExecStart=/usr/bin/env %h/.venv/bin/python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --workers 1 --no-proxy-headers --no-access-log
+Restart=on-failure
+RestartSec=5
+UMask=0077

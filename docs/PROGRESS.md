@@ -49,6 +49,7 @@
 | M8.4 — Integrated job, resume, and application workspace | Implemented with approval-scoped batch preparation and application tracking |
 | M8.5 — Simplified onboarding, settings, and approvals | Implemented with local evidence review, integration readiness, and approval handoffs |
 | M8.6 — Visual refinement, PWA, and UX validation | Implemented with responsive themes and standalone installation |
+| M9.1 — Cloud architecture and free-tier infrastructure | Implemented with a locally verified private HTTPS profile |
 
 ## M0.5 verified results
 
@@ -401,3 +402,10 @@ This file records milestone status only; it does not define requirements for pen
 - Documented the future multi-user direction and migration considerations for SQLite, DPAPI, tenant isolation, worker concurrency, and hosted rendering in [Architecture](./ARCHITECTURE.md). Added the development principles to `AGENTS.md`.
 - Chrome opened the dashboard through both supported loopback host names without a cookie, sign-in or code. The isolated demo application board and settings loaded after refresh. A local workflow reached its approval checkpoint and refused to run without authorization. The live proxy rejected public-host, forged forwarding and cross-site requests. Both review listeners remained bound to loopback.
 - All 248 backend tests passed with real LaTeX enabled. The session tests, two service-worker tests, TypeScript checks, production build, `npm audit`, and `pip check` passed.
+
+## M9.1 cloud architecture and free-tier infrastructure
+
+- Verified M8.6 checkpoint `2687c65` and the subsequent local-mode checkpoint `1abb1e2`. Selected Tailscale Personal and Serve for private HTTPS access, keeping the Next.js and FastAPI processes, scheduler, vault, and sensitive workloads on the owner host.
+- Added a deployment profile that requires an explicit tailnet HTTPS origin, existing data directory, and dashboard sessions. Added a readiness endpoint, Linux user-service manifests, and a deployment runbook covering official free-tier limits, the worker contract, interruptions, and a staged restore plan.
+- Verified the deployment manifests and tested the profile through a local reverse proxy with a test certificate trusted only by the test client. Verified readiness, rejection without a session, Secure cookies, and CSRF checks over HTTPS. Live enrollment, real remote PWA installation, data migration, and worker transport remain deferred.
+- All 256 backend tests passed with real LaTeX enabled. The focused deployment and session checks, frontend type checking, production build, two service-worker tests, `npm audit`, and `pip check` passed.

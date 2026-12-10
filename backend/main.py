@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, field_validator
 
 from backend.ai import CredentialStore, ModelProvider, ProviderError, ProviderSettings
-from backend.config import CONFIG_DIR, load_public_branding
+from backend.config import CONFIG_DIR, load_public_branding, validate_deployment
 from backend.documents import (
     DocumentCandidate,
     DocumentError,
@@ -142,8 +142,15 @@ def create_app(
     ai_provider: ModelProvider | None = None,
     template_store: TemplateStore | None = None,
 ) -> FastAPI:
-    public_branding: dict[str, str] = load_public_branding(config_dir)
     data_dir = os.environ.get("FRIDAY_DATA_DIR")
+    dashboard_origin = os.environ.get("FRIDAY_DASHBOARD_ORIGIN")
+    auth_mode = os.environ.get("FRIDAY_AUTH_MODE", "required")
+    configured_token = local_auth_token if local_auth_token is not None else os.environ.get("FRIDAY_PROFILE_TOKEN")
+    validate_deployment(os.environ.get("FRIDAY_DEPLOYMENT", "local"), origin=dashboard_origin,
+                        auth=auth_mode, data_dir=data_dir, bearer=bool(configured_token))
+    mode = dashboard_auth_mode(auth_mode, dashboard_origin)
+    origins = dashboard_origins(dashboard_origin)
+    public_branding: dict[str, str] = load_public_branding(config_dir)
     profiles = profile_store or (ProfileStore(Path(data_dir)) if data_dir else ProfileStore())
     documents = document_store or DocumentStore(profiles.data_dir)
     knowledge = KnowledgeBase(profiles, documents)
@@ -164,14 +171,17 @@ def create_app(
             outreach.recover()
             interviews.recover()
             scheduler.start()
+            app.state.ready = True
             yield
         finally:
+            app.state.ready = False
             await scheduler.close()
             await batches.close()
             await browsers.close()
             await workflows.close()
 
     app = FastAPI(lifespan=lifespan)
+    app.state.ready = False
     app.state.profile_store = profiles
     app.state.document_store = documents
     app.state.knowledge_base = knowledge
@@ -217,14 +227,6 @@ def create_app(
     app.state.browser_sessions = browsers
     app.state.live_applications = live_applications
     app.state.application_batches = batches
-    configured_token = (
-        local_auth_token
-        if local_auth_token is not None
-        else os.environ.get("FRIDAY_PROFILE_TOKEN")
-    )
-    dashboard_origin = os.environ.get("FRIDAY_DASHBOARD_ORIGIN")
-    mode = dashboard_auth_mode(os.environ.get("FRIDAY_AUTH_MODE", "required"), dashboard_origin)
-    origins = dashboard_origins(dashboard_origin)
     sessions = Sessions(profiles.data_dir, origins=origins, bearer=configured_token, mode=mode)
     app.state.sessions = sessions
     app.add_middleware(
@@ -789,6 +791,12 @@ def create_app(
     @app.get("/api/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/api/ready")
+    def readiness(request: Request) -> dict[str, str]:
+        if not request.app.state.ready:
+            raise HTTPException(503, "Workspace is not ready.")
+        return {"status": "ready"}
 
     @app.get("/api/branding")
     def branding() -> dict[str, str]:

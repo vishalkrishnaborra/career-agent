@@ -1,0 +1,5 @@
+# Copy outside the repository. Replace the example machine and owner path.
+FRIDAY_DEPLOYMENT=private-https
+FRIDAY_AUTH_MODE=required
+FRIDAY_DASHBOARD_ORIGIN=https://friday.example.ts.net
+FRIDAY_DATA_DIR=/home/example/.local/share/friday-review

@@ -19,3 +19,7 @@ FRIDAY is a future public product currently designed for one owner. Finish and v
 - Scheduler limits, durable workflow claims, and local recovery controls suit a single instance. Some execution and browser state remain process-local. Multi-instance execution needs shared leases and quota limits, tenant-scoped keys, idempotent dispatch, and reconciliation of uncertain deliveries before retry. Validate crash recovery and concurrency before moving workers or adding infrastructure.
 - Resume rendering uses an isolated Linux Docker compiler. Windows development currently uses WSL for it. A hosted renderer still needs a restricted runtime, pinned assets, and resource limits. Do not expose the Docker socket to an Internet-facing service.
 - Loopback mode trusts the local machine and the shipped same-origin frontend. Do not put it behind a tunnel or proxy that rewrites external traffic to resemble a local browser. Public deployment must use required authentication, tenant isolation, and an explicitly reviewed deployment configuration.
+
+## Current hybrid foundation
+
+M9.1 uses a private HTTPS ingress for enrolled devices. The existing application, SQLite stores, scheduler, and sensitive tools remain authoritative on the owner host. This preserves exact approvals and avoids transferring the vault into a short-lived cloud database. See [deployment and worker boundaries](./DEPLOYMENT.md) for reviewed free tiers, process manifests, the worker queue contract, and a staged backup and restore plan.

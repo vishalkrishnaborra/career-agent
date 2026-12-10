@@ -1,0 +1,16 @@
+[Unit]
+Description=FRIDAY private dashboard frontend
+After=friday-backend.service
+Wants=friday-backend.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Resume_Agent
+Environment=FRIDAY_BACKEND_URL=http://127.0.0.1:8000
+ExecStart=/usr/bin/env npm --prefix frontend run start
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=default.target

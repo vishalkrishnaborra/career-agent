@@ -209,6 +209,12 @@ The roadmap gives direction only; milestone-specific instructions and architect 
 - Use a shared graphite and cyan dark theme and an off-white light theme. Keep appearance preferences local to the browser. Adapt workspace navigation and document previews to the viewport while retaining keyboard focus, reduced-motion behavior, and labels that convey status without relying on colour.
 - Publish a configurable standalone web app manifest and launcher icons. Keep installation compatible with desktop browsers and mobile home-screen flows where supported. The service worker may provide a generic offline launch screen, with private data and actions requiring a live connection. Do not cache authenticated responses or replay private actions.
 
+### M9.1 hybrid deployment foundation
+
+- Keep one owner-controlled application and vault. Use private HTTPS remote access from enrolled devices, with the usual FRIDAY authentication. Preserve a standalone loopback fallback.
+- Treat public catalogue operations and coarse service health as eligible for future cloud execution. Keep private processing, heavy local tools, and final approved dispatch on the owner host.
+- Define an outbound worker contract with scoped device credentials, leased tasks, deduplication, and redacted synchronization. Deploy no worker transport until its authentication and recovery controls are implemented. See the [deployment runbook](./DEPLOYMENT.md).
+
 ## Operational limitations
 
 - BYOK does not remove provider quotas or availability limits.
