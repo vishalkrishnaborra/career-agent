@@ -1,5 +1,15 @@
 # Cloud execution and private access
 
+## M9.4 outbound local worker
+
+Apply both D1 migrations before updating the Worker. Generate a new random local worker credential and a separate enrollment secret. Set the latter as the Worker deployment's `CLOUD_WORKER_TOKEN` and locally as `FRIDAY_CLOUD_ENROLLMENT_TOKEN`. Set `FRIDAY_CLOUD_WORKER_TOKEN` to the new local credential and run `python -m backend.cloud_sync register` using the reviewed `FRIDAY_CLOUD_ORIGIN`. Remove the enrollment secret from the local process after registration. D1 stores credential digests. Retrying the same enrollment and credential is safe. A different credential requires a new enrollment secret. After first enrollment the legacy shared token can no longer claim work.
+
+Run `python -m backend.cloud_sync run --interval 60` from the owner host with the same local data directory. Poll intervals range from 30 to 240 seconds. Each cycle claims at most one task and updates contact status. A paused local supervisor permits heartbeats only. Disconnects back off with jitter up to roughly 15 minutes. Leases expire after five minutes. Imports deduplicate by the public listing URL and receipt retries are fenced by the current lease. A queued task can be cancelled in the cloud. Once handed off, control remains in the local workspace.
+
+The cloud sends only a public listing and a capability name. The worker can stage document preparation in the existing local supervisor using a configured `FRIDAY_PROFILE_TOKEN` and the required-auth backend on loopback port 8000. The cloud task ID serves as the local request ID. Tailoring and LaTeX rendering still run through the approved local workflow. Browser and inference requests import the listing and report **Needs local review**. Their private inputs and exact approval are selected in the local workspace. That status records the handoff, not output generation or execution. Cloud instructions cannot authorize browser traffic, inference, uploads, or submissions.
+
+Use **Revoke worker access** in the cloud dashboard to stop new claims and acknowledgments, invalidate active leases, and clear contact status. Rotate the deployment enrollment secret and register with a new credential to reconnect. The cloud displays only contact time, capability, queue state, and the public listing title. No local workflow IDs, approvals, credentials, or results are uploaded.
+
 ## M9.3 cloud frontend
 
 Build the existing Next.js application with `NEXT_PUBLIC_FRIDAY_CLOUD=1` and `npm --prefix frontend run build`. Wrangler serves `frontend/out` from the same Worker origin. The cloud export uses the shared shell, branding, theme, session gate, manifest and offline worker. At build time it selects the cloud workspace. The default build continues to use the full local workspace and its existing API proxy. Build again without the cloud flag before starting the local Next.js server.

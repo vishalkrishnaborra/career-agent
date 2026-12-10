@@ -79,7 +79,8 @@ async function dashboard(env, url) {
   const term = (url.searchParams.get("q") ?? "").trim().toLowerCase().slice(0, 64);
   const terms = term.split(/\s+/).filter(Boolean).slice(0, 6);
   const { results: status } = await env.DB.prepare("SELECT name,status,checked,count FROM schedule ORDER BY name").all();
-  const { results: pending } = await env.DB.prepare(`SELECT tasks.state, tasks.id, jobs.title FROM tasks
+  const { results: pending } = await env.DB.prepare(`SELECT CASE WHEN tasks.cancelled THEN 'cancelled' ELSE tasks.state END AS state,
+    tasks.id, tasks.capability, jobs.title FROM tasks
     JOIN jobs ON jobs.seq=tasks.job_seq WHERE expires>? ORDER BY created DESC LIMIT 20`).bind(Date.now()).all();
   const { results: recent } = await env.DB.prepare(`SELECT seq,board,source_id,title,location FROM jobs
     WHERE last_seen>? ORDER BY last_seen DESC,seq DESC LIMIT 100`).bind(Date.now() - 7 * 86_400_000).all();
@@ -93,16 +94,36 @@ async function dashboard(env, url) {
 }
 
 async function workerRequest(request, env, url) {
+  const registered = await env.DB.prepare("SELECT digest,enrollment,revoked FROM worker_registration WHERE singleton=1").first();
+  const presented = (request.headers.get("Authorization") ?? "").slice(7);
+  if (request.method === "POST" && url.pathname === "/worker/v1/register" && !request.headers.has("Origin")
+      && request.headers.get("Authorization")?.startsWith("Bearer ") && await equal(presented, env.CLOUD_WORKER_TOKEN)) {
+    const body = JSON.parse(await decode(request));
+    if (typeof body?.credential !== "string" || !secretPattern.test(body.credential)
+        || body.credential === env.CLOUD_WORKER_TOKEN || body.credential === env.CLOUD_OWNER_TOKEN
+        || body.credential === env.CLOUD_SESSION_KEY) return json({ error: "Invalid credential" }, 400);
+    const enrollment = await csrfFor(env.CLOUD_WORKER_TOKEN);
+    const row = await env.DB.prepare(`INSERT INTO worker_registration(singleton,digest,enrollment) VALUES(1,?,?)
+      ON CONFLICT(singleton) DO UPDATE SET digest=excluded.digest,enrollment=excluded.enrollment,revoked=0
+      WHERE worker_registration.enrollment<>excluded.enrollment
+      RETURNING singleton`).bind(await csrfFor(body.credential), enrollment).first();
+    if (!row && (!registered || registered.revoked || registered.enrollment !== enrollment ||
+        registered.digest !== await csrfFor(body.credential))) return json({ error: "Enrollment already consumed" }, 409);
+    return json({ registered: true });
+  }
   const auth = request.headers.get("Authorization") ?? "";
-  if (request.headers.has("Origin") || !auth.startsWith("Bearer ") || !await equal(auth.slice(7), env.CLOUD_WORKER_TOKEN)) {
+  if (request.headers.has("Origin") || !auth.startsWith("Bearer ") || !(registered ? !registered.revoked && secretPattern.test(presented) && await equal(await csrfFor(presented), registered.digest) : await equal(presented, env.CLOUD_WORKER_TOKEN))) {
     return json({ error: "Worker authorization required" }, 401);
   }
   const now = Date.now();
+  const workerDigest = registered?.digest ?? null;
   if ((request.method === "GET" && url.pathname === "/worker/v1/jobs") ||
-      (request.method === "POST" && url.pathname === "/worker/v1/claim")) {
-    await env.DB.prepare(`INSERT INTO schedule(name,status,checked) VALUES('worker','contact',?)
-      ON CONFLICT(name) DO UPDATE SET checked=excluded.checked WHERE schedule.checked<?`).bind(now, now - 60000).run();
+      (request.method === "POST" && ['/worker/v1/claim','/worker/v1/heartbeat'].includes(url.pathname))) {
+    await env.DB.prepare(`INSERT INTO schedule(name,status,checked) SELECT 'worker','contact',?
+      WHERE (SELECT CASE WHEN revoked=1 THEN '' ELSE digest END FROM worker_registration WHERE singleton=1) IS ?
+      ON CONFLICT(name) DO UPDATE SET checked=excluded.checked WHERE schedule.checked<?`).bind(now, workerDigest, now - 60000).run();
   }
+  if (request.method === "POST" && url.pathname === "/worker/v1/heartbeat") return json({ accepted: true });
   if (request.method === "GET" && url.pathname === "/worker/v1/jobs") {
     const cursor = Number(url.searchParams.get("after") ?? "0");
     if (!Number.isSafeInteger(cursor) || cursor < 0) return json({ error: "Invalid cursor" }, 400);
@@ -112,8 +133,10 @@ async function workerRequest(request, env, url) {
     const lease = crypto.randomUUID();
     const task = await env.DB.prepare(`UPDATE tasks SET state='leased',lease=?,lease_until=?
       WHERE id=(SELECT id FROM tasks WHERE expires>? AND (state='queued' OR (state='leased' AND lease_until<=?))
-        ORDER BY created,id LIMIT 1) RETURNING id,job_seq,kind,lease,lease_until`)
-      .bind(lease, now + 5 * 60_000, now, now).first();
+        ORDER BY created,id LIMIT 1)
+        AND (SELECT CASE WHEN revoked=1 THEN '' ELSE digest END FROM worker_registration WHERE singleton=1) IS ?
+        RETURNING id,job_seq,kind,capability,lease,lease_until`)
+      .bind(lease, now + 5 * 60_000, now, now, workerDigest).first();
     if (!task) return json({ task: null });
     const listing = await env.DB.prepare("SELECT seq,board,source_id,title,location FROM jobs WHERE seq=?").bind(task.job_seq).first();
     return json({ task: { ...task, listing: { ...listing, url: listingUrl(listing.board, listing.source_id) } } });
@@ -125,7 +148,8 @@ async function workerRequest(request, env, url) {
         !allowedKinds.has(body.state)) return json({ error: "Invalid receipt" }, 400);
     const row = await env.DB.prepare(`UPDATE tasks SET state=?,lease_until=0
       WHERE id=? AND lease=? AND ((state='leased' AND lease_until>? AND expires>?) OR state=?)
-      RETURNING id`).bind(body.state, body.id, body.lease, now, now, body.state).first();
+      AND (SELECT CASE WHEN revoked=1 THEN '' ELSE digest END FROM worker_registration WHERE singleton=1) IS ?
+      RETURNING id`).bind(body.state, body.id, body.lease, now, now, body.state, workerDigest).first();
     return row ? json({ accepted: true }) : json({ error: "Lease unavailable" }, 409);
   }
   return json({ error: "Not found" }, 404);
@@ -161,20 +185,37 @@ async function handle(request, env) {
     if (request.method === "DELETE") return new Response(null, { status: 204, headers: { ...headers, "Set-Cookie": cookie("", 0) } });
   }
   if (request.method === "GET" && url.pathname === "/api/cloud") return dashboard(env, url);
+  if (request.method === "POST" && url.pathname === "/api/cloud/revoke-worker") {
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO worker_registration(singleton,digest,enrollment,revoked) VALUES(1,'',?,1)
+        ON CONFLICT(singleton) DO UPDATE SET revoked=1`).bind(await csrfFor(env.CLOUD_WORKER_TOKEN)),
+      env.DB.prepare("DELETE FROM schedule WHERE name='worker'"),
+    ]);
+    return json({ revoked: true });
+  }
+  if (request.method === "POST" && url.pathname === "/api/cloud/cancel") {
+    const id = JSON.parse(await decode(request))?.id;
+    if (typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id)) return json({ error: "Invalid task" }, 400);
+    const row = await env.DB.prepare("UPDATE tasks SET state='expired',cancelled=1 WHERE id=? AND state='queued' RETURNING id").bind(id).first();
+    return row ? json({ cancelled: true }) : json({ error: "Only queued tasks can be cancelled" }, 409);
+  }
   if (request.method === "POST" && url.pathname === "/api/cloud/queue") {
-    const seq = JSON.parse(await decode(request))?.job_seq;
+    const payload = JSON.parse(await decode(request));
+    const seq = payload?.job_seq;
+    const capability = payload?.capability ?? "import";
+    if (!["import","documents","browser","inference"].includes(capability)) return json({ error: "Invalid capability" }, 400);
     if (!Number.isSafeInteger(seq) || seq <= 0) return json({ error: "Invalid listing" }, 400);
     const now = Date.now();
     await env.DB.batch([
       env.DB.prepare(`DELETE FROM tasks WHERE id IN
         (SELECT id FROM tasks WHERE expires<=? ORDER BY created LIMIT 100)`).bind(now - 86_400_000),
       env.DB.prepare("UPDATE tasks SET state='expired' WHERE expires<=? AND state IN ('queued','leased')").bind(now),
-      env.DB.prepare(`INSERT OR IGNORE INTO tasks(id,job_seq,kind,created,expires,state)
-        SELECT ?,seq,'review_listing',?,?,'queued' FROM jobs WHERE seq=? AND
+      env.DB.prepare(`INSERT OR IGNORE INTO tasks(id,job_seq,kind,created,expires,state,capability)
+        SELECT ?,seq,'review_listing',?,?,'queued',? FROM jobs WHERE seq=? AND
         (SELECT COUNT(*) FROM tasks WHERE state IN ('queued','leased'))<100`)
-        .bind(crypto.randomUUID(), now, now + 7 * 86_400_000, seq),
+        .bind(crypto.randomUUID(), now, now + 7 * 86_400_000, capability, seq),
     ]);
-    const active = await env.DB.prepare("SELECT id FROM tasks WHERE job_seq=? AND state IN ('queued','leased')").bind(seq).first();
+    const active = await env.DB.prepare("SELECT id FROM tasks WHERE job_seq=? AND state IN ('queued','leased') AND capability=?").bind(seq, capability).first();
     return active ? json({ queued: true }, 202)
       : json({ error: "Listing unavailable or queue full" }, 409);
   }

@@ -4,12 +4,14 @@ import argparse
 import json
 import os
 import re
+import random
+import time
 from pathlib import Path
 
 import httpx
 
 from backend.config import PROJECT_ROOT
-from backend.job_models import ManualJob
+from backend.job_models import JobError, ManualJob
 from backend.jobs import JobStore
 from backend.workflow_store import WorkflowStore
 
@@ -77,7 +79,7 @@ def sync_catalogue(client, store, origin):
     return len(imports)
 
 
-def import_task(client, store):
+def import_task(client, store, prepare=None):
     task = _read(client, "POST", "/worker/v1/claim")["task"]
     if task is None:
         return False
@@ -87,33 +89,88 @@ def import_task(client, store):
     listing = _listing(task.get("listing"))
     if task["listing"]["seq"] != task.get("job_seq"):
         raise ValueError("Cloud task listing does not match its scope.")
-    store.manual(listing)
+    capability = task.get("capability", "import")
+    if capability not in {"import", "documents", "browser", "inference"}:
+        raise ValueError("Unsupported cloud capability.")
+    lease_until = task.get("lease_until")
+    if (capability != "import" or "lease_until" in task) and (
+        type(lease_until) is not int or lease_until <= time.time() * 1000
+    ):
+        raise ValueError("Cloud lease expired.")
+    job = store.manual(listing)
+    if capability == "documents" and prepare:
+        prepare(task["id"], str(job.id))
     if _read(client, "POST", "/worker/v1/finish", json={
-        "id": task["id"], "lease": task["lease"], "state": "completed",
+        "id": task["id"], "lease": task["lease"], "state": "completed" if capability == "import" else "released",
     }) != {"accepted": True}:
         raise ValueError("Cloud task receipt could not be confirmed.")
     return True
 
 
+def run_worker(client, store, interval, prepare=None):
+    policy_store = WorkflowStore(store.path.parent)
+    delay = interval
+    while True:
+        try:
+            policy, stopped = policy_store.policy()
+            if stopped or not policy.allow_workspace_reads:
+                _read(client, "POST", "/worker/v1/heartbeat")
+            else:
+                import_task(client, store, prepare)
+            delay = interval
+        except (httpx.HTTPError, JobError, ValueError, KeyError, TypeError):
+            delay = min(900, delay * 2)
+        time.sleep(delay + random.uniform(0, 5))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["catalogue", "task"])
+    parser.add_argument("command", choices=["catalogue", "task", "run", "register"])
+    parser.add_argument("--interval", type=int, default=60, choices=range(30, 241), metavar="30..240")
     args = parser.parse_args()
     origin = os.environ.get("FRIDAY_CLOUD_ORIGIN", "")
     token = os.environ.get("FRIDAY_CLOUD_WORKER_TOKEN", "")
+    enrollment = os.environ.get("FRIDAY_CLOUD_ENROLLMENT_TOKEN", "")
     if not _ORIGIN.fullmatch(origin) or not _SECRET.fullmatch(token):
         parser.error("Set the reviewed workers.dev origin and worker credential in the local environment.")
+    if args.command == "register":
+        if not _SECRET.fullmatch(enrollment):
+            parser.error("Set the one-time enrollment secret in the local environment.")
+        try:
+            with httpx.Client(base_url=origin, timeout=10, trust_env=False, follow_redirects=False,
+                              headers={"Authorization": f"Bearer {enrollment}"}) as client:
+                _read(client, "POST", "/worker/v1/register", json={"credential": token})
+        except (httpx.HTTPError, ValueError):
+            parser.exit(1, "Worker registration failed. Review the enrollment secret and registration state.\n")
+        print("Worker registered.")
+        return
     store = JobStore(Path(os.environ.get("FRIDAY_DATA_DIR") or PROJECT_ROOT / "data"))
     policy, stopped = WorkflowStore(store.path.parent).policy()
-    if stopped or not policy.allow_workspace_reads:
+    if args.command != "run" and (stopped or not policy.allow_workspace_reads):
         parser.exit(1, "The local supervisor has paused workspace access.\n")
     try:
         with httpx.Client(base_url=origin, headers={"Authorization": f"Bearer {token}"},
                           timeout=10, follow_redirects=False, trust_env=False) as client:
             if args.command == "catalogue":
                 print(f"Imported {sync_catalogue(client, store, origin)} public listings.")
-            else:
+            elif args.command == "task":
                 print("Local review listing imported." if import_task(client, store) else "No queued local review.")
+            else:
+                local_token = os.environ.get("FRIDAY_PROFILE_TOKEN", "")
+                with httpx.Client(base_url="http://127.0.0.1:8000", timeout=10, trust_env=False,
+                                  follow_redirects=False) as local:
+                    def prepare(request_id, job_id):
+                        try:
+                            response = local.post("/api/workflows/prepare", headers={"Authorization": f"Bearer {local_token}"},
+                                                  json={"command": "Prepare documents for selected jobs",
+                                                        "request_id": request_id, "job_ids": [job_id]})
+                            response.raise_for_status()
+                        except httpx.HTTPError:
+                            # Import succeeded. Keep the owner handoff if the supervisor could not start.
+                            return
+                    run_worker(client, store, args.interval, prepare if local_token else None)
+    except KeyboardInterrupt:
+        return
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         parser.exit(1, "Cloud sync unavailable. Check configuration or retry after the current lease expires.\n")
 

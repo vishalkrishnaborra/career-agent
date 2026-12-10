@@ -10,6 +10,7 @@ const origin = "https://friday.owner-test.workers.dev";
 function setup() {
   const db = new DatabaseSync(":memory:");
   db.exec(schema);
+  db.exec(readFileSync(new URL("./migrations/0002_local_worker.sql", import.meta.url), "utf8"));
   const binding = {
     prepare(sql) {
       const statement = db.prepare(sql);
@@ -121,4 +122,42 @@ test("owner and worker scopes are separate, queue leases fence replays and expir
   assert.equal((await finish(next)).status, 200);
   assert.equal((await finish(next)).status, 200);
   assert.equal(await claim(), null);
+});
+
+test("registration is replay-safe and rotation and revocation fence worker access", async () => {
+  const { env, db } = setup();
+  const base = { Authorization: "Bearer " + env.CLOUD_WORKER_TOKEN };
+  const key = "d".repeat(43);
+  const register = (environment, headers, credential) => send(environment, "/worker/v1/register", {
+    method: "POST", headers, body: JSON.stringify({ credential }),
+  });
+  assert.equal((await register(env, base, key)).status, 200);
+  assert.equal((await register(env, base, key)).status, 200);
+  assert.equal((await register(env, base, "e".repeat(43))).status, 409);
+  const heart = (environment, value) => send(environment, "/worker/v1/heartbeat", {
+    method: "POST", headers: { Authorization: "Bearer " + value },
+  });
+  assert.equal((await heart(env, env.CLOUD_WORKER_TOKEN)).status, 401);
+  assert.equal((await heart(env, key)).status, 200);
+  assert.ok(db.prepare("SELECT checked FROM schedule WHERE name='worker'").get().checked);
+  const owner = { ...await signIn(env), Origin: origin };
+  db.exec("INSERT INTO jobs VALUES(1,'synthetic','42','Analyst','Remote',0,0)");
+  assert.equal((await send(env, "/api/cloud/queue", {
+    method: "POST", headers: owner, body: '{"job_seq":1,"capability":"shell"}',
+  })).status, 400);
+  assert.equal((await send(env, "/api/cloud/queue", {
+    method: "POST", headers: owner, body: '{"job_seq":1,"capability":"documents"}',
+  })).status, 202);
+  const id = db.prepare("SELECT id FROM tasks").get().id;
+  assert.equal((await send(env, "/api/cloud/cancel", {
+    method: "POST", headers: owner, body: JSON.stringify({ id }),
+  })).status, 200);
+  assert.equal(db.prepare("SELECT cancelled FROM tasks").get().cancelled, 1);
+  assert.equal((await send(env, "/api/cloud/revoke-worker", {method:"POST",headers:owner})).status, 200);
+  assert.equal((await heart(env,key)).status, 401);
+  assert.equal((await register(env, base, key)).status, 409);
+  const rotated = { ...env, CLOUD_WORKER_TOKEN: "f".repeat(43) };
+  assert.equal((await register(rotated, {Authorization:"Bearer "+"f".repeat(43)}, "g".repeat(43))).status, 200);
+  assert.equal((await heart(rotated,key)).status, 401);
+  assert.equal((await heart(rotated,"g".repeat(43))).status, 200);
 });

@@ -52,6 +52,7 @@
 | M9.1 — Cloud architecture and free-tier infrastructure | Implemented with a locally verified private HTTPS profile |
 | M9.2 — Independent cloud backend and secure storage | Implemented with local Workers and D1 validation |
 | M9.3 — Frontend deployment and remote accessibility | Implemented with a shared static frontend and Wrangler validation |
+| M9.4 — Local worker and secure cloud communication | Outbound worker and local review handoffs implemented |
 
 ## M0.5 verified results
 
@@ -425,3 +426,9 @@ This file records milestone status only; it does not define requirements for pen
 - The cloud workspace displays public discovery, title ranking, background notifications, last worker contact and scoped local-import status. It imports no private data and cannot proxy local services.
 - Chrome and local Wrangler with D1 verified mobile layout, sign-in and sign-out, ranking, queue and worker contact, standalone manifest and offline recovery with an empty Cache Storage. Worker and PWA tests verified session scope, CSRF, private response headers, and lease replay protection. Live deployment and installation remain deferred.
 - All 258 backend tests passed with real LaTeX enabled. Cloud and local frontend builds, TypeScript checks, Worker and service-worker tests, `npm audit`, and `pip check` passed.
+
+## M9.4 local worker and secure cloud communication
+
+- Verified `d502c93`. Added single-worker registration, secret rotation, revocation, heartbeat polling, reconnect backoff, and fenced task receipts. The cloud dashboard shows contact and handoff state and can cancel queued work.
+- Local imports are bounded and deduplicated. Document requests can stage the existing supervisor workflow under the original approval rules. Browser and inference requests require local selection and review. The cloud receives only public listing references and coarse handoff status.
+- The 258-test backend regression suite passed with real LaTeX enabled. Three focused worker-import tests, three Worker tests, PWA checks, TypeScript, the cloud build, dependency checks, and local Wrangler D1 migrations passed. Live enrollment and hosted testing remain deferred.

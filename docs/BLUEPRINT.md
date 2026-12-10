@@ -226,6 +226,11 @@ The roadmap gives direction only; milestone-specific instructions and architect 
 - Deploy a static build of the shared frontend alongside the cloud API. Reuse the session interface, branding, themes and installable shell. Route authenticated data through uncached Worker endpoints and keep local services private.
 - Distinguish cloud results, local worker contact and queued imports. Keep private processing and approvals in the existing local workspace. See the [deployment runbook](./DEPLOYMENT.md).
 
+### M9.4 outbound local worker
+
+- Authenticate an enrolled owner worker separately from dashboard sessions. Bound polling and claim one task at a time. Fence receipts and credential changes with the active lease.
+- Import public listing handoffs and stage document preparation through the local supervisor. Require local scope review for browser, inference and consequential actions. Synchronize redacted metadata only.
+
 ## Operational limitations
 
 - BYOK does not remove provider quotas or availability limits.
