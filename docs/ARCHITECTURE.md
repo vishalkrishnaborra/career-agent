@@ -20,6 +20,6 @@ FRIDAY is a future public product currently designed for one owner. Finish and v
 - Resume rendering uses an isolated Linux Docker compiler. Windows development currently uses WSL for it. A hosted renderer still needs a restricted runtime, pinned assets, and resource limits. Do not expose the Docker socket to an Internet-facing service.
 - Loopback mode trusts the local machine and the shipped same-origin frontend. Do not put it behind a tunnel or proxy that rewrites external traffic to resemble a local browser. Public deployment must use required authentication, tenant isolation, and an explicitly reviewed deployment configuration.
 
-## Current hybrid foundation
+## Hybrid deployment
 
-M9.1 uses a private HTTPS ingress for enrolled devices. The existing application, SQLite stores, scheduler, and sensitive tools remain authoritative on the owner host. This preserves exact approvals and avoids transferring the vault into a short-lived cloud database. See [deployment and worker boundaries](./DEPLOYMENT.md) for reviewed free tiers, process manifests, the worker queue contract, and a staged backup and restore plan.
+The independent Worker and D1 database provide a focused cloud dashboard, bounded public discovery, credential-gated recruitment counts, and durable local-review tasks. The owner host remains authoritative for private records, exact approvals, and sensitive execution. Optional Tailscale ingress provides private remote access to the full local dashboard. See [deployment and worker boundaries](./DEPLOYMENT.md) for free-plan limits, manifests, activation, and recovery.

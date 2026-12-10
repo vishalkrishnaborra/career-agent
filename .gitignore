@@ -119,3 +119,8 @@ logs/
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Local Cloudflare emulator state and secrets
+.wrangler/
+.dev.vars
+.dev.vars.*

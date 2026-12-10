@@ -215,6 +215,12 @@ The roadmap gives direction only; milestone-specific instructions and architect 
 - Treat public catalogue operations and coarse service health as eligible for future cloud execution. Keep private processing, heavy local tools, and final approved dispatch on the owner host.
 - Define an outbound worker contract with scoped device credentials, leased tasks, deduplication, and redacted synchronization. Deploy no worker transport until its authentication and recovery controls are implemented. See the [deployment runbook](./DEPLOYMENT.md).
 
+### M9.2 independent cloud execution
+
+- Run bounded public discovery, title ranking, and separately authorized recruitment monitoring on a scheduled serverless runtime. Store public records, coarse status, and leased task state in a durable free-tier database. Keep the full private workspace on the owner host.
+- Use an authenticated cloud dashboard and an independent worker credential. Import validated public records through a resumable cursor and fence task receipts with the current lease. Keep sensitive execution and exact approvals on the local runner.
+- Preserve loopback and optional Tailscale access. Treat exhausted quotas, missed schedules, and expired upstream grants as recoverable interruptions. See the [deployment runbook](./DEPLOYMENT.md).
+
 ## Operational limitations
 
 - BYOK does not remove provider quotas or availability limits.

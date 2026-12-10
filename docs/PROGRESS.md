@@ -50,6 +50,7 @@
 | M8.5 — Simplified onboarding, settings, and approvals | Implemented with local evidence review, integration readiness, and approval handoffs |
 | M8.6 — Visual refinement, PWA, and UX validation | Implemented with responsive themes and standalone installation |
 | M9.1 — Cloud architecture and free-tier infrastructure | Implemented with a locally verified private HTTPS profile |
+| M9.2 — Independent cloud backend and secure storage | Implemented with local Workers and D1 validation |
 
 ## M0.5 verified results
 
@@ -409,3 +410,10 @@ This file records milestone status only; it does not define requirements for pen
 - Added a deployment profile that requires an explicit tailnet HTTPS origin, existing data directory, and dashboard sessions. Added a readiness endpoint, Linux user-service manifests, and a deployment runbook covering official free-tier limits, the worker contract, interruptions, and a staged restore plan.
 - Verified the deployment manifests and tested the profile through a local reverse proxy with a test certificate trusted only by the test client. Verified readiness, rejection without a session, Secure cookies, and CSRF checks over HTTPS. Live enrollment, real remote PWA installation, data migration, and worker transport remain deferred.
 - All 256 backend tests passed with real LaTeX enabled. The focused deployment and session checks, frontend type checking, production build, two service-worker tests, `npm audit`, and `pip check` passed.
+
+## M9.2 independent cloud backend and secure storage
+
+- Verified `a62abb3`. Added an independent Cloudflare Workers and D1 deployment. It serves the authenticated cloud dashboard, refreshes a public Greenhouse catalogue, ranks title matches, and can count recent recruitment-related Gmail subjects under a separate read-only grant. Private tooling and data remain in the existing local deployment, with Tailscale optional.
+- Added bounded scheduled jobs with independent persistent leases and retry delays. The durable review queue uses an expiring lease and separate worker credential. Local imports validate public fields, persist the catalogue cursor and retry safely after an interrupted acknowledgement.
+- The 256-test backend regression run with real LaTeX, two focused import tests, two Worker tests, frontend type checking, production build, two service-worker tests, `npm audit`, and `pip check` passed. Wrangler 4.54.0 and local D1 verified migration, cron dispatch, cookie and origin enforcement, persistence, and replay-safe receipts with synthetic data.
+- Owner approval is still needed for Cloudflare enrollment, live free-tier validation, and the separate Gmail grant. Live quota performance and OAuth lifecycle remain unverified. No external account, published Worker, or private-data migration was created.

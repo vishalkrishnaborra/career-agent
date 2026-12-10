@@ -1,0 +1,17 @@
+name = "friday-cloud"
+main = "worker.mjs"
+compatibility_date = "2025-12-10"
+workers_dev = true
+preview_urls = false
+
+[triggers]
+crons = ["7,37 * * * *"]
+
+[observability]
+enabled = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "friday-cloud"
+# Replace only in an owner-reviewed deployment configuration.
+database_id = "00000000-0000-0000-0000-000000000000"
