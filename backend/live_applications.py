@@ -22,6 +22,7 @@ from backend.browser_fill import _single_value
 from backend.browser_compatibility import origin, render_public_form, require_native_policy
 from backend.browser_inspection import (
     BrowserTarget, InspectionBlocked, fetch_application, inspection_url, permitted_destination, pinned_request, public_address,
+    snapshot,
 )
 from backend.execution import AuditEvent
 from backend.resume_templates import TemplateError, TemplateModel
@@ -459,6 +460,7 @@ class LiveApplications:
                 require_native_policy(fresh, policies, url, action)
             else:
                 fresh = await asyncio.to_thread(fetch_application, url, guard)
+            snapshot(fresh)
             if sha256(fresh).hexdigest() != payload.source_hash:
                 raise TemplateError(409, "The portal form changed. Start a fresh inspection and review.")
             signature, answers, documents, display, unresolved = await asyncio.to_thread(
@@ -491,8 +493,11 @@ class LiveApplications:
             cancel.set()
             final_status = "uncertain" if dispatched.is_set() else "failed"
             raise
-        except (InspectionBlocked, OSError, ValueError, http.client.HTTPException, VaultError, etree.Error):
+        except (InspectionBlocked, OSError, ValueError, http.client.HTTPException, VaultError, etree.Error) as error:
             if not claimed:
+                if isinstance(error, InspectionBlocked) and str(error) == "captcha":
+                    self._manual(application)
+                    return {"status": "manual_intervention", "reason": "captcha"}
                 raise TemplateError(409, "The portal or submission scope is unavailable. No submission was sent.") from None
             final_status = "uncertain" if dispatched.is_set() else "failed"
         except TemplateError:

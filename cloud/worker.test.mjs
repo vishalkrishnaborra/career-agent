@@ -14,6 +14,7 @@ function setup(db = new DatabaseSync(":memory:"), migrate = true) {
     db.exec(schema);
     db.exec(readFileSync(new URL("./migrations/0002_local_worker.sql", import.meta.url), "utf8"));
     db.exec(readFileSync(new URL("./migrations/0003_background_sync.sql", import.meta.url), "utf8"));
+    db.exec(readFileSync(new URL("./migrations/0004_worker_outcome.sql", import.meta.url), "utf8"));
   }
   const binding = {
     prepare(sql) {
@@ -235,12 +236,40 @@ test("registration is replay-safe and rotation and revocation fence worker acces
   assert.equal((await heart(rotated,"g".repeat(43))).status, 200);
 });
 
+test("deferred worker outcomes are redacted and do not block other queued jobs", async () => {
+  const { env, db } = setup();
+  const owner = { ...await signIn(env), Origin: origin };
+  const headers = await enroll(env);
+  db.exec("INSERT INTO jobs VALUES(1,'synthetic','41','First','Remote',0,0,1),(2,'synthetic','42','Second','Remote',0,0,1)");
+  for (const job_seq of [1, 2]) {
+    assert.equal((await send(env, "/api/cloud/queue", { method: "POST", headers: owner,
+      body: JSON.stringify({ job_seq, capability: "browser" }) })).status, 202);
+  }
+  const claim = async () => (await (await send(env, "/worker/v1/claim", { method: "POST", headers })).json()).task;
+  const finish = (task, state, reason) => send(env, "/worker/v1/finish", { method: "POST", headers,
+    body: JSON.stringify({ id: task.id, lease: task.lease, state, reason }) });
+  const first = await claim();
+  assert.equal((await finish(first, "deferred", "private-value")).status, 400);
+  assert.equal((await finish(first, "deferred", "needs_review")).status, 200);
+  db.prepare("UPDATE tasks SET lease_until=0 WHERE id=?").run(first.id);
+  const second = await claim();
+  assert.notEqual(second.id, first.id);
+  assert.equal((await finish(second, "completed")).status, 200);
+  const retry = await claim();
+  assert.equal(retry.id, first.id);
+  assert.equal((await finish(first, "released", "captcha")).status, 409);
+  assert.equal((await finish(retry, "released", "captcha")).status, 200);
+  const dashboard = await (await send(env, "/api/cloud", { headers: owner })).json();
+  assert.equal(dashboard.tasks.find((task) => task.id === retry.id).reason, "captcha");
+});
+
 test("backup and rollback preserve public queue state but rotated secrets fence restored credentials", async () => {
   const db = new DatabaseSync(":memory:");
   db.exec(schema);
   db.exec(readFileSync(new URL("./migrations/0002_local_worker.sql", import.meta.url), "utf8"));
   db.exec("INSERT INTO jobs VALUES(1,'synthetic','42','Analyst','Remote',0,0)");
   db.exec(readFileSync(new URL("./migrations/0003_background_sync.sql", import.meta.url), "utf8"));
+  db.exec(readFileSync(new URL("./migrations/0004_worker_outcome.sql", import.meta.url), "utf8"));
   const { env } = setup(db, false);
   const owner = { ...await signIn(env), Origin: origin };
   const workerHeaders = await enroll(env);

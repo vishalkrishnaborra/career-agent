@@ -80,6 +80,7 @@ Testing and security are part of every milestone, not deferred to the end.
 | M8 | Complete dashboard and conversational interface |
 | M9 | Hybrid deployment and local worker |
 | M10 | Evaluation and security hardening |
+| M10.1 | Automatic local worker execution |
 | M11 | Advanced agentic capabilities where justified |
 | M11.5 | Premium UI/UX redesign, pending approval of visual mockups |
 | M12 | Benchmarks, documentation, and final demonstration |
@@ -248,6 +249,10 @@ Cloud discovery uses bounded public employer feeds and durable per-source schedu
 ### M9.6 hybrid validation and recovery
 
 Rehearse independent scheduling, local reconnection, private document preparation, and backup recovery with synthetic data before owner-authorized deployment. Preserve the local fallback. Verify credential rotation across restoration and reconcile task IDs and sync cursors before restarting work after rollback. Track manual handoffs and distinguish emulator results from hosted validation.
+
+### M10.1 automatic local worker execution
+
+Dispatch supported, locally approved application batch items and Ollama semantic reviews through existing services. Keep the queue and coarse status in the cloud and all execution inputs, approvals and results on the owner host. Bound resource use, preserve open sessions when work can continue independently, and surface CAPTCHA and other intervention reasons. Require assisted handling for unsupported sites and leave uncertain actions available for reconciliation.
 
 ## Operational limitations
 

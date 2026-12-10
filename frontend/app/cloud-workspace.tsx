@@ -6,7 +6,7 @@ import { apiFetch } from "./session";
 type Snapshot = {
   jobs: { seq: number; title: string; location: string; url: string; score: number }[];
   status: { name: string; status: string; count: number | null; checked: number | null; due: number }[];
-  tasks: { id: string; title: string; state: string; capability: string }[];
+  tasks: { id: string; title: string; state: string; capability: string; reason: string | null }[];
   worker_seen: number | null;
   sync: { status: string; checked: number } | null;
 };
@@ -24,6 +24,16 @@ const labels: Record<string, string> = {
 const sources: Record<string, string> = {
   discovery: "Greenhouse", "discovery:lever": "Lever", "discovery:ashby": "Ashby",
   recruitment: "Recruitment monitoring",
+};
+const interventions: Record<string, string> = {
+  running: "Running locally", needs_review: "Open the local workspace to review and approve",
+  busy: "Waiting for local capacity", paused: "Check local supervisor or batch pause",
+  configure_local_model: "Configure Ollama locally",
+  needs_job_evidence: "Refresh the listing locally and confirm relevant skills",
+  captcha: "CAPTCHA detected. Continue manually in the local Applications workspace",
+  manual_intervention: "Review the application in the local workspace",
+  failed: "Execution failed. Review the local record", uncertain: "Outcome uncertain. Reconcile locally before taking action",
+  cancelled: "Cancelled locally", unavailable: "Check the local worker automation configuration",
 };
 
 export default function CloudWorkspace() {
@@ -130,7 +140,10 @@ export default function CloudWorkspace() {
         })}>Revoke worker access</button>
       </details>
       {snapshot?.tasks.length === 0 && <p>No recent local tasks.</p>}
-      <ul>{snapshot?.tasks.map((task) => <li key={task.id}>{task.title} · {task.capability} · {labels[task.state] ?? task.state}
+      <ul>{snapshot?.tasks.map((task) => <li key={task.id}>{task.title} · {task.capability} · {
+        task.reason && ["leased", "released"].includes(task.state) ? interventions[task.reason]
+          : task.state === "completed" && task.capability !== "import"
+          ? "Completed locally" : labels[task.state] ?? task.state}
         {task.state === "queued" && <button className={button} type="button" disabled={busy} onClick={() => void act(async () => {
           const response = await apiFetch("/api/cloud/cancel", { method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ id: task.id }) });

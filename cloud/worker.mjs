@@ -13,6 +13,8 @@ const hex = (buffer) => [...new Uint8Array(buffer)].map((byte) => byte.toString(
 const csrfFor = async (value) => hex(await crypto.subtle.digest("SHA-256", encoder.encode("friday-cloud-csrf:" + value)));
 const cookie = (value, age) => sessionCookie + "=" + value + "; Max-Age=" + age + "; Path=/; Secure; HttpOnly; SameSite=Strict";
 const allowedKinds = new Set(["completed", "released"]);
+const pendingReasons = new Set(["running", "needs_review", "busy", "paused", "configure_local_model", "needs_job_evidence"]);
+const terminalReasons = new Set(["captcha", "manual_intervention", "failed", "uncertain", "cancelled", "unavailable"]);
 
 function configured(env, origin) {
   const keys = [env.CLOUD_OWNER_TOKEN, env.CLOUD_SESSION_KEY, env.CLOUD_WORKER_TOKEN];
@@ -80,7 +82,7 @@ async function dashboard(env, url) {
   const terms = term.split(/\s+/).filter(Boolean).slice(0, 6);
   const { results: status } = await env.DB.prepare("SELECT name,status,checked,count,due FROM schedule ORDER BY name").all();
   const { results: pending } = await env.DB.prepare(`SELECT CASE WHEN tasks.cancelled THEN 'cancelled' ELSE tasks.state END AS state,
-    tasks.id, tasks.capability, jobs.title FROM tasks
+    tasks.id, tasks.capability, tasks.worker_reason AS reason, jobs.title FROM tasks
     JOIN jobs ON jobs.seq=tasks.job_seq WHERE expires>? ORDER BY created DESC LIMIT 20`).bind(Date.now()).all();
   const { results: recent } = await env.DB.prepare(`SELECT seq,board,source_id,title,location FROM jobs
     WHERE active=1 AND last_seen>? ORDER BY last_seen DESC,seq DESC LIMIT 100`).bind(Date.now() - 7 * 86_400_000).all();
@@ -161,7 +163,7 @@ async function workerRequest(request, env, url) {
     const task = await env.DB.prepare(`UPDATE tasks SET state='leased',lease=?,lease_until=?
       WHERE id=(SELECT id FROM tasks WHERE expires>? AND EXISTS(SELECT 1 FROM jobs WHERE seq=job_seq AND active=1)
         AND (state='queued' OR (state='leased' AND lease_until<=?))
-        ORDER BY created,id LIMIT 1)
+        ORDER BY CASE state WHEN 'queued' THEN 0 ELSE 1 END,created,id LIMIT 1)
         AND (SELECT CASE WHEN revoked=1 THEN '' ELSE digest END FROM worker_registration WHERE singleton=1) IS ?
         RETURNING id,job_seq,kind,capability,lease,lease_until`)
       .bind(lease, now + 5 * 60_000, now, now, workerDigest).first();
@@ -171,13 +173,18 @@ async function workerRequest(request, env, url) {
   }
   if (request.method === "POST" && url.pathname === "/worker/v1/finish") {
     const body = JSON.parse(await decode(request));
-    if (!body || Object.keys(body).sort().join(",") !== "id,lease,state" ||
+    if (!body || !["id,lease,state", "id,lease,reason,state"].includes(Object.keys(body).sort().join(",")) ||
         ![body.id, body.lease].every((item) => typeof item === "string" && /^[a-f0-9-]{36}$/.test(item)) ||
-        !allowedKinds.has(body.state)) return json({ error: "Invalid receipt" }, 400);
-    const row = await env.DB.prepare(`UPDATE tasks SET state=?,lease_until=0
-      WHERE id=? AND lease=? AND ((state='leased' AND lease_until>? AND expires>?) OR state=?)
+        !(body.state === "deferred" ? pendingReasons.has(body.reason)
+          : allowedKinds.has(body.state) && (body.reason === undefined ||
+            (body.state === "released" && terminalReasons.has(body.reason))))) return json({ error: "Invalid receipt" }, 400);
+    const deferred = body.state === "deferred";
+    const row = await env.DB.prepare(`UPDATE tasks SET state=?,lease_until=CASE WHEN ? THEN lease_until ELSE 0 END,
+      worker_reason=? WHERE id=? AND lease=? AND ((state='leased' AND lease_until>? AND expires>?) OR (state=? AND state<>'leased'))
       AND (SELECT CASE WHEN revoked=1 THEN '' ELSE digest END FROM worker_registration WHERE singleton=1) IS ?
-      RETURNING id`).bind(body.state, body.id, body.lease, now, now, body.state, workerDigest).first();
+      AND (? IS NULL OR capability IN ('browser','inference'))
+      RETURNING id`).bind(deferred ? "leased" : body.state, deferred ? 1 : 0, body.reason ?? null,
+        body.id, body.lease, now, now, body.state, workerDigest, body.reason ?? null).first();
     return row ? json({ accepted: true }) : json({ error: "Lease unavailable" }, 409);
   }
   return json({ error: "Not found" }, 404);

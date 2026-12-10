@@ -57,6 +57,9 @@ class ApplicationBatches:
 
     def recover(self):
         with self.applications._db(write=True) as db:
+            db.execute("""UPDATE application_batches SET status='draft' WHERE status='running' AND EXISTS (
+                SELECT 1 FROM application_batch_items i WHERE i.batch_id=application_batches.id AND i.reason='worker_dispatch'
+            )""")
             db.execute("""UPDATE application_batch_items SET status=COALESCE(
                         (SELECT e.status FROM application_executions e WHERE e.application_id=application_batch_items.application_id
                          AND e.request_id IS NOT NULL), 'queued'), reason='interrupted'
@@ -199,7 +202,7 @@ class ApplicationBatches:
         if stopped or not policy.allow_workspace_reads:
             raise TemplateError(403, "Supervisor policy has paused application execution.")
 
-    def start(self, batch):
+    def start(self, batch, *, application=None):
         self._permit()
         batch = str(batch)
         if batch in self.tasks:
@@ -209,11 +212,47 @@ class ApplicationBatches:
                 raise TemplateError(409, "This batch cannot be resumed.")
             if not db.execute("SELECT 1 FROM application_batch_items WHERE batch_id=? AND status='queued'", (batch,)).fetchone():
                 raise TemplateError(409, "Authorize at least one pending review.")
+            if application:
+                db.execute("UPDATE application_batch_items SET reason='worker_dispatch' "
+                           "WHERE batch_id=? AND application_id=? AND status='queued'", (batch, application))
             db.execute("UPDATE application_batches SET status='running' WHERE id=?", (batch,))
         stop = self.stops[batch] = Event()
-        self.tasks[batch] = asyncio.create_task(self._run(batch, stop))
+        self.tasks[batch] = asyncio.create_task(self._run(batch, stop, application))
         self._audit(batch, "application_batch_started")
         return self.status(batch)
+
+    def dispatch_job(self, job_id):
+        self._permit()
+        job, aliases = self.applications.workspace.jobs.identity(str(job_id))
+        identifiers = [str(job.id), *aliases]
+        with self.applications._db() as db:
+            rows = db.execute(f"""SELECT b.id, b.status AS batch_status, i.application_id, i.status, i.reason,
+                e.status AS outcome FROM application_batch_items i JOIN application_batches b ON b.id=i.batch_id
+                JOIN applications a ON a.id=i.application_id
+                LEFT JOIN application_executions e ON e.application_id=a.id AND e.request_id IS NOT NULL
+                WHERE a.job_id IN ({','.join('?' for _ in identifiers)}) AND b.status<>'cancelled'
+                ORDER BY b.created DESC""", identifiers).fetchall()
+        if not rows:
+            return "needs_review"
+        queued = [row for row in rows if row["status"] in ("queued", "running")]
+        if len(queued) > 1:
+            return "needs_review"
+        row = queued[0] if queued else rows[0]
+        result = row["outcome"] or row["status"]
+        if result == "submitted":
+            return "succeeded"
+        if result in ("failed", "uncertain", "cancelled", "manual_intervention"):
+            return row["reason"] if row["reason"] == "captcha" else result
+        if result in ("running", "dispatching") or (result == "queued" and row["batch_status"] == "running"):
+            return "running"
+        if result != "queued":
+            return "needs_review"
+        if row["batch_status"] != "draft":
+            return "paused"
+        if self.tasks or self.live.active:
+            return "busy"
+        self.start(row["id"], application=row["application_id"])
+        return "running"
 
     def stop(self, batch, *, cancel=False):
         batch = str(batch)
@@ -263,7 +302,7 @@ class ApplicationBatches:
         self._audit(batch, "application_manual_submission_recorded")
         return self.status(batch)
 
-    def _next(self, batch):
+    def _next(self, batch, application=None):
         with self.applications._db(write=True) as db:
             if self._batch(db, batch)["status"] != "running":
                 return None
@@ -272,21 +311,22 @@ class ApplicationBatches:
                            WHERE batch_id=? AND status='queued' AND EXISTS(
                              SELECT 1 FROM application_executions e WHERE e.application_id=application_batch_items.application_id
                              AND e.request_id IS NOT NULL)""", (batch,))
-            row = db.execute("SELECT * FROM application_batch_items WHERE batch_id=? AND status='queued' ORDER BY rowid LIMIT 1",
-                             (batch,)).fetchone()
+            row = db.execute("""SELECT * FROM application_batch_items WHERE batch_id=? AND status='queued'
+                             AND (? IS NULL OR application_id=?) ORDER BY rowid LIMIT 1""",
+                             (batch, application, application)).fetchone()
             if row:
-                db.execute("UPDATE application_batch_items SET status='running',reason=NULL WHERE batch_id=? AND application_id=?",
-                           (batch, row["application_id"]))
+                db.execute("UPDATE application_batch_items SET status='running',reason=? WHERE batch_id=? AND application_id=?",
+                           ("worker_dispatch" if application else None, batch, row["application_id"]))
             return row
 
-    async def _worker(self, batch, stop):
+    async def _worker(self, batch, stop, target=None):
         while not stop.is_set():
             try:
                 self._permit()
             except TemplateError:
                 stop.set()
                 return
-            row = self._next(batch)
+            row = self._next(batch, target)
             if row is None:
                 return
             application = UUID(row["application_id"])
@@ -298,7 +338,7 @@ class ApplicationBatches:
                     scope = self._scope(db, batch, row)
                 if scope.authorized:
                     result = await self.live.execute(application, scope.reviewed, lambda: stop.is_set() or item_stop.is_set())
-                    status, reason = result["status"], None
+                    status, reason = result["status"], result.get("reason")
             except DailyLimitReached:
                 status, reason = "queued", "daily_limit"
                 return
@@ -326,15 +366,19 @@ class ApplicationBatches:
                     db.execute("UPDATE application_batch_items SET status=?, reason=? WHERE batch_id=? AND application_id=?",
                                (status, reason, batch, str(application)))
 
-    async def _run(self, batch, stop):
+    async def _run(self, batch, stop, application=None):
         try:
-            await asyncio.gather(*(self._worker(batch, stop) for _ in range(self.live.concurrency)))
+            await asyncio.gather(*(self._worker(batch, stop, application)
+                                   for _ in range(1 if application else self.live.concurrency)))
         finally:
             with self.applications._db(write=True) as db:
                 pending = db.execute("SELECT 1 FROM application_batch_items WHERE batch_id=? AND status='queued'",
                                      (batch,)).fetchone()
-                db.execute("UPDATE application_batches SET status=? WHERE id=? AND status='running'",
-                           ("paused" if stop.is_set() or pending else "completed", batch))
+                if stop.is_set() or (pending and not application):
+                    status = "paused"
+                else:
+                    status = "draft" if pending else "completed"
+                db.execute("UPDATE application_batches SET status=? WHERE id=? AND status='running'", (status, batch))
             self.tasks.pop(batch, None)
             self.stops.pop(batch, None)
 

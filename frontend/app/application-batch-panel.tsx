@@ -37,6 +37,8 @@ const statusText: Record<string, string> = {
   daily_limit: "UTC daily limit reached", interrupted: "Interrupted", refresh_review: "Refresh and review this application",
   dispatch_paused: "Dispatch paused", execution_error: "Execution error", manual: "Manual review needed",
   user_confirmed: "Manual submission confirmed by you",
+  captcha: "CAPTCHA detected. Continue manually at the application site.",
+  worker_dispatch: "Local worker is checking the approved submission",
 };
 
 export default function ApplicationBatchPanel({ request, selected, reviewId, requested, openApplication, download, answerText }: Props) {

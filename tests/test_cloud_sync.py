@@ -102,6 +102,32 @@ def test_worker_import_recovers_from_lost_ack_without_duplicates(tmp_path):
         assert db.execute("SELECT count(*) FROM jobs").fetchone()[0] == 1
 
 
+def test_worker_reports_only_coarse_local_dispatch_outcomes(tmp_path):
+    store = JobStore(tmp_path)
+    task = {"id": "a" * 36, "lease": "b" * 36, "kind": "review_listing", "job_seq": 7, "listing": LISTING,
+            "capability": "browser", "lease_until": int(time.time() * 1000) + 60_000}
+    receipts, calls = [], []
+    outcomes = iter(("needs_review", "captcha"))
+
+    def remote(request):
+        if request.url.path.endswith("/claim"):
+            return httpx.Response(200, json={"task": task})
+        receipts.append(request.content)
+        return httpx.Response(200, json={"accepted": True})
+
+    def dispatch(*args):
+        calls.append(args)
+        return next(outcomes)
+
+    with httpx.Client(base_url=ORIGIN, transport=httpx.MockTransport(remote)) as client:
+        assert import_task(client, store, dispatch=dispatch)
+        assert import_task(client, store, dispatch=dispatch)
+    assert calls[0] == calls[1]
+    assert b'"state":"deferred","reason":"needs_review"' in receipts[0]
+    assert b'"state":"released","reason":"captcha"' in receipts[1]
+    assert all(calls[0][2].encode() not in receipt for receipt in receipts)
+
+
 def test_worker_recovers_connection_and_isolates_manual_handoffs(tmp_path, monkeypatch):
     from backend import cloud_sync
 

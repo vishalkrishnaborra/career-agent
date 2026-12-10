@@ -45,7 +45,7 @@ def require_native_policy(source, policies, url, action):
 
 async def render_public_form(url, permit, *, action=None):
     # Imported here because the pinned retrieval is shared with the static inspector.
-    from backend.browser_inspection import InspectionBlocked, fetch_application
+    from backend.browser_inspection import InspectionBlocked, check_captcha, fetch_application
 
     if not dynamic_allowed(url):
         raise InspectionBlocked("dynamic_not_permitted")
@@ -53,9 +53,10 @@ async def render_public_form(url, permit, *, action=None):
     if action:
         require_native_policy(body, policies, url, action)
     root = html.document_fromstring(body, parser=html.HTMLParser(no_network=True))
-    if root.xpath("//iframe | //*[@data-sitekey or @id='challenge-form'] | //input[@type='password']"):
+    check_captcha(root)
+    if root.xpath("//iframe | //input[@type='password']"):
         raise InspectionBlocked("manual_only")
-    if re.search(r"verify (?:that )?you are human|complete the captcha|sign in to (?:continue|apply)",
+    if re.search(r"sign in to (?:continue|apply)",
                  " ".join(root.xpath("//title/text() | //h1/text()")), re.I):
         raise InspectionBlocked("manual_only")
     async with async_playwright() as runtime:

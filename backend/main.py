@@ -1,6 +1,7 @@
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
+from secrets import compare_digest
 from typing import Annotated, Literal
 from urllib.parse import unquote
 from uuid import UUID
@@ -44,7 +45,7 @@ from backend.interviews import Interviews, calendar_router
 from backend.memory import Memory, memory_router
 from backend.learning import Learning, Scope as LearningScope, learning_router
 from backend.briefings import Briefings, briefing_router
-from backend.scheduler import Scheduler, scheduler_router
+from backend.scheduler import Scheduler, machine_busy, scheduler_router
 from backend.scheduled_tasks import alert_titles, handlers as scheduled_handlers
 from backend.outreach import Outreach, outreach_router
 from backend.job_matching import AuthorizationInput, Eligibility, JobMatch, JobMatching, MatchSettings, RankedMatches, SemanticInput
@@ -1086,6 +1087,51 @@ def create_app(
     workflow = APIRouter(
         prefix="/api/workflows", dependencies=[Depends(authorize_sensitive_operation)]
     )
+
+    @workflow.post("/local-worker/{capability}/{job_id}/{request_id}")
+    async def dispatch_local_worker(capability: Literal["browser", "inference"], job_id: UUID,
+                                    request_id: UUID, request: Request):
+        presented = request.headers.get("Authorization", "")
+        if (os.environ.get("FRIDAY_WORKER_AUTOMATION") != "1" or not configured_token
+                or not request.client or request.client.host not in ("127.0.0.1", "::1")
+                or request.headers.get("Origin") or request.headers.get("Sec-Fetch-Site")
+                or request.url.hostname not in ("127.0.0.1", "::1", "localhost")
+                or not compare_digest(presented.encode(), f"Bearer {configured_token}".encode())):
+            raise HTTPException(403, "Local worker automation is unavailable.")
+        policy, stopped = workflows.store.policy()
+        if stopped or not policy.allow_workspace_reads:
+            return {"status": "paused"}
+        if machine_busy():
+            return {"status": "busy"}
+        if capability == "browser":
+            return {"status": batches.dispatch_job(job_id)}
+        if not credentials.configured_model("ollama"):
+            return {"status": "configure_local_model"}
+        if not policy.allow_model_generation:
+            return {"status": "paused"}
+        try:
+            matching.semantic_input(str(job_id))
+        except JobError as error:
+            if error.status in (404, 409):
+                return {"status": "needs_job_evidence"}
+            raise
+        try:
+            state = workflows.start(WorkflowStart(objective="job_semantics", request_id=request_id,
+                                                  job_id=job_id, model_provider="ollama"))
+            if state.status == "interrupted":
+                approval = workflows.store.approval(state.id)
+                if approval and approval.status == "approved" and not state.errors:
+                    state = workflows.start(state.id)
+                else:
+                    return {"status": "paused"}
+        except WorkflowError as error:
+            if error.status == 409:
+                return {"status": "busy"}
+            raise
+        status = {"completed": "succeeded", "awaiting_approval": "needs_review"}.get(state.status, state.status)
+        if any(issue.code == "delivery_uncertain" for issue in state.errors):
+            status = "uncertain"
+        return {"status": status}
 
     @workflow.get("/control")
     def execution_control() -> dict:

@@ -178,10 +178,16 @@ def fetch_application(url, permit, *, with_policy=False):
     return (body, result[3]) if with_policy else body
 
 
+def check_captcha(root):
+    if (root.xpath('//iframe[contains(@src,"captcha")] | //*[@id="challenge-form"] | //*[@data-sitekey]')
+            or re.search(r"verify (?:that )?you are human|complete the captcha|just a moment\.\.\.",
+                         " ".join(root.xpath("//title/text() | //h1/text()")), re.I)):
+        raise InspectionBlocked("captcha")
+
+
 def snapshot(source):
     root = html.document_fromstring(source, parser=html.HTMLParser(no_network=True))
-    if root.xpath('//iframe[contains(@src,"captcha")] | //*[@id="challenge-form"] | //*[@data-sitekey]'):
-        raise InspectionBlocked("captcha")
+    check_captcha(root)
     normalize_controls(root)
     for node in root.xpath("//comment() | //script | //style | //iframe | //svg | //template | //noscript | //object"):
         node.drop_tree()

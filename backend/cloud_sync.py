@@ -22,6 +22,8 @@ _ID = re.compile(r"[1-9][0-9]{0,15}")
 _LEASE = re.compile(r"[a-f0-9-]{36}")
 _POSTING = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
 _SYNC_ERRORS = (httpx.HTTPError, JobError, ValueError, KeyError, TypeError)
+_PENDING = {"running", "needs_review", "busy", "paused", "configure_local_model", "needs_job_evidence"}
+_INTERVENTION = {"captcha", "manual_intervention", "failed", "uncertain", "cancelled", "unavailable"}
 
 
 def _source(board, identifier):
@@ -117,7 +119,8 @@ def _metadata(kind, payload):
             raise ValueError("Invalid task identity.")
         if payload == {"id": identifier, "deleted": 1}:
             return identifier, True
-        if (set(payload) == {"id", "job_seq", "capability", "state", "expires"}
+        if (set(payload) - {"reason"} == {"id", "job_seq", "capability", "state", "expires"}
+                and (payload.get("reason") is None or payload.get("reason") in _PENDING | _INTERVENTION)
                 and type(payload["job_seq"]) is int and payload["job_seq"] > 0
                 and type(payload["expires"]) is int and payload["expires"] > 0
                 and payload["capability"] in ("import", "documents", "browser", "inference")
@@ -189,7 +192,7 @@ def sync_changes(client, store, origin, guard=lambda: True):
     return backlog
 
 
-def import_task(client, store, prepare=None):
+def import_task(client, store, prepare=None, dispatch=None):
     task = _read(client, "POST", "/worker/v1/claim")["task"]
     if task is None:
         return False
@@ -212,14 +215,25 @@ def import_task(client, store, prepare=None):
                                 {key: value for key, value in task["listing"].items() if key != "url"}, True)
     if capability == "documents" and prepare:
         prepare(task["id"], job_id)
-    if _read(client, "POST", "/worker/v1/finish", json={
+    receipt = {
         "id": task["id"], "lease": task["lease"], "state": "completed" if capability == "import" else "released",
-    }) != {"accepted": True}:
+    }
+    if capability in ("browser", "inference") and dispatch:
+        outcome = dispatch(capability, task["id"], job_id)
+        if outcome == "succeeded":
+            receipt["state"] = "completed"
+        elif outcome in _PENDING:
+            receipt.update(state="deferred", reason=outcome)
+        elif outcome in _INTERVENTION:
+            receipt["reason"] = outcome
+        else:
+            raise ValueError("Unknown local execution status.")
+    if _read(client, "POST", "/worker/v1/finish", json=receipt) != {"accepted": True}:
         raise ValueError("Cloud task receipt could not be confirmed.")
     return True
 
 
-def run_worker(client, store, interval, prepare=None, *, origin=None):
+def run_worker(client, store, interval, prepare=None, *, origin=None, dispatch=None):
     policy_store = WorkflowStore(store.path.parent)
     delay = sync_delay = interval
     next_sync = 0
@@ -234,7 +248,7 @@ def run_worker(client, store, interval, prepare=None, *, origin=None):
                 _read(client, "POST", "/worker/v1/heartbeat")
                 next_sync = 0
             else:
-                import_task(client, store, prepare)
+                import_task(client, store, prepare, dispatch)
                 if delay > interval:
                     next_sync = 0
             delay = interval
@@ -295,7 +309,19 @@ def main():
                         except httpx.HTTPError:
                             # Import succeeded. Keep the owner handoff if the supervisor could not start.
                             return
-                    run_worker(client, store, args.interval, prepare if local_token else None, origin=origin)
+                    def dispatch(capability, request_id, job_id):
+                        response = local.post(f"/api/workflows/local-worker/{capability}/{job_id}/{request_id}",
+                                              headers={"Authorization": f"Bearer {local_token}"})
+                        if response.status_code == 403:
+                            return "unavailable"
+                        response.raise_for_status()
+                        outcome = response.json()["status"]
+                        if not isinstance(outcome, str):
+                            raise ValueError("Invalid local execution status.")
+                        return outcome
+
+                    run_worker(client, store, args.interval, prepare if local_token else None, origin=origin,
+                               dispatch=dispatch if local_token else None)
     except KeyboardInterrupt:
         return
     except (httpx.HTTPError, ValueError, KeyError, TypeError):

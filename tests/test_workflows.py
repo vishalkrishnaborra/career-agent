@@ -9,7 +9,7 @@ from langsmith import get_current_run_tree
 from pydantic import SecretStr
 
 import backend.workflows as workflows
-from backend.ai import CredentialStore, ModelGateway, ProviderError
+from backend.ai import CredentialStore, ModelGateway, ModelInfo, ProviderError, ProviderReply
 from backend.main import create_app
 from backend.profile import ProfileStore
 from backend.workflow_store import WorkflowError, WorkflowPlan, WorkflowStart
@@ -30,6 +30,60 @@ async def wait_for(read, status: str):
             if state["status"] == status:
                 return state
             await asyncio.sleep(0.01)
+
+
+def test_local_worker_inference_executes_once_after_review(tmp_path, monkeypatch):
+    monkeypatch.setenv("FRIDAY_WORKER_AUTOMATION", "1")
+    monkeypatch.setattr("backend.main.machine_busy", lambda: False)
+
+    async def exercise():
+        app = create_app(profile_store=ProfileStore(tmp_path), local_auth_token=TOKEN)
+        router = app.state.model_gateway
+        ollama = router.providers["ollama"]
+        router.credentials.save(ollama, "synthetic", 10, None)
+        calls = []
+
+        async def check(*args):
+            return ModelInfo(structured=True, context_tokens=8192, zero_cost_verified=True)
+
+        async def generate(*args):
+            calls.append(args[0])
+            return ProviderReply(text='{"pairs":[]}')
+
+        monkeypatch.setattr(ollama, "check_connection", check)
+        monkeypatch.setattr(ollama, "generate_json", generate)
+        async with app.router.lifespan_context(app), httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://localhost", headers=AUTH,
+        ) as client:
+            policy = (await client.get(BASE + "/control")).json()["policy"]
+            policy["allow_model_generation"] = True
+            assert (await client.put(BASE + "/control", json=policy)).status_code == 204
+            assert (await client.post("/api/profile", json={})).is_success
+            assert (await client.post("/api/knowledge", json={
+                "category": "skill", "data": {"name": "Python"}, "confirmed": True,
+            })).is_success
+            job = (await client.post("/api/jobs/manual", json={
+                "title": "Synthetic analyst", "requirements": {"required_skills": ["SQL"]},
+            })).json()
+            route = f"{BASE}/local-worker/inference/{job['id']}/{uuid4()}"
+            assert (await client.post(route)).json()["status"] == "running"
+
+            async def latest():
+                return (await client.get(BASE)).json()[0]
+
+            state = await wait_for(latest, "awaiting_approval")
+            assert (await client.post(route)).json()["status"] == "needs_review"
+            assert not calls
+            workflow = f"{BASE}/{state['id']}"
+            approval = await client.post(workflow + "/approval", json={"revision": 1, "decision": "approve"})
+            assert approval.is_success
+            assert (await client.post(route)).json()["status"] == "running"
+            await wait_for(latest, "completed")
+            assert (await client.post(route)).json()["status"] == "succeeded"
+            assert (await client.post(route)).json()["status"] == "succeeded"
+            assert calls == ["synthetic"]
+
+    asyncio.run(exercise())
 
 
 def test_protected_api_and_restart_resume(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:

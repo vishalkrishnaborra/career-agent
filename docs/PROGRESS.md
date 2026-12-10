@@ -55,6 +55,7 @@
 | M9.4 — Local worker and secure cloud communication | Outbound worker and local review handoffs implemented |
 | M9.5 — Background execution and synchronization | Cloud discovery, adaptive scheduling and incremental synchronization implemented |
 | M9.6 — Hybrid deployment validation and recovery | Local rehearsal complete. Hosted activation awaits owner approval |
+| M10.1 — Automatic local worker execution | Supported browser and inference dispatch validated locally |
 
 ## M0.5 verified results
 
@@ -448,3 +449,10 @@ This file records milestone status only; it does not define requirements for pen
 - A synthetic cloud handoff reached local ranking, supervisor approval, real LaTeX rendering, and exact-document approval. The same approved PDF reopened byte-for-byte from a separate copy of the vault and template store. Existing regression tests covered cancellation, interrupted work and mixed outcomes.
 - All 261 backend tests passed with real LaTeX enabled. The updated focused restore test also passed. Seven Worker and service-worker checks, TypeScript, both frontend builds, dependency checks and local Wrangler migrations passed. Chrome against local Wrangler verified sign-in, queueing, responsive layout, the standalone manifest and offline recovery without cached private data.
 - The deployment checklist consolidates onboarding and recovery. Hosted rollout, hosted backup recovery, live OAuth, platform installation and real Free quota behavior remain deferred. M11.5 is recorded before final documentation and requires owner approval of visual mockups.
+
+## M10.1 automatic local worker execution
+
+- Verified `1c309a0`. Added opt-in loopback dispatch for individually selected, locally authorized browser batch items and scoped Ollama semantic reviews. The local worker defers unavailable or unapproved work and reports fixed intervention codes without sending private inputs or outputs.
+- The ten-job controlled HTTPS test stopped job five at CAPTCHA, submitted the other nine fixtures exactly once, and kept an unrelated local preview open. The Ollama test verified one approved request through the existing router using a synthetic provider response.
+- The backend regression suite passed 264 tests with real LaTeX enabled. Eight Worker and service-worker checks, both frontend builds, TypeScript, local Wrangler migrations and bundling, `npm audit`, and `pip check` passed.
+- Reviewed local-only authorization, payload and document checks, lease fencing, cancellation and uncertain-action handling. Unsupported workflows still require assisted handling. Hosted execution and live Ollama generation remain unverified.
