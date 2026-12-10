@@ -1,5 +1,7 @@
 import asyncio
 import os
+import shutil
+import time
 from threading import Event
 from uuid import uuid4
 
@@ -7,10 +9,12 @@ import httpx
 import pytest
 
 from backend import resume_compiler
+from backend.cloud_sync import import_task, sync_changes
 from backend.execution import WorkflowError
 from backend.main import create_app
 from backend.resume_preparation import interpret_preparation
-from backend.resume_templates import TemplateError
+from backend.profile import ProfileStore
+from backend.resume_templates import TemplateError, TemplateStore
 from test_resume_tailoring import SOURCE, TOKEN, make_app, review, seed, send
 
 
@@ -45,6 +49,82 @@ def test_preparation_command_requires_explicit_target_selection():
     assert not interpret_preparation("Prepare a resume for this job")
     with pytest.raises(TemplateError):
         interpret_preparation("Prepare resumes for shortlisted jobs and apply")
+
+
+@pytest.mark.skipif(os.getenv("FRIDAY_TEST_COMPILER") != "1", reason="requires the provisioned local Linux compiler image")
+def test_cloud_handoff_to_approved_local_pdf(tmp_path):
+    async def exercise():
+        app, _, template_id = make_app(tmp_path)
+        origin = "https://friday.owner-test.workers.dev"
+        public = {"seq": 42, "board": "synthetic", "source_id": "42", "title": "Analyst", "location": "Remote"}
+        url = "https://job-boards.greenhouse.io/synthetic/jobs/42"
+        identifier, lease = str(uuid4()), str(uuid4())
+        staged, receipts = [], []
+        acknowledged = False
+
+        def coordinator(request):
+            nonlocal acknowledged
+            if request.url.path.endswith("/claim"):
+                task = {"id": identifier, "lease": lease, "kind": "review_listing", "capability": "documents",
+                        "lease_until": int(time.time() * 1000) + 60_000, "job_seq": 42,
+                        "listing": {**public, "url": url}}
+                return httpx.Response(200, json={"task": None if acknowledged else task})
+            if request.url.path.endswith("/changes"):
+                return httpx.Response(200, json={"cursor": 1, "changes": [
+                    {"cursor": 1, "kind": "job", "payload": {**public, "active": 1}},
+                ] if request.url.params["after"] == "0" else []})
+            receipts.append(request.content)
+            if request.url.path.endswith("/finish"):
+                acknowledged = True
+            return httpx.Response(200, json={"accepted": True})
+
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test",
+                                     headers={"Authorization": "Bearer " + TOKEN}) as client:
+            _, career, _ = await seed(client, template_id)
+            with httpx.Client(base_url=origin, transport=httpx.MockTransport(coordinator)) as cloud:
+                store = app.state.job_discovery.store
+                assert import_task(cloud, store, lambda *args: staged.append(args))
+                assert not sync_changes(cloud, store, origin)
+                assert not import_task(cloud, store, lambda *args: staged.append(args))
+            [(request_id, job_id)] = staged
+            assert request_id == identifier
+            ranked = await send(client, "/api/jobs/matching/ranked?show_filtered=true", method="GET")
+            assert any(item["job_id"] == job_id for item in ranked["items"])
+            scope = {"command": "Prepare documents for selected jobs", "request_id": request_id, "job_ids": [job_id],
+                     "career_id": career["id"]}
+            plan_state = await send(client, "/api/workflows/prepare", scope)
+            assert (await send(client, "/api/workflows/prepare", scope))["id"] == plan_state["id"]
+            path = "/api/workflows/" + plan_state["id"]
+            await wait(client, path, "awaiting_approval")
+            await approve_run(client, path)
+            await wait(client, path, "completed")
+            [ready] = (await send(client, path + "/preparation", method="GET"))["jobs"]
+            render = ready["resume"]["render_id"]
+            assert render and ready["resume"]["status"] == "pending"
+            draft_id = ready["draft_id"]
+            approved_url = f"/api/tailoring/approved-documents/{job_id}/{draft_id}/1/{render}"
+            assert (await client.get(approved_url)).status_code == 409
+            draft_path = "/api/tailoring/drafts/" + draft_id
+            await review(client, await send(client, draft_path, method="GET"))
+            await send(client, draft_path + "/render/approve", {"expected_version": 1, "render_id": render})
+            pdf = await client.get(approved_url)
+            assert pdf.is_success and pdf.headers["cache-control"] == "no-store"
+            assert "Synthetic Candidate" in resume_compiler.pdf_text(pdf.content)
+            assert all(draft_id.encode() not in payload and render.encode() not in payload for payload in receipts)
+        await app.state.workflows.close()
+        # Reopen a copy with its original key material and exact approval scope.
+        backup = tmp_path / "restore"
+        shutil.copytree(tmp_path / "data", backup / "data")
+        shutil.copytree(tmp_path / "template-store", backup / "template-store")
+        restored = create_app(profile_store=ProfileStore(backup / "data"),
+                              template_store=TemplateStore(backup / "template-store"), local_auth_token=TOKEN)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=restored), base_url="http://test",
+                                     headers={"Authorization": "Bearer " + TOKEN}) as client:
+            reopened = await client.get(approved_url)
+            assert reopened.is_success and reopened.content == pdf.content
+        await restored.state.workflows.close()
+
+    asyncio.run(exercise())
 
 
 def test_preparation_pause_resume_and_cancellation(tmp_path, monkeypatch):

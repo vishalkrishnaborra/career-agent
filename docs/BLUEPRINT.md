@@ -81,9 +81,19 @@ Testing and security are part of every milestone, not deferred to the end.
 | M9 | Hybrid deployment and local worker |
 | M10 | Evaluation and security hardening |
 | M11 | Advanced agentic capabilities where justified |
+| M11.5 | Premium UI/UX redesign, pending approval of visual mockups |
 | M12 | Benchmarks, documentation, and final demonstration |
 
 The roadmap gives direction only; milestone-specific instructions and architect approval define implementation scope.
+
+### M11.5 premium UI/UX redesign
+
+- Create an original interface inspired by Cloudflare's technical minimalism and Claude's conversational design. Use near-black backgrounds, restrained warm accents, thin borders and dotted graphics. Make conversation a clear entry point to existing workflows, with readable responses and inline actions.
+- Add an animated opportunity globe based on available discovery data, live visualizations of actual agent activity, and a cute robot mascot. Provide static alternatives for reduced motion and resource-constrained devices.
+- Design a lightweight startup animation with a loading bar that completes or dismisses within three seconds. Let users reach the workspace as soon as it's ready and show continued loading in context when needed.
+- Refine responsive desktop, tablet and mobile layouts and the PWA's install, standalone and offline experiences. Preserve keyboard access, accessible contrast and existing private-data caching restrictions.
+- Keep branding assets and identity settings configurable independently of theme tokens, layouts and application logic.
+- Present visual mockups covering the conversation, dashboard, responsive layouts and motion states. Obtain explicit project-owner approval of the mockups before starting implementation.
 
 ### M5.2 application form inspection
 
@@ -234,6 +244,10 @@ The roadmap gives direction only; milestone-specific instructions and architect 
 ### M9.5 background synchronization
 
 Cloud discovery uses bounded public employer feeds and durable per-source schedules. A designated cloud-owned board is skipped by the local background scheduler, with manual local refresh and an explicit return to local scheduling available. Synchronization sends only public job observations, redacted task statuses and aggregate background notifications. Apply incremental changes atomically, preserve local job identifiers and prefer local evidence in conflicts. Retire cloud observations only when a complete feed confirms their absence. Keep private records, credentials, approvals and sensitive processing local.
+
+### M9.6 hybrid validation and recovery
+
+Rehearse independent scheduling, local reconnection, private document preparation, and backup recovery with synthetic data before owner-authorized deployment. Preserve the local fallback. Verify credential rotation across restoration and reconcile task IDs and sync cursors before restarting work after rollback. Track manual handoffs and distinguish emulator results from hosted validation.
 
 ## Operational limitations
 

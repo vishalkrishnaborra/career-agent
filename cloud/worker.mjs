@@ -113,11 +113,13 @@ async function workerRequest(request, env, url) {
     return json({ registered: true });
   }
   const auth = request.headers.get("Authorization") ?? "";
-  if (request.headers.has("Origin") || !auth.startsWith("Bearer ") || !(registered ? !registered.revoked && secretPattern.test(presented) && await equal(await csrfFor(presented), registered.digest) : await equal(presented, env.CLOUD_WORKER_TOKEN))) {
+  if (request.headers.has("Origin") || !auth.startsWith("Bearer ") || !registered || registered.revoked ||
+      registered.enrollment !== await csrfFor(env.CLOUD_WORKER_TOKEN) || !secretPattern.test(presented) ||
+      !await equal(await csrfFor(presented), registered.digest)) {
     return json({ error: "Worker authorization required" }, 401);
   }
   const now = Date.now();
-  const workerDigest = registered?.digest ?? null;
+  const workerDigest = registered.digest;
   if ((request.method === "GET" && url.pathname === "/worker/v1/jobs") ||
       (request.method === "POST" && ['/worker/v1/claim','/worker/v1/heartbeat'].includes(url.pathname))) {
     await env.DB.prepare(`INSERT INTO schedule(name,status,checked) SELECT 'worker','contact',?

@@ -1,17 +1,20 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { backup, DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import worker from "./worker.mjs";
 
 const schema = readFileSync(new URL("./migrations/0001_foundation.sql", import.meta.url), "utf8");
 const origin = "https://friday.owner-test.workers.dev";
 
-function setup() {
-  const db = new DatabaseSync(":memory:");
-  db.exec(schema);
-  db.exec(readFileSync(new URL("./migrations/0002_local_worker.sql", import.meta.url), "utf8"));
-  db.exec(readFileSync(new URL("./migrations/0003_background_sync.sql", import.meta.url), "utf8"));
+function setup(db = new DatabaseSync(":memory:"), migrate = true) {
+  if (migrate) {
+    db.exec(schema);
+    db.exec(readFileSync(new URL("./migrations/0002_local_worker.sql", import.meta.url), "utf8"));
+    db.exec(readFileSync(new URL("./migrations/0003_background_sync.sql", import.meta.url), "utf8"));
+  }
   const binding = {
     prepare(sql) {
       const statement = db.prepare(sql);
@@ -44,6 +47,17 @@ async function signIn(env) {
   const cookie = response.headers.get("Set-Cookie");
   assert.match(cookie, /Secure; HttpOnly; SameSite=Strict/);
   return { Cookie: cookie.split(";")[0], "X-Friday-CSRF": (await response.json()).csrf };
+}
+
+async function enroll(env) {
+  const enrollment = { Authorization: "Bearer " + env.CLOUD_WORKER_TOKEN };
+  const path = "/worker/v1/heartbeat";
+  assert.equal((await send(env, path, { method: "POST", headers: enrollment })).status, 401);
+  const credential = "d".repeat(43);
+  assert.equal((await send(env, "/worker/v1/register", {
+    method: "POST", headers: enrollment, body: JSON.stringify({ credential }),
+  })).status, 200);
+  return { Authorization: "Bearer " + credential };
 }
 
 test("independent scheduled discovery and recruitment persist bounded results and back off", async (t) => {
@@ -114,7 +128,7 @@ test("provider snapshots sync updates and retire only after a complete feed", as
   assert.equal(calls.length, 2);
   const owner = await signIn(env);
   assert.equal((await send(env, "/worker/v2/changes", { headers: owner })).status, 401);
-  const headers = { Authorization: "Bearer " + env.CLOUD_WORKER_TOKEN };
+  const headers = await enroll(env);
   const read = async (cursor) => (await send(env, "/worker/v2/changes?after=" + cursor, { headers })).json();
   const first = await read(0);
   assert.equal((await send(env, "/worker/v2/changes?after=9000", { headers })).status, 409);
@@ -159,7 +173,7 @@ test("owner and worker scopes are separate, queue leases fence replays and expir
   assert.equal((await send(env, "/api/profile", { headers: owner })).status, 404);
   assert.equal((await send(env, "/api/cloud", { headers: owner })).headers.get("Cache-Control"), "no-store");
   assert.equal((await send(env, "/worker/v1/jobs", { headers: owner })).status, 401);
-  const headers = { Authorization: "Bearer " + env.CLOUD_WORKER_TOKEN };
+  const headers = await enroll(env);
   const catalogue = await (await send(env, "/worker/v1/jobs?after=0", { headers })).json();
   assert.equal(catalogue.cursor, 1);
   assert.equal(catalogue.jobs[0].url, "https://job-boards.greenhouse.io/synthetic/jobs/42");
@@ -197,6 +211,7 @@ test("registration is replay-safe and rotation and revocation fence worker acces
   });
   assert.equal((await heart(env, env.CLOUD_WORKER_TOKEN)).status, 401);
   assert.equal((await heart(env, key)).status, 200);
+  assert.equal((await heart({ ...env, CLOUD_WORKER_TOKEN: "f".repeat(43) }, key)).status, 401);
   assert.ok(db.prepare("SELECT checked FROM schedule WHERE name='worker'").get().checked);
   const owner = { ...await signIn(env), Origin: origin };
   db.exec("INSERT INTO jobs VALUES(1,'synthetic','42','Analyst','Remote',0,0,1)");
@@ -218,4 +233,46 @@ test("registration is replay-safe and rotation and revocation fence worker acces
   assert.equal((await register(rotated, {Authorization:"Bearer "+"f".repeat(43)}, "g".repeat(43))).status, 200);
   assert.equal((await heart(rotated,key)).status, 401);
   assert.equal((await heart(rotated,"g".repeat(43))).status, 200);
+});
+
+test("backup and rollback preserve public queue state but rotated secrets fence restored credentials", async () => {
+  const db = new DatabaseSync(":memory:");
+  db.exec(schema);
+  db.exec(readFileSync(new URL("./migrations/0002_local_worker.sql", import.meta.url), "utf8"));
+  db.exec("INSERT INTO jobs VALUES(1,'synthetic','42','Analyst','Remote',0,0)");
+  db.exec(readFileSync(new URL("./migrations/0003_background_sync.sql", import.meta.url), "utf8"));
+  const { env } = setup(db, false);
+  const owner = { ...await signIn(env), Origin: origin };
+  const workerHeaders = await enroll(env);
+  const migrated = await send(env, "/worker/v2/changes", { headers: workerHeaders });
+  assert.equal((await migrated.json()).changes[0].payload.title, "Analyst");
+  assert.equal((await send(env, "/api/cloud/queue", { method: "POST", headers: owner,
+    body: '{"job_seq":1}' })).status, 202);
+  const directory = mkdtempSync(join(tmpdir(), "friday-d1-restore-"));
+  const file = join(directory, "backup.sqlite");
+  let copied;
+  try {
+    await backup(db, file);
+    const crash = { ...env, DB: { prepare() { throw new Error("D1 quota exhausted"); } } };
+    assert.equal((await send(crash, "/api/cloud", { headers: owner })).status, 503);
+    assert.equal((await send(env, "/api/cloud/revoke-worker", { method: "POST", headers: owner })).status, 200);
+    copied = new DatabaseSync(file);
+    assert.equal(copied.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
+    const { env: restored } = setup(copied, false);
+    restored.CLOUD_WORKER_TOKEN = "f".repeat(43);
+    restored.CLOUD_SESSION_KEY = "g".repeat(43);
+    assert.equal((await send(restored, "/api/cloud", { headers: owner })).status, 401);
+    assert.equal((await send(restored, "/worker/v1/claim", { method: "POST", headers: workerHeaders })).status, 401);
+    const next = "h".repeat(43);
+    assert.equal((await send(restored, "/worker/v1/register", { method: "POST",
+      headers: { Authorization: "Bearer " + restored.CLOUD_WORKER_TOKEN },
+      body: JSON.stringify({ credential: next }) })).status, 200);
+    const claim = await send(restored, "/worker/v1/claim", { method: "POST",
+      headers: { Authorization: "Bearer " + next } });
+    assert.equal((await claim.json()).task.listing.title, "Analyst");
+  } finally {
+    copied?.close();
+    db.close();
+    rmSync(directory, { recursive: true });
+  }
 });

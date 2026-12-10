@@ -54,6 +54,7 @@
 | M9.3 — Frontend deployment and remote accessibility | Implemented with a shared static frontend and Wrangler validation |
 | M9.4 — Local worker and secure cloud communication | Outbound worker and local review handoffs implemented |
 | M9.5 — Background execution and synchronization | Cloud discovery, adaptive scheduling and incremental synchronization implemented |
+| M9.6 — Hybrid deployment validation and recovery | Local rehearsal complete. Hosted activation awaits owner approval |
 
 ## M0.5 verified results
 
@@ -440,3 +441,10 @@ This file records milestone status only; it does not define requirements for pen
 - The worker resumes task polling and synchronizes public listing changes, task state and aggregate notifications from its saved cursor. Local observations take precedence. A complete source snapshot can retire its cloud observations. The cloud dashboard shows worker contact, sync status and source timestamps.
 - The deployment runbook describes local fallback, source opt-in, feed limits and cursor recovery. Live hosting, external authorization and production quota measurements remain deferred.
 - The backend regression run passed 260 tests with real LaTeX enabled. The final focused scheduler and sync run passed 10 tests, and six Worker and service-worker checks passed. Both frontend builds, TypeScript, local Wrangler D1 migrations and bundling, `npm audit`, and `pip check` passed.
+
+## M9.6 hybrid deployment validation and recovery
+
+- Verified `78820e0`. Required worker enrollment and fenced restored credentials against the active deployment enrollment secret. Tested backup integrity, restored queued work, stale credentials, and simulated quota failure.
+- A synthetic cloud handoff reached local ranking, supervisor approval, real LaTeX rendering, and exact-document approval. The same approved PDF reopened byte-for-byte from a separate copy of the vault and template store. Existing regression tests covered cancellation, interrupted work and mixed outcomes.
+- All 261 backend tests passed with real LaTeX enabled. The updated focused restore test also passed. Seven Worker and service-worker checks, TypeScript, both frontend builds, dependency checks and local Wrangler migrations passed. Chrome against local Wrangler verified sign-in, queueing, responsive layout, the standalone manifest and offline recovery without cached private data.
+- The deployment checklist consolidates onboarding and recovery. Hosted rollout, hosted backup recovery, live OAuth, platform installation and real Free quota behavior remain deferred. M11.5 is recorded before final documentation and requires owner approval of visual mockups.
