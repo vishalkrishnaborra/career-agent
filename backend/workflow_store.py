@@ -350,7 +350,8 @@ class WorkflowStore:
         )
 
     def claim(self, workflow: WorkflowStart | str, lease_seconds: float, *,
-              discovery_lease_seconds: float | None = None) -> tuple[WorkflowState, str | None]:
+              discovery_lease_seconds: float | None = None,
+              local_model_lease_seconds: float | None = None) -> tuple[WorkflowState, str | None]:
         self.recover()
         with self._connection(write=True) as db:
             policy, stopped = read_policy(db)
@@ -396,6 +397,8 @@ class WorkflowStore:
             state.retry_after = None
             owner = uuid4().hex
             lease = discovery_lease_seconds if state.discovery is not None and discovery_lease_seconds else lease_seconds
+            if state.model_provider == "ollama" and local_model_lease_seconds:
+                lease = local_model_lease_seconds
             if state.preparation is not None or state.application_batch:
                 lease = PREPARATION_LEASE_SECONDS
             self._save(db, state, owner, timestamp + lease)

@@ -26,6 +26,7 @@ _TRANSIENT = {"rate_limited", "quota_exhausted", "limit_unknown", "unavailable",
 _PROBE_TTL = 300
 _ROUTE_TIMEOUT = 8
 _PROVIDER_TIMEOUT = 2
+LOCAL_MODEL_ROUTE_TIMEOUT = 35
 _Output = TypeVar("_Output", bound=BaseModel)
 
 
@@ -348,7 +349,8 @@ class ModelRouter:
             and (permit is None or name == permit.provider)
         ]
         try:
-            async with asyncio.timeout(_ROUTE_TIMEOUT):
+            route_timeout = LOCAL_MODEL_ROUTE_TIMEOUT if any(provider.id == "ollama" for provider in eligible) else _ROUTE_TIMEOUT
+            async with asyncio.timeout(route_timeout):
                 return await self._route(eligible, policy, task, privacy, prompt, schema, context, output, permit)
         except TimeoutError:
             raise RoutingPaused() from None
@@ -370,8 +372,9 @@ class ModelRouter:
                     continue
                 if permit:
                     permit.guard(version, False)
-                timeout = min(timeout, 5 if gemini else _PROVIDER_TIMEOUT)
-                snapshot = model, timeout, key, version
+                local = provider.id == "ollama"
+                timeout = min(timeout, 30 if local else 5 if gemini else _PROVIDER_TIMEOUT)
+                snapshot = model, min(timeout, _PROVIDER_TIMEOUT) if local else timeout, key, version
                 probe = self.store.probe(provider.id, version)
                 if probe and probe.cost_alert:
                     continue
@@ -456,6 +459,8 @@ class ModelRouter:
                 try:
                     result = validate_reply(reply, output)
                 except ProviderError:
+                    if permit:
+                        raise
                     continue
                 if permit is None and privacy == "public" and policy.cache_seconds and len(reply.text.encode()) <= 65536:
                     self._cache[fingerprint] = (time.monotonic(), reply.text)

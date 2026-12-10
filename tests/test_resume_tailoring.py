@@ -1,12 +1,15 @@
 import asyncio
 import json
+import os
 from uuid import uuid4
 
 import httpx
+import pytest
 
 from backend.ai import ModelInfo, ProviderReply
 from backend.main import create_app
 from backend.profile import ProfileStore
+from backend.resume_compiler import pdf_text
 from backend.resume_templates import LockChange, Snapshot, TemplateStore
 
 TOKEN = "synthetic-tailoring-authorization-only"
@@ -29,9 +32,9 @@ SOURCE = r"""\documentclass[11pt]{article}
 """
 
 
-def make_app(tmp_path):
+def make_app(tmp_path, *, page_limit=2):
     templates = TemplateStore(tmp_path / "template-store")
-    template = templates.create(Snapshot(name="Synthetic layout", source=SOURCE, page_limit=2, values={
+    template = templates.create(Snapshot(name="Synthetic layout", source=SOURCE, page_limit=page_limit, values={
         "name": "Synthetic Candidate", "summary": "Original summary", "project": "Original project",
     }))
     templates.lock(template.id, LockChange(locked=True, expected_version=1))
@@ -192,7 +195,7 @@ class Model:
 
     def __init__(self):
         self.prompts = []
-        self.reply = '{"choices":[{"slot":0,"option":1}]}'
+        self.reply = '{"slot_0":1}'
 
     def validate_model(self, model):
         pass
@@ -205,14 +208,83 @@ class Model:
         return ProviderReply(text=self.reply, input_tokens=100, output_tokens=15, reported_cost_usd=0)
 
 
-async def wait_for(client, path, target):
-    async with asyncio.timeout(5):
+async def wait_for(client, path, target, *, timeout=5):
+    async with asyncio.timeout(timeout):
         while True:
             state = await send(client, path, method="GET")
             if state["status"] == target:
                 return state
             assert state["status"] not in {"failed", "cancelled", "completed"}, state
             await asyncio.sleep(.03)
+
+
+@pytest.mark.skipif(not os.getenv("FRIDAY_TEST_OLLAMA") or os.getenv("FRIDAY_TEST_COMPILER") != "1",
+                    reason="requires a loopback Ollama model and the local compiler")
+def test_real_ollama_tailoring_preserves_locked_single_page_pdf(tmp_path):
+    async def exercise():
+        app, templates, template_id = make_app(tmp_path, page_limit=1)
+        original = templates.get(template_id).snapshot
+        async with app.router.lifespan_context(app), httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers={"Authorization": f"Bearer {TOKEN}"},
+        ) as client:
+            python, career, _ = await seed(client, template_id)
+            await send(client, "/api/knowledge", {"category": "skill", "data": {"name": "Docker"}, "confirmed": True})
+            for summary in ("Packaged reproducible Docker builds for integration tests.",
+                            "Documented Docker image checks for the release team."):
+                await send(client, "/api/knowledge", {
+                    "category": "project", "data": {"name": summary.split()[0] + " project", "summary": summary},
+                    "confirmed": True,
+                })
+            docker = await send(client, "/api/jobs/manual", {
+                "title": "Build Engineer", "description": "Package builds and maintain Docker integration checks.",
+                "requirements": {"required_skills": ["Docker"]},
+            })
+            await send(client, "/api/jobs/opportunities/bulk", {"action": "shortlisted", "ids": [docker["id"]]})
+            await send(client, "/api/ai/settings?provider=ollama",
+                       {"model": os.environ["FRIDAY_TEST_OLLAMA"], "timeout_seconds": 30}, method="PUT")
+            await send(client, "/api/workflows/control", {"allow_model_generation": True}, method="PUT")
+            texts = []
+            for job, keyword in [(python, "Python"), (docker, "Docker")]:
+                draft = await create(client, job, career)
+                base = f"/api/tailoring/drafts/{draft['id']}"
+                workflow = await send(client, "/api/workflows", {
+                    "objective": "resume_rewrite", "resume": scope(draft), "model_provider": "ollama",
+                    "request_id": str(uuid4()),
+                }, expected=202)
+                path = f"/api/workflows/{workflow['id']}"
+                await wait_for(client, path, "awaiting_approval")
+                await send(client, path + "/resume", expected=409)
+                await send(client, path + "/approval", {"decision": "approve", "revision": 1})
+                await send(client, path + "/resume")
+                completed = await wait_for(client, path, "completed", timeout=42)
+                assert isinstance(completed["rewrite_result"]["choices"], list)
+                adoption = await client.post(base + "/rewrite/" + workflow["id"])
+                if adoption.status_code == 409:
+                    assert "did not suggest a change" in adoption.json()["detail"]
+                else:
+                    assert adoption.is_success
+                    draft = adoption.json()
+                    assert draft["origin"] == "local_model" and draft["status"] == "pending"
+                assert not any(change["unsupported"] for change in draft["changes"])
+                await review(client, draft)
+                render = (await send(client, base + "/render", {"expected_version": draft["version"]}))["render"]
+                assert render["pages"] == 1 and render["checks"]["page_limit_met"]
+                assert render["checks"]["text_extractable"] and not render["checks"]["missing_text_slots"]
+                await send(client, base + "/render/approve", {"expected_version": draft["version"], "render_id": render["id"]})
+                pdf = await client.get(f"/api/tailoring/approved-documents/"
+                                       f"{job['id']}/{draft['id']}/{draft['version']}/{render['id']}")
+                assert pdf.is_success and pdf.headers["cache-control"] == "no-store"
+                text = pdf_text(pdf.content)
+                assert keyword in text and "Synthetic Candidate" in text and "200%" not in text
+                assert "Original project" not in text and "Original summary" not in text
+                assert ("Validated Python workloads" in text if keyword == "Python"
+                        else "Docker builds for integration tests" in text or "Docker image checks" in text)
+                print(f"{keyword}: structured completion; adopted={adoption.is_success}; pages={render['pages']}")
+                texts.append(text)
+            assert texts[0] != texts[1]
+            assert templates.get(template_id).snapshot == original
+
+    asyncio.run(exercise())
 
 
 def test_local_model_requires_exact_approval_and_applies_validated_choices(tmp_path):
@@ -261,7 +333,7 @@ def test_local_model_requires_exact_approval_and_applies_validated_choices(tmp_p
             assert applied["version"] == 3 and applied["origin"] == "local_model" and applied["status"] == "pending"
             assert not any(item["unsupported"] for item in applied["changes"])
             await send(client, base + "/rewrite/" + fresh["id"], expected=409)
-            model.reply = '{"choices":[{"slot":11,"option":2}]}'
+            model.reply = '{"slot_11":2}'
             invalid = await start(3)
             path = "/api/workflows/" + invalid["id"]
             await wait_for(client, path, "awaiting_approval")

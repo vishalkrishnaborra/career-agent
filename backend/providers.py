@@ -190,7 +190,7 @@ class OllamaProvider:
         self.validate_model(model)
         result = await self._call("POST", "/api/chat", timeout, {
             "model": model, "messages": [{"role": "user", "content": prompt}],
-            "stream": False, "format": schema, "options": {"num_predict": 1024},
+            "stream": False, "think": False, "format": schema, "options": {"num_predict": 1024, "temperature": 0},
         })
         message = result.get("message")
         content = message.get("content") if isinstance(message, dict) else None

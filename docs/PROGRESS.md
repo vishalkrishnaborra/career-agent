@@ -56,6 +56,7 @@
 | M9.5 — Background execution and synchronization | Cloud discovery, adaptive scheduling and incremental synchronization implemented |
 | M9.6 — Hybrid deployment validation and recovery | Local rehearsal complete. Hosted activation awaits owner approval |
 | M10.1 — Automatic local worker execution | Supported browser and inference dispatch validated locally |
+| M10.2 — Real AI integration and resume tailoring | Gemini, Ollama and evidence-backed PDF preparation validated |
 
 ## M0.5 verified results
 
@@ -456,3 +457,11 @@ This file records milestone status only; it does not define requirements for pen
 - The ten-job controlled HTTPS test stopped job five at CAPTCHA, submitted the other nine fixtures exactly once, and kept an unrelated local preview open. The Ollama test verified one approved request through the existing router using a synthetic provider response.
 - The backend regression suite passed 264 tests with real LaTeX enabled. Eight Worker and service-worker checks, both frontend builds, TypeScript, local Wrangler migrations and bundling, `npm audit`, and `pip check` passed.
 - Reviewed local-only authorization, payload and document checks, lease fencing, cancellation and uncertain-action handling. Unsupported workflows still require assisted handling. Hosted execution and live Ollama generation remain unverified.
+
+## M10.2 real AI integration and resume tailoring
+
+- Verified `f06ed7f`. The configured Gemini model returned the expected structured sum of 48 from one non-sensitive request through the approved router. The route used the saved free-tier confirmation, no grounding tools, and reported no cost alert. [Gemini model pricing](https://aistudio.google.com/docs/pricing#gemini-3.5-flash-lite)
+- Installed Ollama 0.40.21 from a checksum-verified upstream release in Debian WSL and verified `qwen3:4b` on the RTX 4050 with a 4096-token context. FRIDAY now gives local generation a bounded timeout and sends one optional, schema-constrained choice per resume slot. Candidate wording remains evidence-backed and preserves matching keywords.
+- Two real Ollama tailoring reviews, for synthetic Python analyst and Docker build-engineering roles, produced usable wording edits and distinct, text-extractable, approved one-page PDFs. Both retained the locked template and fixed name. A separate test used real Ollama as fallback after a simulated free-route quota failure. Gemini quota stops and cloud isolation were exercised in controlled regression tests.
+- Conversation tests covered actual supervisor tool execution, clarification without dispatch, and recovery from a simulated busy supervisor. The first CUDA load exceeded the request deadline during initial validation. Warm the local model before trying again with a fresh approval. Personal resumes and profile data were outside the validation scope.
+- The backend regression passed 265 tests with real LaTeX enabled. Its two opt-in tests passed separately with real Ollama. Eight Worker and PWA checks, TypeScript, the frontend production build, `npm audit`, and `pip check` passed.

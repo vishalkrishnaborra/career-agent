@@ -20,14 +20,14 @@ from backend.job_matching import JobMatching, SemanticPairs
 from backend.job_models import JobError, OpportunityRunResult, SourceOutcome
 from backend.jobs import JobDiscovery
 from backend.job_workspace import JobWorkspace
-from backend.resume_tailoring import RewriteResult, TailoringStore
+from backend.resume_tailoring import TailoringStore
 from backend.resume_preparation import Preparation, PreparationProgress
 from backend.applications import ApplicationBatchResult, ApplicationBatchTarget, Applications
 from backend.vault import VaultError
 from backend.application_analytics import AnalyticsQuery
 from backend.career_guidance import GuidanceQuery
 from backend.resume_templates import TemplateError
-from backend.routing import ModelRouter, RoutePermit, RoutingPaused
+from backend.routing import LOCAL_MODEL_ROUTE_TIMEOUT, ModelRouter, RoutePermit, RoutingPaused
 from backend.specialist_tools import ToolRegistry
 from backend.specialists import delegate, planned_tools, select_specialists, summarize
 from backend.memory import Scope as MemoryScope
@@ -45,6 +45,7 @@ from backend.workflow_store import (
 )
 
 _EXECUTION_SECONDS = 10
+_LOCAL_MODEL_SECONDS = LOCAL_MODEL_ROUTE_TIMEOUT + 5
 _ATTEMPT_SECONDS = 2
 _DISCOVERY_SECONDS = 115
 _PREPARATION_SECONDS = 340
@@ -341,7 +342,7 @@ class WorkflowEngine:
             if semantic or rewrite:
                 inputs = reviewed_input()
                 prompt = inputs.prompt()
-                output = RewriteResult if rewrite else SemanticPairs
+                output = inputs.response_model() if rewrite else SemanticPairs
             else:
                 prompt = f"Compute the {state.objective} of {state.context}. Return the numeric value."
                 output = _Result
@@ -357,17 +358,19 @@ class WorkflowEngine:
             if error.retry_at is not None:
                 state.retry_after = datetime.fromtimestamp(error.retry_at, UTC)
             return self._checkpoint(state, owner, abandon_dispatch=True)
-        except ProviderError:
-            state.add_issue("provider_error")
+        except ProviderError as error:
+            invalid_response = error.code == "invalid_response"
+            state.add_issue("invalid_result" if invalid_response else "provider_error")
             self._finish(state, "failed")
-            return self._checkpoint(state, owner, abandon_dispatch=True)
+            return self._checkpoint(state, owner, model_finished=invalid_response, abandon_dispatch=not invalid_response)
         if semantic or rewrite:
-            if not isinstance(result, output) or not inputs.accepts(result):
+            selected = inputs.selection(result) if rewrite else result
+            if not isinstance(result, output) or not inputs.accepts(selected):
                 state.add_issue("invalid_result")
                 self._finish(state, "failed")
                 return self._checkpoint(state, owner, model_finished=True)
             if rewrite:
-                state.rewrite_result = result
+                state.rewrite_result = selected
             else:
                 state.semantic_result = result
         else:
@@ -668,7 +671,8 @@ class WorkflowEngine:
         return completed
 
     def start(self, workflow: WorkflowStart | str) -> WorkflowState:
-        state, owner = self.store.claim(workflow, _EXECUTION_SECONDS + 2, discovery_lease_seconds=_DISCOVERY_SECONDS + 2)
+        state, owner = self.store.claim(workflow, _EXECUTION_SECONDS + 2, discovery_lease_seconds=_DISCOVERY_SECONDS + 2,
+                                        local_model_lease_seconds=_LOCAL_MODEL_SECONDS + 2)
         if owner is None:
             return state
         task = asyncio.create_task(self._run(state, owner))
@@ -709,7 +713,8 @@ class WorkflowEngine:
         try:
             with tracing_context(enabled=False):
                 deadline = (_PREPARATION_SECONDS if state.preparation is not None or state.application_batch else
-                            _DISCOVERY_SECONDS if state.discovery is not None else _EXECUTION_SECONDS)
+                            _DISCOVERY_SECONDS if state.discovery is not None else
+                            _LOCAL_MODEL_SECONDS if state.model_provider == "ollama" else _EXECUTION_SECONDS)
                 async with asyncio.timeout(deadline):
                     await self._graph.ainvoke(
                         {"workflow": state.model_dump(mode="json")},

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import time
 from pathlib import Path
 
@@ -231,6 +232,26 @@ def test_task_fallback_billing_privacy_cache_and_usage(tmp_path):
     assert ledger["groq"].checks == 1 and ledger["groq"].requests == 0
     database = router.credentials.path.read_bytes()
     assert b"public sample" not in database and b"private sample" not in database and b"synthetic-key-for-" not in database
+
+
+@pytest.mark.skipif(not os.getenv("FRIDAY_TEST_OLLAMA"), reason="requires an installed loopback Ollama model")
+def test_real_ollama_fallback_after_simulated_free_quota(tmp_path):
+    local = OllamaProvider()
+    limited = MockProvider("openrouter", replies=[ProviderError("quota_exhausted")])
+    router = configure(tmp_path, local, limited)
+    router.credentials.save(local, os.environ["FRIDAY_TEST_OLLAMA"], 30, None)
+    router.store.save_preferences(RoutingPreferences(planning=["openrouter", "ollama"], cache_seconds=0, retries=0))
+
+    async def exercise():
+        prompt = 'Return this test object exactly: {"value":42}'
+        auth = frozenset({"openrouter"})
+        assert (await router.generate(prompt, Result, privacy="public", allowed_cloud=auth)).value == 42
+        assert (await router.generate(prompt, Result, privacy="public", allowed_cloud=auth)).value == 42
+        assert limited.prompts == [prompt]
+        local_row = next(item for item in router.store.usage(router.providers) if item.provider == "ollama")
+        assert local_row.responses == 2
+
+    asyncio.run(exercise())
 
 
 @pytest.mark.parametrize("code", ["rate_limited", "quota_exhausted"])

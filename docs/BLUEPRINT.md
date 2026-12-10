@@ -81,6 +81,7 @@ Testing and security are part of every milestone, not deferred to the end.
 | M9 | Hybrid deployment and local worker |
 | M10 | Evaluation and security hardening |
 | M10.1 | Automatic local worker execution |
+| M10.2 | Real AI integration and evidence-backed resume tailoring |
 | M11 | Advanced agentic capabilities where justified |
 | M11.5 | Premium UI/UX redesign, pending approval of visual mockups |
 | M12 | Benchmarks, documentation, and final demonstration |
@@ -253,6 +254,10 @@ Rehearse independent scheduling, local reconnection, private document preparatio
 ### M10.1 automatic local worker execution
 
 Dispatch supported, locally approved application batch items and Ollama semantic reviews through existing services. Keep the queue and coarse status in the cloud and all execution inputs, approvals and results on the owner host. Bound resource use, preserve open sessions when work can continue independently, and surface CAPTCHA and other intervention reasons. Require assisted handling for unsupported sites and leave uncertain actions available for reconciliation.
+
+### M10.2 real AI integration and resume tailoring
+
+Validate Gemini with public synthetic input under a saved free-tier confirmation. Validate real structured local inference and quota handling without exposing private data. Resume wording review uses bounded options drawn from confirmed evidence and preserves job relevance, the locked template and exact-document approval. Verify conversation tool execution and recovery alongside the model checks.
 
 ## Operational limitations
 

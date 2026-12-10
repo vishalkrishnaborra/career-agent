@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 import unicodedata
@@ -9,10 +10,10 @@ from datetime import UTC, datetime
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
-from typing import Literal, get_args
+from typing import Annotated, Literal, get_args
 from uuid import UUID, uuid4
 
-from pydantic import Field, ValidationError
+from pydantic import Field, ValidationError, create_model
 from pypdf import PdfReader
 
 from backend.config import CONFIG_DIR, PROJECT_ROOT
@@ -156,9 +157,28 @@ class RewriteInput(TemplateModel):
     slots: list[str]
     wording: list[list[str]]
     keywords: list[str]
+    current: list[str]
 
     def prompt(self) -> str:
-        return f"{_PROMPT}\nData:\n{self.model_dump_json()}"
+        data = {
+            "keywords": self.keywords,
+            **{f"slot_{index}": {"section": slot, "current": self.current[index], "options": self.wording[index]}
+               for index, slot in enumerate(self.slots)},
+        }
+        return f"{_PROMPT}\nData:\n{json.dumps(data, ensure_ascii=False, separators=(',', ':'))}"
+
+    def response_model(self) -> type[TemplateModel]:
+        return create_model("ResumeWordingSelection", __base__=TemplateModel, **{
+            f"slot_{index}": (Annotated[int, Field(strict=True, ge=0, lt=len(options))] | None, None)
+            for index, options in enumerate(self.wording)
+        })
+
+    def selection(self, response: TemplateModel) -> RewriteResult:
+        return RewriteResult(choices=[
+            RewriteChoice(slot=index, option=option)
+            for index in range(len(self.slots))
+            if (option := getattr(response, f"slot_{index}")) is not None
+        ])
 
     def digest(self) -> str:
         return sha256(self.prompt().encode()).hexdigest()
@@ -1098,12 +1118,20 @@ class TailoringStore:
 
     @staticmethod
     def _rewrite(content: DraftContent) -> RewriteInput:
-        choices = [(key, [item.text for item in items if len(item.text) <= 300]) for key, items in content.choices.items()]
+        def relevant(value):
+            return sum(_phrase(word, value.casefold()) for word in content.keywords)
+
+        choices = [
+            (key, [item.text for item in items if len(item.text) <= 300
+                   and relevant(item.text) >= relevant(content.values[key])])
+            for key, items in content.choices.items()
+        ]
         chosen = [(key, wording) for key, wording in choices if len(wording) > 1][:8]
         if not chosen:
             raise TemplateError(409, "Generate a draft with multiple supported wording options first.")
         confirmed = " ".join(text for _, wording in chosen for text in wording).casefold()
         return RewriteInput(slots=[key for key, _ in chosen], wording=[wording for _, wording in chosen],
+                            current=[content.values[key] for key, _ in chosen],
                             keywords=[word for word in content.keywords if _phrase(word, confirmed)][:12])
 
     def rewrite_input(self, scope: DraftScope) -> RewriteInput:
