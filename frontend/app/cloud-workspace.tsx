@@ -5,15 +5,25 @@ import { apiFetch } from "./session";
 
 type Snapshot = {
   jobs: { seq: number; title: string; location: string; url: string; score: number }[];
-  status: { name: string; status: string; count: number | null }[];
+  status: { name: string; status: string; count: number | null; checked: number | null; due: number }[];
   tasks: { id: string; title: string; state: string; capability: string }[];
   worker_seen: number | null;
+  sync: { status: string; checked: number } | null;
 };
 const button = "retry-button rounded-lg border px-4 py-2";
 const labels: Record<string, string> = {
   queued: "Waiting for local worker", leased: "Import claimed", completed: "Imported locally",
   released: "Needs local review", expired: "Expired", cancelled: "Cancelled", ok: "Updated", upstream_limited: "Upstream quota or access limit",
   authorization_required: "Authorization required", not_configured: "Not configured",
+  partial: "Partial feed. Previous listings retained",
+  upstream_unavailable: "Source unavailable. Will retry",
+  response_too_large: "Feed exceeds the cloud size limit",
+  invalid_feed: "Source returned an invalid feed",
+  unavailable: "Unavailable. Will retry",
+};
+const sources: Record<string, string> = {
+  discovery: "Greenhouse", "discovery:lever": "Lever", "discovery:ashby": "Ashby",
+  recruitment: "Recruitment monitoring",
 };
 
 export default function CloudWorkspace() {
@@ -62,6 +72,12 @@ export default function CloudWorkspace() {
       snapshot?.worker_seen && Date.now() - snapshot.worker_seen < 300000 ? "Local worker contacted recently"
         : "Local worker has no recent contact"}</p>
     {snapshot?.worker_seen && <p className="supporting-text">Last contact {new Date(snapshot.worker_seen).toLocaleString()}</p>}
+    {snapshot && <p className="supporting-text">
+      {!snapshot.sync ? "No synchronization reported. Check the local worker and its workspace permissions."
+        : `${snapshot.sync.status === "ok" ? "Cloud changes applied locally"
+          : snapshot.sync.status === "backlog" ? "Applying queued cloud changes"
+          : "Synchronization failed. Check the local worker connection and cloud configuration."} · ${new Date(snapshot.sync.checked).toLocaleString()}`}
+    </p>}
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     <section id="cloud-jobs" className="info-panel space-y-3 rounded-xl border p-5">
@@ -95,8 +111,10 @@ export default function CloudWorkspace() {
       <h2 className="text-xl font-semibold">Background notifications</h2>
       {!snapshot?.status.length && <p>No scheduled results yet.</p>}
       <ul>{snapshot?.status.map((item) => <li key={item.name}>
-        {item.name === "recruitment" ? "Recruitment monitoring" : "Public discovery"} · {labels[item.status] ?? item.status}
+        {sources[item.name] ?? item.name} · {labels[item.status] ?? item.status}
         {item.count !== null && (item.name === "recruitment" ? ` · ${item.count === 21 ? "21+" : item.count} recent subject matches` : ` · ${item.count} listings`)}
+        {item.checked && ` · Checked ${new Date(item.checked).toLocaleString()}`}
+        {item.due > 0 && ` · Next eligible ${new Date(item.due).toLocaleString()}`}
       </li>)}</ul>
     </section>
     <section id="cloud-tasks" className="info-panel space-y-2 rounded-xl border p-5">

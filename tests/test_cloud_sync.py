@@ -3,12 +3,60 @@ import time
 import httpx
 import pytest
 
-from backend.cloud_sync import import_task, sync_catalogue
+from backend.cloud_sync import import_task, sync_catalogue, sync_changes
+from backend.job_models import ManualJob
 from backend.jobs import JobStore
 
 ORIGIN = "https://friday.owner-test.workers.dev"
 LISTING = {"seq": 7, "board": "synthetic", "source_id": "42", "title": "Synthetic Analyst",
            "location": "Remote", "url": "https://job-boards.greenhouse.io/synthetic/jobs/42"}
+
+
+def test_sync_updates_atomically_preserving_local_records(tmp_path):
+    store = JobStore(tmp_path)
+    original = store.manual(ManualJob(title="Owner title", posting_url=LISTING["url"]))
+    public = {key: value for key, value in LISTING.items() if key != "url"}
+    task_id = "12345678-abcd-4321-9876-abcdefabcdef"
+    records = [
+        {"cursor": 3, "kind": "job", "payload": {**public, "active": 1}},
+        {"cursor": 4, "kind": "task", "payload": {
+            "id": task_id, "job_seq": 7, "capability": "import", "state": "completed", "expires": 1800000000000}},
+        {"cursor": 5, "kind": "notification", "payload": {
+            "name": "discovery", "status": "ok", "checked": 1, "due": 2, "count": 1}},
+    ]
+    seen, receipts = [], []
+
+    def remote(request):
+        if request.method == "POST":
+            receipts.append(request.content)
+            return httpx.Response(200, json={"accepted": True})
+        cursor = int(request.url.params["after"])
+        seen.append(cursor)
+        page = records if cursor == 0 else [
+            {"cursor": 9, "kind": "job", "payload": {**public, "active": 0}},
+            {"cursor": 10, "kind": "task", "payload": {"id": task_id, "deleted": 1}},
+        ]
+        if len(seen) == 2:
+            page[-1]["payload"]["private"] = "reject"
+        return httpx.Response(200, json={"cursor": page[-1]["cursor"], "changes": page})
+
+    with httpx.Client(base_url=ORIGIN, transport=httpx.MockTransport(remote)) as client:
+        assert not sync_changes(client, store, ORIGIN)
+        with pytest.raises(ValueError, match="Invalid cloud metadata"):
+            sync_changes(client, store, ORIGIN)
+        with store._connection() as db:
+            assert db.execute("SELECT active FROM job_observations WHERE source_id LIKE 'cloud:%'").fetchone()[0] == 1
+        assert not sync_changes(client, store, ORIGIN)
+    assert seen == [0, 5, 5]
+    assert b'"status":"retrying"' in receipts[1]
+    assert all(b"Owner title" not in receipt for receipt in receipts)
+    with store._connection() as db:
+        rows = db.execute("SELECT id,status,data FROM jobs").fetchall()
+        assert len(rows) == 1
+        assert rows[0]["id"] == str(original.id)
+        assert rows[0]["status"] == "unknown"
+        assert "Owner title" in rows[0]["data"]
+        assert db.execute("SELECT kind FROM cloud_sync_metadata").fetchone()[0] == "notification"
 
 
 def test_catalogue_cursor_is_durable_and_rejects_unexpected_fields(tmp_path):
@@ -60,11 +108,16 @@ def test_worker_recovers_connection_and_isolates_manual_handoffs(tmp_path, monke
     store = JobStore(tmp_path)
     task = {"id": "a" * 36, "lease": "b" * 36, "kind": "review_listing", "job_seq": 7, "listing": LISTING}
     capabilities = iter(["unsupported", "browser", "documents", "import"])
-    receipts, prepared, sleeps = [], [], []
+    receipts, prepared, sleeps, sync_requests = [], [], [], []
     disconnected = True
 
     def remote(request):
         nonlocal disconnected
+        if request.url.path == "/worker/v2/changes":
+            sync_requests.append(request.url.params["after"])
+            return httpx.Response(200, json={"changes": [], "cursor": 0})
+        if request.url.path == "/worker/v2/sync-status":
+            return httpx.Response(200, json={"accepted": True})
         if request.url.path.endswith("/claim"):
             if disconnected:
                 disconnected = False
@@ -83,9 +136,10 @@ def test_worker_recovers_connection_and_isolates_manual_handoffs(tmp_path, monke
     monkeypatch.setattr(cloud_sync.random, "uniform", lambda *_: 0)
     with httpx.Client(base_url=ORIGIN, transport=httpx.MockTransport(remote)) as client:
         with pytest.raises(KeyboardInterrupt):
-            cloud_sync.run_worker(client, store, 30, lambda *args: prepared.append(args))
+            cloud_sync.run_worker(client, store, 30, lambda *args: prepared.append(args), origin=ORIGIN)
     assert sleeps == [60, 120, 30, 30, 30]
     assert len(prepared) == 1
+    assert sync_requests == ["0", "0"]
     assert [b'"state":"released"' in payload for payload in receipts] == [True, True, False]
     with store._connection() as db:
         assert db.execute("SELECT count(*) FROM jobs").fetchone()[0] == 1

@@ -11,6 +11,7 @@ function setup() {
   const db = new DatabaseSync(":memory:");
   db.exec(schema);
   db.exec(readFileSync(new URL("./migrations/0002_local_worker.sql", import.meta.url), "utf8"));
+  db.exec(readFileSync(new URL("./migrations/0003_background_sync.sql", import.meta.url), "utf8"));
   const binding = {
     prepare(sql) {
       const statement = db.prepare(sql);
@@ -55,10 +56,10 @@ test("independent scheduled discovery and recruitment persist bounded results an
     calls.push(url);
     assert.equal(options.redirect, "error");
     if (url.startsWith("https://boards-api.greenhouse.io/")) {
-      return quota ? new Response(null, { status: 429 }) : Response.json({ jobs: [
+      return quota ? new Response(null, { status: 429, headers: { "Retry-After": "172800" } }) : Response.json({ jobs: [
         { id: 1, title: "<script>synthetic</script>", location: { name: "Remote" }, absolute_url: "https://untrusted.test/" },
         { id: 2, title: "Synthetic Analyst" },
-      ] });
+      ], meta: { total: 2 } });
     }
     if (url === "https://oauth2.googleapis.com/token") return Response.json({ access_token: "synthetic" });
     assert.match(url, /^https:\/\/gmail.googleapis.com\/gmail\/v1\/users\/me\/messages\?/);
@@ -77,6 +78,7 @@ test("independent scheduled discovery and recruitment persist bounded results an
   db.exec("UPDATE schedule SET due=0");
   await run();
   assert.equal(db.prepare("SELECT status FROM schedule WHERE name='discovery'").get().status, "upstream_limited");
+  assert.equal(db.prepare("SELECT due-checked AS delay FROM schedule WHERE name='discovery'").get().delay, 172800000);
   assert.equal(db.prepare("SELECT status FROM schedule WHERE name='recruitment'").get().status, "ok");
   await run();
   assert.equal(calls.length, 6);
@@ -87,9 +89,65 @@ test("independent scheduled discovery and recruitment persist bounded results an
   assert.doesNotMatch(JSON.stringify(body), /do-not-persist|untrusted\.test/);
 });
 
+test("provider snapshots sync updates and retire only after a complete feed", async (t) => {
+  const { db, env } = setup();
+  Object.assign(env, { CLOUD_SCHEDULER: "on", LEVER_BOARD: "sample", LEVER_REGION: "eu", ASHBY_BOARD: "sample" });
+  const id = "12345678-abcd-4321-9876-abcdefabcdef";
+  let revised = false;
+  let retire = false;
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    calls.push(url);
+    if (url.startsWith("https://api.eu.lever.co/")) {
+      return Response.json(retire ? [] : [{ id, text: revised ? "Revised" : "Lever role" }]);
+    }
+    assert.equal(url, "https://api.ashbyhq.com/posting-api/job-board/sample");
+    return Response.json({
+      apiVersion: retire ? "1" : "unknown",
+      jobs: revised ? [] : [{ isListed: true, title: "Ashby role", jobUrl: `https://jobs.ashbyhq.com/sample/${id}` }],
+    });
+  });
+  const run = () => new Promise((resolve, reject) => {
+    worker.scheduled({}, env, { waitUntil: (pending) => pending.then(resolve, reject) });
+  });
+  await run();
+  assert.equal(calls.length, 2);
+  const owner = await signIn(env);
+  assert.equal((await send(env, "/worker/v2/changes", { headers: owner })).status, 401);
+  const headers = { Authorization: "Bearer " + env.CLOUD_WORKER_TOKEN };
+  const read = async (cursor) => (await send(env, "/worker/v2/changes?after=" + cursor, { headers })).json();
+  const first = await read(0);
+  assert.equal((await send(env, "/worker/v2/changes?after=9000", { headers })).status, 409);
+  assert.equal(first.changes.filter((item) => item.kind === "job").length, 2);
+  assert.equal(first.changes.filter((item) => item.kind === "notification").length, 3);
+  const job = first.changes.find((item) => item.payload.board === "lever-eu:sample").payload;
+  assert.equal((await send(env, "/api/cloud/queue", { method: "POST", headers: { ...owner, Origin: origin },
+    body: JSON.stringify({ job_seq: job.seq }) })).status, 202);
+  revised = true;
+  db.exec("UPDATE schedule SET due=0");
+  await run();
+  const second = await read(first.cursor);
+  assert.equal(second.changes.find((item) => item.kind === "job").payload.title, "Revised");
+  assert.equal(second.changes.find((item) => item.kind === "task").payload.state, "queued");
+  assert.equal(db.prepare("SELECT active FROM jobs WHERE board='ashby:sample'").get().active, 1);
+  retire = true;
+  db.exec("UPDATE schedule SET due=0");
+  await run();
+  const third = await read(second.cursor);
+  assert.equal(third.changes.filter((item) => item.kind === "job" && item.payload.active === 0).length, 2);
+  assert.equal(third.changes.find((item) => item.kind === "task").payload.state, "expired");
+  assert.equal((await send(env, "/worker/v2/sync-status", { method: "POST", headers,
+    body: JSON.stringify({ cursor: third.cursor, status: "ok" }) })).status, 200);
+  assert.equal((await send(env, "/worker/v2/sync-status", { method: "POST", headers,
+    body: JSON.stringify({ cursor: first.cursor, status: "retrying" }) })).status, 409);
+  const dashboard = await (await send(env, "/api/cloud", { headers: owner })).json();
+  assert.deepEqual(dashboard.jobs, []);
+  assert.equal(dashboard.sync.status, "ok");
+});
+
 test("owner and worker scopes are separate, queue leases fence replays and expiry", async () => {
   const { db, env } = setup();
-  db.exec("INSERT INTO jobs VALUES(1,'synthetic','42','Analyst','Remote',0,0)");
+  db.exec("INSERT INTO jobs VALUES(1,'synthetic','42','Analyst','Remote',0,0,1)");
   assert.equal((await send(env, "/health")).status, 200);
   assert.equal((await send({ ...env, CLOUD_SESSION_KEY: "" }, "/health")).status, 503);
   assert.equal((await send(env, "/api/cloud/queue", { method: "POST", headers: { Origin: origin } })).status, 401);
@@ -141,7 +199,7 @@ test("registration is replay-safe and rotation and revocation fence worker acces
   assert.equal((await heart(env, key)).status, 200);
   assert.ok(db.prepare("SELECT checked FROM schedule WHERE name='worker'").get().checked);
   const owner = { ...await signIn(env), Origin: origin };
-  db.exec("INSERT INTO jobs VALUES(1,'synthetic','42','Analyst','Remote',0,0)");
+  db.exec("INSERT INTO jobs VALUES(1,'synthetic','42','Analyst','Remote',0,0,1)");
   assert.equal((await send(env, "/api/cloud/queue", {
     method: "POST", headers: owner, body: '{"job_seq":1,"capability":"shell"}',
   })).status, 400);

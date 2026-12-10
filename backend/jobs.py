@@ -363,7 +363,7 @@ class JobStore:
     def _rebuild(db, job_id: str, now: float) -> None:
         rows = db.execute("""
             SELECT * FROM job_observations WHERE job_id = ?
-            ORDER BY CASE WHEN active = 0 THEN 3 WHEN provider = 'manual' THEN 2
+            ORDER BY CASE WHEN active = 0 THEN 4 WHEN source_id LIKE 'cloud:%' THEN 3 WHEN provider = 'manual' THEN 2
                 WHEN provider IN ('github', 'career_rss') THEN 1 ELSE 0 END,
                 last_changed DESC, reference
         """, (job_id,)).fetchall()
@@ -371,14 +371,18 @@ class JobStore:
             return
         fields, field_sources, provenance = {}, {}, []
         ats = False
+        local_manual = False
+        local_ats = False
         deadlines, manual_deadlines = [], []
         for row in rows:
             details = JobData.model_validate_json(row["data"])
             deadline = details.deadline.timestamp() if details.deadline else None
             if row["provider"] in ("manual", "career_rss"):
                 manual_deadlines.append(deadline)
+                local_manual = local_manual or not row["source_id"].startswith("cloud:")
             else:
                 ats = True
+                local_ats = local_ats or not row["source_id"].startswith("cloud:")
                 if row["active"]:
                     deadlines.append(deadline)
             for key, value in details.model_dump(mode="json").items():
@@ -392,6 +396,8 @@ class JobStore:
                 application_url=details.application_url,
             ))
         base = ("open" if deadlines else "expired") if ats else "unknown"
+        if not deadlines and local_manual and not local_ats:
+            base = "unknown"
         dates = deadlines if ats else manual_deadlines
         expires = max(dates) if dates and None not in dates else None
         view = JobView(

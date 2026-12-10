@@ -70,7 +70,7 @@ async function decode(request) {
 
 async function list(env, cursor) {
   const { results } = await env.DB.prepare(`SELECT seq,board,source_id,title,location FROM jobs
-    WHERE seq>? ORDER BY seq LIMIT 50`).bind(cursor).all();
+    WHERE seq>? AND active=1 AND instr(board,':')=0 ORDER BY seq LIMIT 50`).bind(cursor).all();
   const jobs = results.map((row) => ({ ...row, url: listingUrl(row.board, row.source_id) }));
   return { jobs, cursor: jobs.at(-1)?.seq ?? cursor };
 }
@@ -78,18 +78,19 @@ async function list(env, cursor) {
 async function dashboard(env, url) {
   const term = (url.searchParams.get("q") ?? "").trim().toLowerCase().slice(0, 64);
   const terms = term.split(/\s+/).filter(Boolean).slice(0, 6);
-  const { results: status } = await env.DB.prepare("SELECT name,status,checked,count FROM schedule ORDER BY name").all();
+  const { results: status } = await env.DB.prepare("SELECT name,status,checked,count,due FROM schedule ORDER BY name").all();
   const { results: pending } = await env.DB.prepare(`SELECT CASE WHEN tasks.cancelled THEN 'cancelled' ELSE tasks.state END AS state,
     tasks.id, tasks.capability, jobs.title FROM tasks
     JOIN jobs ON jobs.seq=tasks.job_seq WHERE expires>? ORDER BY created DESC LIMIT 20`).bind(Date.now()).all();
   const { results: recent } = await env.DB.prepare(`SELECT seq,board,source_id,title,location FROM jobs
-    WHERE last_seen>? ORDER BY last_seen DESC,seq DESC LIMIT 100`).bind(Date.now() - 7 * 86_400_000).all();
+    WHERE active=1 AND last_seen>? ORDER BY last_seen DESC,seq DESC LIMIT 100`).bind(Date.now() - 7 * 86_400_000).all();
   const jobs = recent.map((job) => ({
     ...job, score: terms.filter((word) => job.title.toLowerCase().includes(word)).length,
   })).sort((a, b) => b.score - a.score).slice(0, 20);
   const heartbeat = status.find((item) => item.name === "worker");
   return json({ jobs: jobs.map((job) => ({ ...job, url: listingUrl(job.board, job.source_id) })),
-    status: status.filter((item) => item.name !== "worker"), tasks: pending,
+    status: status.filter((item) => !["worker", "sync"].includes(item.name)), tasks: pending,
+    sync: status.find((item) => item.name === "sync") ?? null,
     worker_seen: heartbeat?.checked ?? null });
 }
 
@@ -124,6 +125,30 @@ async function workerRequest(request, env, url) {
       ON CONFLICT(name) DO UPDATE SET checked=excluded.checked WHERE schedule.checked<?`).bind(now, workerDigest, now - 60000).run();
   }
   if (request.method === "POST" && url.pathname === "/worker/v1/heartbeat") return json({ accepted: true });
+  if (request.method === "GET" && url.pathname === "/worker/v2/changes") {
+    const cursor = Number(url.searchParams.get("after") ?? "0");
+    if (!Number.isSafeInteger(cursor) || cursor < 0) return json({ error: "Invalid cursor" }, 400);
+    const latest = await env.DB.prepare("SELECT MAX(cursor) AS cursor FROM sync_changes").first();
+    if (cursor > (latest.cursor ?? 0)) return json({ error: "Review cursor after cloud restore" }, 409);
+    const { results } = await env.DB.prepare(`SELECT cursor,kind,payload FROM sync_changes
+      WHERE cursor>? ORDER BY cursor LIMIT 40`).bind(cursor).all();
+    return json({ changes: results.map((row) => ({ ...row, payload: JSON.parse(row.payload) })),
+      cursor: results.at(-1)?.cursor ?? cursor });
+  }
+  if (request.method === "POST" && url.pathname === "/worker/v2/sync-status") {
+    const { cursor, status } = JSON.parse(await decode(request)) ?? {};
+    if (!Number.isSafeInteger(cursor) || cursor < 0 || !["ok", "backlog", "retrying"].includes(status))
+      return json({ error: "Invalid synchronization status" }, 400);
+    const row = await env.DB.prepare(`INSERT INTO schedule(name,status,checked,count)
+      SELECT 'sync',?,?,CASE WHEN ?='retrying' THEN 0 ELSE ? END
+      WHERE (SELECT CASE WHEN revoked=1 THEN '' ELSE digest END
+      FROM worker_registration WHERE singleton=1) IS ?
+      AND (?='retrying' OR ?<=COALESCE((SELECT MAX(cursor) FROM sync_changes),0))
+      ON CONFLICT(name) DO UPDATE SET status=excluded.status,checked=excluded.checked,
+        count=MAX(schedule.count,excluded.count) WHERE ? >= schedule.count
+      RETURNING name`).bind(status, now, status, cursor, workerDigest, status, cursor, cursor).first();
+    return row ? json({ accepted: true }) : json({ error: "Stale synchronization status" }, 409);
+  }
   if (request.method === "GET" && url.pathname === "/worker/v1/jobs") {
     const cursor = Number(url.searchParams.get("after") ?? "0");
     if (!Number.isSafeInteger(cursor) || cursor < 0) return json({ error: "Invalid cursor" }, 400);
@@ -132,7 +157,8 @@ async function workerRequest(request, env, url) {
   if (request.method === "POST" && url.pathname === "/worker/v1/claim") {
     const lease = crypto.randomUUID();
     const task = await env.DB.prepare(`UPDATE tasks SET state='leased',lease=?,lease_until=?
-      WHERE id=(SELECT id FROM tasks WHERE expires>? AND (state='queued' OR (state='leased' AND lease_until<=?))
+      WHERE id=(SELECT id FROM tasks WHERE expires>? AND EXISTS(SELECT 1 FROM jobs WHERE seq=job_seq AND active=1)
+        AND (state='queued' OR (state='leased' AND lease_until<=?))
         ORDER BY created,id LIMIT 1)
         AND (SELECT CASE WHEN revoked=1 THEN '' ELSE digest END FROM worker_registration WHERE singleton=1) IS ?
         RETURNING id,job_seq,kind,capability,lease,lease_until`)
@@ -190,6 +216,7 @@ async function handle(request, env) {
       env.DB.prepare(`INSERT INTO worker_registration(singleton,digest,enrollment,revoked) VALUES(1,'',?,1)
         ON CONFLICT(singleton) DO UPDATE SET revoked=1`).bind(await csrfFor(env.CLOUD_WORKER_TOKEN)),
       env.DB.prepare("DELETE FROM schedule WHERE name='worker'"),
+      env.DB.prepare("DELETE FROM schedule WHERE name='sync'"),
     ]);
     return json({ revoked: true });
   }
@@ -211,7 +238,7 @@ async function handle(request, env) {
         (SELECT id FROM tasks WHERE expires<=? ORDER BY created LIMIT 100)`).bind(now - 86_400_000),
       env.DB.prepare("UPDATE tasks SET state='expired' WHERE expires<=? AND state IN ('queued','leased')").bind(now),
       env.DB.prepare(`INSERT OR IGNORE INTO tasks(id,job_seq,kind,created,expires,state,capability)
-        SELECT ?,seq,'review_listing',?,?,'queued',? FROM jobs WHERE seq=? AND
+        SELECT ?,seq,'review_listing',?,?,'queued',? FROM jobs WHERE seq=? AND active=1 AND
         (SELECT COUNT(*) FROM tasks WHERE state IN ('queued','leased'))<100`)
         .bind(crypto.randomUUID(), now, now + 7 * 86_400_000, capability, seq),
     ]);

@@ -194,3 +194,22 @@ def test_scheduler_protected_discovery_and_persistent_alerts(tmp_path):
             assert not scheduler.view()["alerts"]
             assert (await http.put(endpoint, json={"revision": 0, **settings.model_dump()})).status_code == 409
     asyncio.run(example())
+
+
+def test_scheduled_discovery_skips_only_cloud_owned_boards(tmp_path, monkeypatch):
+    monkeypatch.setenv("FRIDAY_CLOUD_MANAGED_BOARDS", "greenhouse:remote-board")
+    app = seed(tmp_path)
+    discovery = app.state.job_discovery
+    for board in ("remote-board", "local-board"):
+        discovery.store.add_source(SourceInput(provider="greenhouse", board=board, company="Synthetic Employer",
+                                               permission_confirmed=True))
+    calls = []
+
+    def fetch(request):
+        calls.append(request.url.path)
+        return httpx.Response(200, json={"jobs": [], "meta": {"total": 0}})
+
+    discovery.transport = httpx.MockTransport(fetch)
+    scheduler = app.state.scheduler
+    asyncio.run(scheduler.handlers["discovery"](lambda: None, scheduler))
+    assert calls == ["/v1/boards/local-board/jobs"]

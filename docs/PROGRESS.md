@@ -53,6 +53,7 @@
 | M9.2 — Independent cloud backend and secure storage | Implemented with local Workers and D1 validation |
 | M9.3 — Frontend deployment and remote accessibility | Implemented with a shared static frontend and Wrangler validation |
 | M9.4 — Local worker and secure cloud communication | Outbound worker and local review handoffs implemented |
+| M9.5 — Background execution and synchronization | Cloud discovery, adaptive scheduling and incremental synchronization implemented |
 
 ## M0.5 verified results
 
@@ -432,3 +433,10 @@ This file records milestone status only; it does not define requirements for pen
 - Verified `d502c93`. Added single-worker registration, secret rotation, revocation, heartbeat polling, reconnect backoff, and fenced task receipts. The cloud dashboard shows contact and handoff state and can cancel queued work.
 - Local imports are bounded and deduplicated. Document requests can stage the existing supervisor workflow under the original approval rules. Browser and inference requests require local selection and review. The cloud receives only public listing references and coarse handoff status.
 - The 258-test backend regression suite passed with real LaTeX enabled. Three focused worker-import tests, three Worker tests, PWA checks, TypeScript, the cloud build, dependency checks, and local Wrangler D1 migrations passed. Live enrollment and hosted testing remain deferred.
+
+## M9.5 background execution and synchronization
+
+- Verified `faa4c40`. Added bounded Greenhouse, Lever and Ashby discovery with durable independent schedules, adaptive intervals and upstream retry handling. Configured cloud-owned boards are skipped by local background discovery.
+- The worker resumes task polling and synchronizes public listing changes, task state and aggregate notifications from its saved cursor. Local observations take precedence. A complete source snapshot can retire its cloud observations. The cloud dashboard shows worker contact, sync status and source timestamps.
+- The deployment runbook describes local fallback, source opt-in, feed limits and cursor recovery. Live hosting, external authorization and production quota measurements remain deferred.
+- The backend regression run passed 260 tests with real LaTeX enabled. The final focused scheduler and sync run passed 10 tests, and six Worker and service-worker checks passed. Both frontend builds, TypeScript, local Wrangler D1 migrations and bundling, `npm audit`, and `pip check` passed.

@@ -1,6 +1,7 @@
 """Existing local and read-only operations available to the scheduler."""
 
 import asyncio
+import os
 from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
@@ -47,12 +48,18 @@ def next_discovery(at, interval, postings):
 
 def handlers(discovery, workspace, gmail, interviews, outreach, preparation):
     jobs = workspace.jobs
+    cloud_boards = set(os.environ.get("FRIDAY_CLOUD_MANAGED_BOARDS", "").lower().split(","))
+    cloud_boards = {board.strip() for board in cloud_boards if board.strip()}
+
+    def cloud_managed(source):
+        region = "-eu" if source.provider == "lever" and source.region == "eu" else ""
+        return f"{source.provider}{region}:{source.board.lower()}" in cloud_boards
 
     async def discover(guard, scheduler):
         at = scheduler.now()
         settings = scheduler.settings()
         interval = settings.tasks["discovery"].minutes * 60
-        sources = [source for source in jobs.sources() if source.enabled]
+        sources = [source for source in jobs.sources() if source.enabled and not cloud_managed(source)]
         with scheduler._db() as db:
             prior = dict(db.execute("SELECT source,due FROM source_runs"))
         schedule = {source.id: max(prior.get(source.id, 0), source.next_allowed.timestamp() if source.next_allowed else 0)
@@ -80,7 +87,7 @@ def handlers(discovery, workspace, gmail, interviews, outreach, preparation):
             with scheduler._db(write=True) as db:
                 db.execute("INSERT OR REPLACE INTO source_runs VALUES (?,?)", (source.id, schedule[source.id]))
         guard()
-        if pending:
+        if pending or cloud_boards:
             criteria = jobs.opportunity_preferences().model_copy(update={"sort": "fit"})
             page = await asyncio.to_thread(workspace.search, criteria, 25, 0, private=False)
             guard()

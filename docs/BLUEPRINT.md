@@ -231,6 +231,10 @@ The roadmap gives direction only; milestone-specific instructions and architect 
 - Authenticate an enrolled owner worker separately from dashboard sessions. Bound polling and claim one task at a time. Fence receipts and credential changes with the active lease.
 - Import public listing handoffs and stage document preparation through the local supervisor. Require local scope review for browser, inference and consequential actions. Synchronize redacted metadata only.
 
+### M9.5 background synchronization
+
+Cloud discovery uses bounded public employer feeds and durable per-source schedules. A designated cloud-owned board is skipped by the local background scheduler, with manual local refresh and an explicit return to local scheduling available. Synchronization sends only public job observations, redacted task statuses and aggregate background notifications. Apply incremental changes atomically, preserve local job identifiers and prefer local evidence in conflicts. Retire cloud observations only when a complete feed confirms their absence. Keep private records, credentials, approvals and sensitive processing local.
+
 ## Operational limitations
 
 - BYOK does not remove provider quotas or availability limits.
