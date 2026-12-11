@@ -85,6 +85,7 @@ Testing and security are part of every milestone, not deferred to the end.
 | M10.3 | Application workflow and external tracking |
 | M10.4 | Security and privacy hardening |
 | M10.5 | Reliability, performance and recovery |
+| M10.6 | Personal deployment readiness and consolidated onboarding |
 | M11 | Advanced agentic capabilities where justified |
 | M11.5 | Premium UI/UX redesign, pending approval of visual mockups |
 | M12 | Benchmarks, documentation, and final demonstration |
@@ -273,6 +274,10 @@ Review session and worker access, external action approvals, encrypted storage, 
 ### M10.5 reliability, performance and recovery
 
 Warm local models within bounded resource limits. Separate readiness failures from model dispatch and keep uncertain external effects fenced across restarts. Keep routine status polling independent of workflow writes. Rehearse backup reconciliation before releasing the supervisor stop and report measured behavior and unresolved dependency risks.
+
+### M10.6 personal deployment readiness and consolidated onboarding
+
+Rehearse the authenticated Workers and D1 dashboard using synthetic state. Keep the private backend, vault, Google grants, inference and execution on the owner host. Consolidate account, integration and device approvals in the [deployment checklist](./DEPLOYMENT.md). Require a current dependency review before exposing the Python backend and explicit owner approval before activating hosted services or migrating private data.
 
 ## Operational limitations
 

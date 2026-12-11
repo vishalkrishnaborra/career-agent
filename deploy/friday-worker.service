@@ -1,0 +1,15 @@
+[Unit]
+Description=FRIDAY outbound cloud worker
+After=friday-backend.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Resume_Agent
+EnvironmentFile=%h/.config/friday/worker.env
+ExecStart=/usr/bin/env %h/.venv/bin/python -m backend.cloud_sync run
+Restart=on-failure
+RestartSec=30
+UMask=0077
+
+[Install]
+WantedBy=default.target

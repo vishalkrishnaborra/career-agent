@@ -1,7 +1,8 @@
 name = "friday-cloud"
 main = "worker.mjs"
 compatibility_date = "2025-12-10"
-workers_dev = true
+# Enable the hostname only in the owner-reviewed deployment configuration.
+workers_dev = false
 preview_urls = false
 
 [triggers]

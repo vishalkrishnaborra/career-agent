@@ -42,6 +42,22 @@ function send(env, path, options = {}) {
   return worker.fetch(new Request(origin + path, options), env);
 }
 
+test("deployment readiness rejects partial schema and hosted loopback settings", async () => {
+  const { db, env } = setup();
+  assert.equal((await send(env, "/health")).status, 200);
+  assert.equal((await send({ ...env, CLOUD_LOCAL: "1" }, "/health")).status, 503);
+  const local = "http://127.0.0.1:8787";
+  assert.equal((await worker.fetch(new Request(local + "/health"), {
+    ...env, CLOUD_ORIGIN: local, CLOUD_LOCAL: "1",
+  })).status, 200);
+  db.exec("DROP TABLE revoked_dashboard_sessions");
+  const response = await send(env, "/health");
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get("Cache-Control"), "no-store");
+  assert.deepEqual(await response.json(), { status: "unavailable" });
+  db.close();
+});
+
 async function signIn(env) {
   const response = await send(env, "/api/session", { method: "POST", headers: { Origin: origin },
     body: JSON.stringify({ code: env.CLOUD_OWNER_TOKEN }) });

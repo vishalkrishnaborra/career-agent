@@ -1,0 +1,6 @@
+# Store outside the repository with mode 0600. Use the existing backend data path.
+FRIDAY_DATA_DIR=/home/example/.local/share/friday
+FRIDAY_CLOUD_ORIGIN=https://friday.example.workers.dev
+FRIDAY_CLOUD_WORKER_TOKEN=
+# Optional local dispatch credential. Use the existing backend's token.
+FRIDAY_PROFILE_TOKEN=

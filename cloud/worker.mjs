@@ -19,7 +19,7 @@ const terminalReasons = new Set(["captcha", "manual_intervention", "failed", "un
 function configured(env, origin) {
   const keys = [env.CLOUD_OWNER_TOKEN, env.CLOUD_SESSION_KEY, env.CLOUD_WORKER_TOKEN];
   const local = /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d{1,5})?$/.test(origin) && env.CLOUD_LOCAL === "1";
-  const https = /^https:\/\/[a-z0-9][a-z0-9-]{0,62}\.[a-z0-9][a-z0-9-]{0,62}\.workers\.dev$/.test(origin);
+  const https = !env.CLOUD_LOCAL && /^https:\/\/[a-z0-9][a-z0-9-]{0,62}\.[a-z0-9][a-z0-9-]{0,62}\.workers\.dev$/.test(origin);
   return origin === env.CLOUD_ORIGIN && (https || local) && keys.every((key) => secretPattern.test(key ?? "")) &&
     new Set(keys).size === 3;
 }
@@ -201,7 +201,17 @@ async function handle(request, env) {
   const url = new URL(request.url);
   if (!configured(env, url.origin)) return json({ error: "Cloud configuration unavailable" }, 503);
   if (url.pathname === "/health" && request.method === "GET") {
-    await env.DB.prepare("SELECT name FROM schedule LIMIT 1").first();
+    try {
+      await env.DB.batch([
+        env.DB.prepare("SELECT quiet_runs FROM schedule LIMIT 1"),
+        env.DB.prepare("SELECT worker_reason FROM tasks LIMIT 1"),
+        env.DB.prepare("SELECT cursor FROM sync_changes LIMIT 1"),
+        env.DB.prepare("SELECT digest FROM revoked_dashboard_sessions LIMIT 1"),
+        env.DB.prepare("SELECT revoked FROM worker_registration LIMIT 1"),
+      ]);
+    } catch {
+      return json({ status: "unavailable" }, 503);
+    }
     return json({ status: "ready" });
   }
   if (url.pathname.startsWith("/worker/")) return workerRequest(request, env, url);

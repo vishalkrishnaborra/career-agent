@@ -60,6 +60,7 @@
 | M10.3 — Application workflow and external tracking | Local import and reconciliation validated with controlled fixtures |
 | M10.4 — Security and privacy hardening | Access, input and replay controls tightened. Upstream dependency risk remains |
 | M10.5 — Reliability, performance and recovery | Local warm-up, polling and restore fencing implemented |
+| M10.6 — Live deployment and consolidated onboarding | Local deployment rehearsal complete. Hosted activation awaits owner approval |
 
 ## M0.5 verified results
 
@@ -490,3 +491,11 @@ This file records milestone status only; it does not define requirements for pen
 - A real `qwen3:4b` cold load on the RTX 4050 took 7.15 seconds. Five subsequent structured calls had a 0.187-second median. Both live Ollama regression cases passed, including structured output and real one-page PDF tailoring. These are local measurements with synthetic inputs.
 - A restored backend can start with the existing supervisor stop locked on. Restart recovery and cooldown checks preserve uncertain outcomes and reject expired scheduler writes. Older backups still require reconciliation against actions taken after the snapshot. The unresolved `orjson` advisories remain a public-deployment blocker.
 - The full backend regression passed 273 tests with two opt-in live Ollama cases skipped and passed separately. Four focused Chromium reruns passed. Ten Worker and PWA checks, TypeScript, the production build, the frontend dependency audit and `pip check` passed.
+
+## M10.6 live deployment and consolidated onboarding
+
+- Verified `374873a`. The checked-in Wrangler config leaves the public hostname off, and the hosted Worker rejects the loopback-only setting. Readiness now checks the current D1 schema, including worker registration, synchronization and session revocation.
+- The [deployment checklist](./DEPLOYMENT.md) consolidates Cloudflare, existing local data, worker startup, Google grants, rollback and mobile verification. The rehearsal command builds the shared export and applies migrations to isolated local D1 state. An optional systemd user unit restarts the existing bridge after failures.
+- All five migrations applied in local Wrangler and the deployment dry run passed. Chrome verified the mobile layout, session refresh and revocation, standalone manifest, offline fallback and reconnect. Eleven Worker and PWA tests, both frontend builds, TypeScript, two opt-in live Ollama tests, the frontend dependency audit and `pip check` passed.
+- The full backend rerun with real LaTeX passed 273 tests with two opt-in Ollama cases validated separately. The initial run had one intermittent Chromium preview failure. The focused browser compatibility tests and the full rerun passed.
+- The OSV scan of 57 installed Python distributions found four outstanding advisories in `orjson 3.13.0`. The JavaScript deployment excludes the affected dependency. Public Python exposure remains blocked. Hosted activation, hosted cron and quota behavior, Google grants, real-device installation and any private migration await owner review.
