@@ -3,6 +3,7 @@ import os
 from uuid import uuid4
 
 import httpx
+import pytest
 
 from backend.execution import WorkflowError
 from backend.main import create_app
@@ -23,6 +24,142 @@ async def message(client, thread, text, **scope):
 
 def turn_path(thread, item):
     return f"{BASE}/{thread}/turns/{item['id']}"
+
+
+def test_goal_parallel_failure_fallback_and_clarification(tmp_path, monkeypatch):
+    from backend.specialist_tools import ToolExecution
+
+    async def exercise():
+        app, _, template = make_app(tmp_path)
+        engine = app.state.workflows
+        execute = engine._tools.execute
+        both = asyncio.Event()
+        started = set()
+
+        async def controlled(agent, name, arguments):
+            if name in {"professional_evidence", "job_catalogue"}:
+                started.add(name)
+                if len(started) == 2:
+                    both.set()
+                await asyncio.wait_for(both.wait(), 2)
+                if name == "job_catalogue":
+                    return ToolExecution(tool=name, status="failed")
+            return await execute(agent, name, arguments)
+
+        async with connect(app) as client:
+            job, _, _ = await seed(client, template)
+            thread = (await send(client, BASE))["id"]
+            missing = await message(client, thread, "Use local AI to review this job")
+            assert not missing["workflow_id"] and "Choose a job" in missing["note"]
+            unsafe = await message(client, thread, "Find jobs and submit an application")
+            assert not unsafe["workflow_id"]
+            monkeypatch.setattr(engine._tools, "execute", controlled)
+            item = await message(client, thread, "Find Analyst jobs and review my evidence; check recruitment")
+            view = await finish(client, turn_path(thread, item), item)
+            steps = {step["task"]: step for step in view["goal_steps"]}
+            assert steps["ranking"]["after"] == ["catalogue"]
+            progress = {step["task"]: step for step in view["goal_progress"]}
+            assert progress["catalogue"]["status"] == "failed"
+            assert progress["evidence"]["status"] == "completed"
+            assert progress["ranking"]["reason"] == "using_saved_catalogue"
+            assert view["discovery"]["total"] == 1
+            unavailable = await message(client, thread, "Use local AI to review this job", job_id=job["id"])
+            skipped = await finish(client, turn_path(thread, unavailable), unavailable)
+            assert next(step for step in skipped["goal_progress"] if step["task"] == "semantic")["status"] == "skipped"
+            assert skipped["semantic_suggestions"] is None
+        await engine.close()
+
+    asyncio.run(exercise())
+
+
+def test_goal_resumes_only_unfinished_read_after_restart(tmp_path, monkeypatch):
+    async def exercise():
+        app, templates, template = make_app(tmp_path)
+        engine = app.state.workflows
+        in_progress = asyncio.Event()
+
+        async def interruptible(agent, name, arguments):
+            if name == "document_inventory":
+                in_progress.set()
+                await asyncio.Event().wait()
+            return await execute(agent, name, arguments)
+
+        execute = engine._tools.execute
+        monkeypatch.setattr(engine._tools, "execute", interruptible)
+        async with connect(app) as client:
+            await seed(client, template)
+            thread = (await send(client, BASE))["id"]
+            turn = await message(client, thread, "Review my evidence and check my resumes")
+            path = turn_path(thread, turn)
+            run = "/api/workflows/" + turn["workflow_id"]
+            await wait(client, run, "awaiting_approval")
+            approval = (await send(client, path, method="GET"))["approval"]
+            await send(client, path, {"action": "approve", "revision": approval["revision"]})
+            await send(client, path, {"action": "resume"})
+            await asyncio.wait_for(in_progress.wait(), 3)
+            async with asyncio.timeout(3):
+                while True:
+                    view = await send(client, path, method="GET")
+                    if any(item["task"] == "evidence" and item["status"] == "completed" for item in view["goal_progress"]):
+                        break
+                    await asyncio.sleep(.02)
+        await engine.close()
+
+        from backend.profile import ProfileStore
+
+        reopened = create_app(profile_store=ProfileStore(tmp_path / "data"), template_store=templates,
+                              local_auth_token=TOKEN)
+        execute = reopened.state.workflows._tools.execute
+
+        async def resumed(agent, name, arguments):
+            assert name == "document_inventory"
+            return await execute(agent, name, arguments)
+
+        monkeypatch.setattr(reopened.state.workflows._tools, "execute", resumed)
+        async with connect(reopened) as client:
+            assert (await send(client, path, method="GET"))["status"] == "interrupted"
+            await send(client, path, {"action": "resume"})
+            await wait(client, run, "completed")
+            view = await send(client, path, method="GET")
+            assert all(step["status"] == "completed" for step in view["goal_progress"])
+            assert view["tool_calls"] == 3
+        await reopened.state.workflows.close()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.skipif(not os.getenv("FRIDAY_TEST_OLLAMA"), reason="requires the loopback Ollama model")
+def test_goal_routes_approved_review_to_real_ollama(tmp_path):
+    async def exercise():
+        app, _, template = make_app(tmp_path)
+        async with connect(app) as client:
+            job, career, _ = await seed(client, template)
+            await send(client, "/api/ai/settings?provider=ollama",
+                       {"model": os.environ["FRIDAY_TEST_OLLAMA"], "timeout_seconds": 30}, method="PUT")
+            await send(client, "/api/workflows/control", {"allow_model_generation": True}, method="PUT")
+            thread = (await send(client, BASE))["id"]
+            turn = await message(client, thread, "Evaluate this job and check my resumes; use local AI",
+                                 job_id=job["id"], career_id=career["id"])
+            path = turn_path(thread, turn)
+            run = "/api/workflows/" + turn["workflow_id"]
+            await wait(client, run, "awaiting_approval")
+            approval = (await send(client, path, method="GET"))["approval"]
+            assert approval["preview"]["provider"] == "ollama" and approval["preview"]["input_digest"]
+            assert approval["preview"]["goal"]["job_id"] == job["id"]
+            await send(client, path, {"action": "approve", "revision": approval["revision"]})
+            await send(client, path, {"action": "resume"})
+            async with asyncio.timeout(112):
+                while True:
+                    state = await send(client, path, method="GET")
+                    if state["status"] != "running":
+                        break
+                    await asyncio.sleep(.2)
+            assert state["status"] == "completed" and state["approval"]["status"] == "used", state
+            assert next(step for step in state["goal_progress"] if step["task"] == "semantic")["status"] == "completed"
+            assert state["semantic_suggestions"] is not None
+        await app.state.workflows.close()
+
+    asyncio.run(exercise())
 
 
 async def finish(client, path, item):

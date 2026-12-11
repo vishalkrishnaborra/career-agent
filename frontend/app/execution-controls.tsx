@@ -15,6 +15,55 @@ export type Policy = {
 
 export type Controls = { policy: Policy; emergency_stop: boolean };
 
+export type GoalStep = { task: string; after: string[]; available: boolean };
+type GoalResult =
+  | { kind: "job_catalogue"; open: number; expired: number; unknown: number }
+  | { kind: "professional_evidence"; categories: { confirmed: number; entries: number }[] }
+  | { kind: "document_inventory"; by_status: Record<string, number> }
+  | { kind: "recruitment_summary"; pending: number; matched: number };
+export type GoalProgress = { task: string; status: string; reason?: string | null; result?: { result: GoalResult | null } };
+
+const goalNames: Record<string, string> = {
+  catalogue: "Check saved job catalogue", ranking: "Rank relevant listings", evidence: "Review confirmed evidence",
+  documents: "Check resume inventory", recruitment: "Summarize recruitment activity", semantic: "Review job evidence with local AI",
+};
+const goalReasons: Record<string, string> = {
+  unavailable: "Required capability or evidence was unavailable when planning.",
+  read_failed: "The local read could not be completed.",
+  using_saved_catalogue: "Ranking continued with saved listings after the catalogue check failed.",
+  no_evidence: "A prerequisite review did not complete.",
+  review_inputs_changed: "The approved evidence changed. Start a new review to use it.",
+  model_unavailable: "Local inference was unavailable before dispatch. The ranking is still available.",
+  model_result_invalid: "Local inference returned suggestions that failed validation.",
+};
+
+function goalResult(result: GoalResult) {
+  switch (result.kind) {
+    case "job_catalogue": return `${result.open} open, ${result.expired} expired, ${result.unknown} unknown`;
+    case "professional_evidence": return `${result.categories.reduce((count, item) => count + item.confirmed, 0)} confirmed entries reviewed`;
+    case "document_inventory": return `${Object.values(result.by_status).reduce((sum, count) => sum + count, 0)} resumes in the document library`;
+    case "recruitment_summary": return `${result.matched} matched and ${result.pending} pending review`;
+  }
+}
+
+export function GoalPlan({ steps, progress, status }: { steps?: GoalStep[]; progress?: GoalProgress[]; status: string }) {
+  if (!steps?.length) return null;
+  return <section aria-label="Goal plan">
+    <h4 className="font-medium">Goal plan</h4>
+    <ul className="list-disc pl-5">
+      {steps.map((step) => {
+        const outcome = progress?.find((item) => item.task === step.task);
+        const phase = outcome?.status === "running" && status !== "running" ? "unfinished" : outcome?.status;
+        return <li key={step.task}>{goalNames[step.task]} · {phase ?? (step.available ? "pending" : "unavailable")}
+          {step.after.length > 0 && <span className="supporting-text"> · After {step.after.map((task) => goalNames[task]).join(" and ")}</span>}
+          {outcome?.reason && <p className="supporting-text">{goalReasons[outcome.reason]}</p>}
+          {outcome?.result?.result && <p className="supporting-text">{goalResult(outcome.result.result)}</p>}
+        </li>;
+      })}
+    </ul>
+  </section>;
+}
+
 export type Approval = {
   workflow_id: string;
   status: "pending" | "approved" | "rejected" | "expired" | "dispatching" | "used" | "uncertain" | "cancelled";

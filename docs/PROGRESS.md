@@ -63,6 +63,7 @@
 | M10.6 — Live deployment and consolidated onboarding | Local deployment rehearsal complete. Hosted activation awaits owner approval |
 | M10.7 — Final functional acceptance testing | Acceptance matrix records local results and hosted blockers |
 | M11.1 — Expanded job discovery and employer coverage | Multi-board scheduling, public source suggestions and career strategies implemented locally |
+| M11.2 — Adaptive agent planning and tool orchestration | Bounded compound goals, parallel local reviews and task recovery |
 
 ## M0.5 verified results
 
@@ -517,3 +518,12 @@ This file records milestone status only; it does not define requirements for pen
 - The live local adapter imported 14 Wikimedia listings in 0.50 s, 253 Zoox listings in 7.35 s, 76 CERN listings in 0.42 s and 85 Inter IKEA Group listings in 0.97 s. SpaceX’s metadata fallback imported 3,468 listings in 4.78 s and reported a partial refresh. Ashby returned HTTP 403 from the test environment. These counts are point-in-time observations.
 - The controlled cloud test imported 455 listings across five independent paged boards using 25 in-process fixture requests in 54.4 ms. This excludes network and hosted CPU usage. A separate local fixture covered a 600-row metadata fallback, preservation of detailed records and protection against false expiry. See the [cloud deployment limits](./DEPLOYMENT.md#m95-background-synchronization).
 - Regression with real LaTeX passed 276 backend tests and skipped two opt-in Ollama tests. Twelve Worker and PWA tests, TypeScript, local and cloud builds, Wrangler’s local migrations and deployment dry run, the frontend dependency audit and `pip check` passed. Chrome verified profile selection, strategy persistence and permission-gated board suggestions. The OSV scan still reports four transitive `orjson` advisories. Hosted scheduling and public Python exposure remain subject to the existing deployment gates.
+
+## M11.2 adaptive agent planning and tool orchestration
+
+- Verified `3680f04` and continued the existing LangGraph supervisor changes. Compound Conversation goals select up to six typed tasks and run at most two independent reads at once. For example, “Find Analyst jobs and review my evidence” checks the saved catalogue and evidence independently, then ranks the listings.
+- The supervisor persists per-task progress under its existing lease and exact approvals. Ranking can continue from saved listings after a failed catalogue check. An interrupted local read can resume without rerunning completed reads. Uncertain model dispatches remain fenced by the existing approval machinery.
+- “Evaluate this job and check my resumes; use local AI” requests an evidence review for a selected job. The approval binds the inputs and loopback model configuration. A missing job prompts for clarification. Changed inputs skip the model review and require a new scope. Conversation and Workflows show task dependencies, progress and decisions.
+- Compound goals cover the registered local reviews. Live discovery, document generation, applications and sending retain their existing scoped workflows. No new dependency or MCP integration was needed.
+- Chrome exercised the compound plan, approval, resume, progress and results through the local dashboard. TypeScript, the production build, all 12 Worker and PWA tests, npm audit and `pip check` passed. OSV still reports the same four transitive `orjson` advisories. The existing public Python deployment gate remains in effect.
+- The final real-LaTeX regression passed 278 backend tests with three opt-in local inference cases skipped. All three live Ollama cases passed in the separate live-enabled run, including the approved compound goal with `qwen3:4b`. The conversation regression caught a label change for unsupported commands. The fix restored the clarification label and passed the final rerun.

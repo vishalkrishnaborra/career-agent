@@ -1225,6 +1225,8 @@ def create_app(
 
     @workflow.post("", status_code=202)
     async def start_workflow(payload: WorkflowStart) -> WorkflowState:
+        if payload.goal and payload.goal.career_id and not applications._career(payload.goal.career_id):
+            raise WorkflowError(404, "Career profile not found.")
         if payload.memory_career_id and not applications._career(payload.memory_career_id):
             raise TemplateError(404, "Career profile not found.")
         if payload.discovery and payload.discovery.career_id and not applications._career(payload.discovery.career_id):
@@ -1354,7 +1356,7 @@ def create_app(
     @job_api.get("/matching/{job_id}/semantic-review/{workflow_id}")
     def match_semantic_result(job_id: UUID, workflow_id: UUID) -> list[tuple[str, str]]:
         state = workflows.store.get(str(workflow_id))
-        if state.objective != "job_semantics" or state.job_id != str(job_id) or state.status != "completed" or state.semantic_result is None:
+        if state.objective not in ("job_semantics", "adaptive_goal") or state.job_id != str(job_id) or state.status != "completed" or state.semantic_result is None:
             raise JobError(409, "Complete the selected job’s semantic review in Workflows.")
         inputs = matching.semantic_input(str(job_id))
         if inputs.digest() != state.input_digest or not inputs.accepts(state.semantic_result):

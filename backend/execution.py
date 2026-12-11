@@ -13,11 +13,12 @@ from backend.job_models import DiscoveryScope
 from backend.resume_tailoring import DraftScope
 from backend.resume_preparation import PreparationTarget
 from backend.applications import ApplicationBatchTarget, ApplicationScope
+from backend.goal_planning import GoalScope, GoalStep
 
 Stage = Literal["planning", "execution", "validation", "completion"]
 Status = Literal["running", "interrupted", "awaiting_approval", "completed", "cancelled", "failed", "timed_out"]
 Objective = Literal["sum", "maximum"]
-WorkflowObjective = Objective | SpecialistObjective | Literal["job_semantics", "resume_rewrite", "prepare_documents", "prepare_application"]
+WorkflowObjective = Objective | SpecialistObjective | Literal["job_semantics", "resume_rewrite", "prepare_documents", "prepare_application", "adaptive_goal"]
 ErrorCode = Literal[
     "interrupted", "provider_unavailable", "rate_limited", "provider_error",
     "attempt_timeout", "deadline", "attempt_limit", "invalid_result", "execution_error",
@@ -56,7 +57,7 @@ class ActionPreview(BaseModel):
     kind: Literal["local_compute", "workspace_read", "model_generation", "local_preparation"]
     objective: WorkflowObjective
     agents: list[Agent] = Field(default_factory=list, max_length=6)
-    tools: list[ToolName] = Field(default_factory=list, max_length=5)
+    tools: list[ToolName] = Field(default_factory=list, max_length=6)
     values: list[Sample] = Field(default_factory=list, max_length=32)
     provider: Destination | None = None
     model: str | None = None
@@ -70,6 +71,8 @@ class ActionPreview(BaseModel):
     career_focus: CareerFocus | None = Field(default=None, exclude_if=lambda value: value is None)
     career_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     career_thread_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    goal: GoalScope | None = Field(default=None, exclude_if=lambda value: value is None)
+    goal_steps: list[GoalStep] | None = Field(default=None, max_length=6, exclude_if=lambda value: value is None)
 
 
 class Approval(BaseModel):

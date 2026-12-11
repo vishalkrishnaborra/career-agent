@@ -13,6 +13,7 @@ from backend.applications import ApplicationScope
 from backend.career_workflows import question_focus
 from backend.execution import ApprovalDecision, WorkflowError
 from backend.external_tracking import ExternalImport, public_job_url
+from backend.goal_planning import GoalScope, GoalTask
 from backend.job_models import DiscoveryScope, JobError, OpportunitySearch
 from backend.job_workspace import interpret_search
 from backend.memory import _PRIVATE_TEXT
@@ -21,7 +22,7 @@ from backend.resume_templates import TemplateError, TemplateModel
 from backend.workflow_store import WorkflowStart
 
 Action = Literal["approve", "reject", "pause", "resume", "cancel", "retry"]
-Intent = Literal["onboarding", "discovery", "evaluation", "documents", "application", "career", "management", "clarification"]
+Intent = Literal["onboarding", "discovery", "evaluation", "documents", "application", "career", "management", "clarification", "goal"]
 MANAGEMENT = re.compile(r"(?:please )?(pause|resume|continue|cancel|stop|status|show status)(?: (?:the |this |my )?(?:current |last )?(?:workflow|run))?[.!]?", re.I)
 MANUAL_APPLICATION = re.compile(r"(?:i applied to|i manually applied to|record my application for)\s+"
                                 r"(this job|https://\S+)\s+on\s+(\d{4}-\d{2}-\d{2})[.!]?", re.I)
@@ -89,6 +90,11 @@ def classify(text):
         except TemplateError:
             pass
     return "clarification", None
+
+
+def goal_clauses(text):
+    return re.split(r"\s*(?:;|,?\s+then\s+|\s+and\s+(?=(?:find|rank|review|check|compare|evaluate|summarize|list|use|prepare|submit|send|apply|delete)\b))\s*",
+                    text, flags=re.I)
 
 
 class Conversations:
@@ -181,6 +187,20 @@ class Conversations:
             turn.intent = "application"
             turn.note = "Tell me “I applied to this job on YYYY-MM-DD” or supply a public job URL. Enter private status links in Applications."
             return turn
+        clauses = goal_clauses(message.text)
+        if len(clauses) > 1 or re.search(r"\b(?:local ai|ollama)\b", message.text, re.I):
+            turn.intent = "clarification"
+            policy, stopped = self.workflows.store.policy()
+            if stopped or not policy.allow_workspace_reads:
+                turn.note = "Supervisor controls currently block new workspace runs."
+            else:
+                try:
+                    self._goal(turn, clauses)
+                except (TemplateError, JobError, ValidationError):
+                    turn.note = "Choose an available job or career profile and resend the goal."
+                if turn.plan:
+                    turn.intent = "goal"
+            return turn
         if message.source_ids and intent != "discovery":
             turn.note = "Source selections apply to discovery. Clear them for this command."
             return turn
@@ -256,6 +276,65 @@ class Conversations:
         except ValidationError:
             turn.note = "Narrow the command or choose a valid job, source, or career profile."
         return turn
+
+    def _goal(self, turn, clauses):
+        tasks: list[GoalTask] = []
+        search = OpportunitySearch()
+        job_id = None
+        local_ai = False
+        if turn.selected_career and not self.apps._career(turn.selected_career):
+            turn.note = "Choose an available career profile before starting this goal."
+            return
+        if turn.message.source_ids:
+            turn.note = "Multi-step reviews use the saved catalogue. To refresh selected sources, run discovery separately."
+            return
+        for clause in clauses:
+            clean = clause.casefold().strip(" .!?")
+            if re.search(r"\b(?:not|never|don't|without|submit|send|delete|upload|approve|gemini|openrouter)\b", clean):
+                turn.note = "Separate this goal into supported review steps. Application submissions and messages have their own approval workflows."
+                return
+            use_ai = bool(re.search(r"\b(?:local ai|ollama)\b", clean))
+            if use_ai and ("job" in clean or "role" in clean or re.fullmatch(r"use (?:local ai|ollama)", clean)):
+                local_ai = True
+                continue
+            intent, _ = classify(clause)
+            if intent == "discovery" and "ranking" not in tasks:
+                search = interpret_search(clause)
+                tasks.extend(("catalogue", "ranking"))
+            elif (intent == "evaluation" or re.fullmatch(r"(?:review|rank) (?:this|the selected) (?:job|role)", clean)):
+                if re.search(r"\b(?:this|selected)\b", clean):
+                    if not turn.selected_job:
+                        turn.note = "Choose a job in the conversation controls before reviewing it."
+                        return
+                    job_id = turn.selected_job
+                    search = OpportunitySearch(view="all", show_filtered=True)
+                tasks.extend(("catalogue", "ranking"))
+            elif re.fullmatch(r"(?:review|check|summarize|list) (?:my |the )?(?:professional )?(?:evidence|skills)", clean):
+                tasks.append("evidence")
+            elif re.fullmatch(r"(?:review|check|summarize|list) (?:my |the )?(?:resumes?|resume inventory|resume documents)", clean):
+                tasks.append("documents")
+            elif re.fullmatch(r"(?:review|check|summarize|list) (?:my |the )?(?:recruitment|recruitment status|interviews)", clean):
+                tasks.append("recruitment")
+            else:
+                turn.note = "Try combining job ranking, evidence review, resume inventory or recruitment status."
+                return
+        if local_ai:
+            if not turn.selected_job:
+                turn.note = "Choose a job before requesting local AI. Then resend the goal to review the exact evidence scope."
+                return
+            job_id = turn.selected_job
+            search = OpportunitySearch(view="all", show_filtered=True)
+            tasks.extend(("ranking", "evidence", "semantic"))
+        tasks = list(dict.fromkeys(tasks))
+        if job_id:
+            job, _ = self.workspace.jobs.identity(str(job_id))
+            job_id = job.id
+        if len(tasks) < 2:
+            turn.note = "Add another review step to this goal."
+            return
+        turn.plan = WorkflowStart(objective="adaptive_goal", request_id=turn.message.request_id, goal=GoalScope(
+            tasks=tasks, search=search, job_id=job_id, career_id=turn.selected_career, local_ai=local_ai,
+        ))
 
     def record(self, identifier, message):
         with self.apps._db() as db:
@@ -341,7 +420,9 @@ class Conversations:
                   "activity": [item for item in reversed(self.workflows.store.history())
                                if item.workflow_id == workflow and item.tool][-10:],
                   "issues": [item.code for item in state.errors], "approval": self.workflows.store.approval(workflow),
-                  "discovery": state.opportunities, "sources": state.source_outcomes}
+                  "discovery": state.opportunities, "sources": state.source_outcomes,
+                  "goal_steps": state.plan.goal_steps if state.plan else [], "goal_progress": state.goal_progress,
+                  "semantic_suggestions": len(state.semantic_result.pairs) if state.goal and state.semantic_result else None}
         policy, stopped = self.workflows.store.policy()
         if state.status == "completed" and policy.allow_workspace_reads and not stopped:
             if state.preparation:

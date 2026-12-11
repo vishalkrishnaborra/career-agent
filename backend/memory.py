@@ -322,7 +322,7 @@ class Memory:
             return
         if state.application or state.application_batch or state.resume:
             return  # These workflows have separate private, versioned records.
-        career = state.memory_career_id
+        career = state.goal.career_id if state.goal else state.memory_career_id
         if state.preparation:
             careers = {target.career_id for target in state.preparation_targets}
             if len(careers) != 1 or None in careers:

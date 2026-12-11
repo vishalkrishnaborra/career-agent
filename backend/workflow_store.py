@@ -19,6 +19,7 @@ from backend.job_models import DiscoveryScope, OpportunityRunResult, SourceOutco
 from backend.resume_tailoring import DraftScope, RewriteResult
 from backend.resume_preparation import MAX_PREPARATIONS, PreparationProgress, PreparationScope, PreparationTarget
 from backend.applications import ApplicationBatchResult, ApplicationBatchTarget, ApplicationScope
+from backend.goal_planning import GoalProgress, GoalScope, GoalStep, goal_tools
 
 from backend.execution import (
     ActionPreview, Approval, ApprovalDecision, AuditEvent, CareerFocus, Destination, ErrorCode,
@@ -47,9 +48,18 @@ class WorkflowStart(BaseModel):
     memory_career_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     memory_thread_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     career_focus: CareerFocus | None = Field(default=None, exclude_if=lambda value: value is None)
+    goal: GoalScope | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def validate_context(self) -> WorkflowStart:
+        if self.objective == "adaptive_goal":
+            if not self.goal or not self.request_id or any((self.values, self.model_provider, self.job_id,
+                    self.discovery, self.resume, self.preparation, self.application, self.application_batch,
+                    self.memory_career_id, self.memory_thread_id, self.career_focus)):
+                raise ValueError("An adaptive goal requires only its local task scope and request ID.")
+            return self
+        if self.goal is not None:
+            raise ValueError("Only adaptive goals accept a goal scope.")
         if self.career_focus and (self.objective != "career_intelligence" or not self.memory_career_id or not self.request_id):
             raise ValueError("A coordinated career review requires a profile and request ID.")
         if (self.memory_career_id or self.memory_thread_id) and (self.model_provider or self.values or self.preparation
@@ -111,6 +121,7 @@ class WorkflowPlan(BaseModel):
     job_catalogue: bool = False
     job_matching: Literal[True] | None = Field(default=None, exclude_if=lambda value: value is None)
     recruitment_summary: Literal[True] | None = Field(default=None, exclude_if=lambda value: value is None)
+    goal_steps: list[GoalStep] = Field(default_factory=list, max_length=6, exclude_if=lambda value: not value)
 
 
 class WorkflowState(BaseModel):
@@ -156,6 +167,8 @@ class WorkflowState(BaseModel):
     updated_at: datetime = Field(default_factory=now)
     finished_at: datetime | None = None
     retry_after: datetime | None = None
+    goal: GoalScope | None = Field(default=None, exclude_if=lambda value: value is None)
+    goal_progress: list[GoalProgress] = Field(default_factory=list, max_length=6, exclude_if=lambda value: not value)
 
     def add_issue(self, code: ErrorCode) -> None:
         self.errors = [*self.errors[-7:], WorkflowIssue(stage=self.stage, code=code)]
@@ -393,7 +406,7 @@ class WorkflowStore:
                     pause_after_plan=workflow.pause_after_plan, model_provider=workflow.model_provider,
                     use_learned_pause=True if "pause_after_plan" not in workflow.model_fields_set and not any((
                         workflow.values, workflow.model_provider, workflow.preparation, workflow.application, workflow.application_batch,
-                        workflow.resume, workflow.discovery, workflow.job_id,
+                        workflow.resume, workflow.discovery, workflow.job_id, workflow.goal,
                     )) else None,
                     job_id=str(workflow.job_id) if workflow.job_id else None,
                     discovery=workflow.discovery,
@@ -402,6 +415,7 @@ class WorkflowStore:
                     application=workflow.application,
                     application_batch=workflow.application_batch or [],
                     memory_career_id=workflow.memory_career_id, memory_thread_id=workflow.memory_thread_id, career_focus=workflow.career_focus,
+                    goal=workflow.goal,
                 )
             if stopped:
                 raise WorkflowError(409, "Emergency stop is engaged.")
@@ -413,7 +427,7 @@ class WorkflowStore:
             state.retry_after = None
             owner = uuid4().hex
             lease = discovery_lease_seconds if state.discovery is not None and discovery_lease_seconds else lease_seconds
-            if state.model_provider == "ollama" and local_model_lease_seconds:
+            if (state.model_provider == "ollama" or state.goal) and local_model_lease_seconds:
                 lease = local_model_lease_seconds
             if state.preparation is not None or state.application_batch:
                 lease = PREPARATION_LEASE_SECONDS
@@ -472,7 +486,7 @@ class WorkflowStore:
             approval, approved_config = entry
             policy, stopped = read_policy(db)
             if decision.decision == "modify":
-                if state.objective in ("job_semantics", "resume_rewrite", "prepare_application"):
+                if state.objective in ("job_semantics", "resume_rewrite", "prepare_application", "adaptive_goal"):
                     raise WorkflowError(422, "Start a new review to change its scope.")
                 if decision.provider is None and decision.values is None:
                     raise WorkflowError(422, "Choose a revised destination or sample values.")
@@ -535,15 +549,17 @@ class WorkflowStore:
                     or preview.career_focus != state.career_focus
                     or preview.career_id != (str(state.memory_career_id) if state.career_focus else None)
                     or preview.career_thread_id != (str(state.memory_thread_id) if state.career_focus and state.memory_thread_id else None)
+                    or preview.goal != state.goal
+                    or preview.goal_steps != (state.plan.goal_steps if state.goal and state.plan else None)
                     or preview.agents != (state.plan.delegates if state.plan else [])
-                    or preview.tools != planned_tools(
+                    or preview.tools != (goal_tools(state.plan.goal_steps) if state.goal and state.plan else planned_tools(
                         preview.agents, bool(state.plan and state.plan.job_catalogue), bool(state.plan and state.plan.job_matching),
                         discovery_refresh=bool(state.discovery.source_ids) if state.discovery is not None else None,
                         preparation=state.preparation is not None,
                         application=state.application is not None or bool(state.application_batch),
                         include_recruitment=bool(state.plan and state.plan.recruitment_summary),
                         career=bool(state.career_focus),
-                    )
+                    ))
                 ):
                     raise WorkflowError(409, "The workflow differs from its approved preview.")
                 if provider is not None and (provider != entry[0].preview.provider or configuration != entry[1]):

@@ -10,8 +10,8 @@ import CareerGuidancePanel from "./career-guidance-panel";
 import CareerWorkflowsPanel from "./career-workflows-panel";
 
 import { useEffect, useRef, useState } from "react";
-import ExecutionControls from "./execution-controls";
-import type { Approval, Audit, Controls } from "./execution-controls";
+import ExecutionControls, { GoalPlan } from "./execution-controls";
+import type { Approval, Audit, Controls, GoalProgress, GoalStep } from "./execution-controls";
 
 const stages = ["planning", "execution", "validation", "completion"] as const;
 const stageLabels = {
@@ -56,7 +56,7 @@ const agentLabels = {
   career_intelligence: "Career Intelligence Agent",
 };
 type Agent = keyof typeof agentLabels;
-const objectiveLabels = { career_review: "Career review", ...agentLabels, sum: "Sum", maximum: "Maximum", job_semantics: "Job skill review", discover_opportunities: "Opportunity discovery", resume_rewrite: "Resume wording review", prepare_documents: "Document preparation", prepare_application: "Application preparation" };
+const objectiveLabels = { career_review: "Career review", ...agentLabels, sum: "Sum", maximum: "Maximum", job_semantics: "Job skill review", discover_opportunities: "Opportunity discovery", resume_rewrite: "Resume wording review", prepare_documents: "Document preparation", prepare_application: "Application preparation", adaptive_goal: "Multi-step goal" };
 const deferredLabels = {
   job_search: "Finding live job listings",
   scheduled_discovery: "Refreshing boards on a schedule",
@@ -111,7 +111,8 @@ type Workflow = {
   status: keyof typeof statusLabels;
   stage: (typeof stages)[number];
   completed_stages: (typeof stages)[number][];
-  plan: { operation: Workflow["objective"]; item_count: number; delegates: Agent[] } | null;
+  plan: { operation: Workflow["objective"]; item_count: number; delegates: Agent[]; goal_steps?: GoalStep[] } | null;
+  goal_progress?: GoalProgress[];
   attempts: number;
   result: number | null;
   job_id?: string;
@@ -469,6 +470,7 @@ export default function WorkflowsSection() {
                 ? `Skill review for job ${selected.job_id.slice(0, 8)}`
                 : `Plan ${objectiveLabels[selected.plan.operation]} over ${selected.plan.item_count} values`}</p>}
               <p className="supporting-text">Execution attempts {selected.attempts}</p>
+              <GoalPlan steps={selected.plan?.goal_steps} progress={selected.goal_progress} status={selected.status} />
               {selected.application && <p>Application {selected.application.application_id.slice(0, 8)} · v{selected.application.version} ·{" "}
                 <a className="underline" href="#applications">Open application workspace</a></p>}
               {!!selected.application_batch?.length && <p>{selected.application_batch.length} application records ·{" "}

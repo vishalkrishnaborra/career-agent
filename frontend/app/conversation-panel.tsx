@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
-import type { Approval } from "./execution-controls";
+import { GoalPlan, type Approval, type GoalStep, type GoalProgress } from "./execution-controls";
 import { apiFetch } from "./session";
 
 type Thread = { id: string; updated?: string };
@@ -17,11 +17,12 @@ type Run = { id: string; status: string; stage: string; agents: string[]; comple
   discovery: { total: number; matches: Job[] } | null; sources: { source_id: string; status: string; added: number }[];
   documents?: Draft[]; application?: Job & { ready: boolean; unanswered: number; concerns: string[] };
   career?: { roles: string[]; recommendations: { key: string; title: string; reason: string }[] };
+  goal_steps?: GoalStep[]; goal_progress?: GoalProgress[]; semantic_suggestions?: number | null;
 };
 
 const button = "retry-button rounded-lg border px-3 py-2";
 const input = "profile-input block rounded-lg border p-2";
-const examples = ["Find internships", "Evaluate this job", "Prepare resumes for shortlisted jobs", "Prepare this application", "How can I improve my career strategy?", "Show workflow status"];
+const examples = ["Find internships", "Find jobs and review my evidence", "Evaluate this job", "Prepare resumes for shortlisted jobs", "Prepare this application", "How can I improve my career strategy?", "Show workflow status"];
 const words = (value: string) => value.replaceAll("_", " ");
 const date = (value?: string) => value ? new Date(value).toLocaleString() : "New conversation";
 const requested = (type: string, detail: string | Job) => window.dispatchEvent(new CustomEvent(type, { detail }));
@@ -47,6 +48,8 @@ function RunCard({ run, turn, busy, control, choose }: {
     {running && <progress aria-label="Workflow stages completed" value={run.completed_stages.length} max={4} className="w-full" />}
     {!!run.agents.length && <p className="supporting-text">Agents · {run.agents.map(words).join(", ")}</p>}
     {!!run.issues.length && <p className="supporting-text">Workflow issues · {run.issues.map(words).join(", ")}</p>}
+    <GoalPlan steps={run.goal_steps} progress={run.goal_progress} status={run.status} />
+    {run.semantic_suggestions != null && <p>{run.semantic_suggestions} possible skill equivalents from local AI. Review them in Workflows.</p>}
     {!!run.activity.length && <details><summary>Agent activity</summary><ul className="list-disc pl-5">
       {run.activity.map((item, index) => <li key={index}>{words(item.tool)} · {item.tool_status ? words(item.tool_status) : "started"}</li>)}
     </ul></details>}

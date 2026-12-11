@@ -28,7 +28,8 @@ from backend.application_analytics import AnalyticsQuery
 from backend.career_guidance import GuidanceQuery
 from backend.resume_templates import TemplateError
 from backend.routing import LOCAL_MODEL_ROUTE_TIMEOUT, ModelRouter, RoutePermit, RoutingPaused
-from backend.specialist_tools import ToolRegistry
+from backend.specialist_tools import EvidenceRequest, InventoryRequest, PreferenceRequest, ToolRegistry
+from backend.goal_planning import GOAL_TOOLS, GoalProgress, GoalTask, goal_tools, steps_for
 from backend.specialists import delegate, planned_tools, select_specialists, summarize
 from backend.memory import Scope as MemoryScope
 from backend.workflow_store import (
@@ -146,7 +147,8 @@ class WorkflowEngine:
         agents = state.plan.delegates if state.plan else []
         return self._checkpoint(state, owner, preview=ActionPreview(
             kind=kind, objective=state.objective, agents=agents,
-            tools=planned_tools(agents, bool(state.plan and state.plan.job_catalogue), bool(state.plan and state.plan.job_matching),
+            tools=goal_tools(state.plan.goal_steps) if state.goal else planned_tools(
+                                agents, bool(state.plan and state.plan.job_catalogue), bool(state.plan and state.plan.job_matching),
                                 discovery_refresh=bool(state.discovery.source_ids) if state.discovery is not None else None,
                                 preparation=state.preparation is not None, application=state.application is not None or bool(state.application_batch),
                                 include_recruitment=bool(state.plan and state.plan.recruitment_summary), career=bool(state.career_focus)),
@@ -160,6 +162,7 @@ class WorkflowEngine:
             career_focus=state.career_focus,
             career_id=str(state.memory_career_id) if state.career_focus else None,
             career_thread_id=str(state.memory_thread_id) if state.career_focus and state.memory_thread_id else None,
+            goal=state.goal, goal_steps=state.plan.goal_steps if state.goal else None,
         ), configuration=configuration)
 
     async def _plan(self, data: _GraphState, runtime: Runtime[_Run]) -> _GraphState:
@@ -198,11 +201,35 @@ class WorkflowEngine:
                 except (TemplateError, JobError, VaultError):
                     digest = None
                 state.application_targets.append(ApplicationBatchTarget(scope=scope, digest=digest))
+        goal_steps = []
+        if state.goal:
+            available: set[GoalTask] = set()
+            if self._tools:
+                available.update(("catalogue", "evidence", "documents"))
+                if self._tools.has_recruitment():
+                    available.add("recruitment")
+            if self._workspace:
+                available.add("ranking")
+            policy, _ = self.store.policy()
+            if (state.goal.local_ai and {"ranking", "evidence"} <= available and self._matching and self._approved_router
+                    and policy.allow_model_generation and self._approved_router.credentials.configured_model("ollama")):
+                try:
+                    state.input_digest = self._matching.semantic_input(str(state.goal.job_id)).digest()
+                except (JobError, VaultError):
+                    pass
+                else:
+                    state.job_id = str(state.goal.job_id)
+                    state.model_provider = "ollama"
+                    available.add("semantic")
+            goal_steps = steps_for(state.goal, available)
+            delegates = list(dict.fromkeys(GOAL_TOOLS[step.task][0] for step in goal_steps if step.available))
         state.plan = WorkflowPlan(
-            operation=state.objective, item_count=len(state.application_batch or state.preparation_targets or state.context),
+            operation=state.objective, item_count=len(state.goal.tasks if state.goal else
+                                                      state.application_batch or state.preparation_targets or state.context),
             delegates=delegates, job_catalogue="job_discovery" in delegates,
             job_matching=True if self._tools and self._tools.has_matching and "job_evaluation" in delegates else None,
             recruitment_summary=True if self._tools and "communication" in delegates and self._tools.has_recruitment() else None,
+            goal_steps=goal_steps,
         )
         self._advance(state, "execution")
         if review := self._review(state, runtime.context.owner):
@@ -216,9 +243,10 @@ class WorkflowEngine:
         owner = runtime.context.owner
         plan = state.plan
         if (
-            plan is None or plan.item_count != len(state.application_batch or state.preparation_targets or state.context)
+            plan is None or plan.item_count != len(state.goal.tasks if state.goal else
+                                                   state.application_batch or state.preparation_targets or state.context)
             or plan.operation != state.objective
-            or plan.delegates != select_specialists(state.objective)
+            or (not state.goal and plan.delegates != select_specialists(state.objective))
         ):
             state.add_issue("invalid_result")
             self._finish(state, "failed")
@@ -257,6 +285,8 @@ class WorkflowEngine:
 
         state.attempts += 1
         self._checkpoint(state, owner)
+        if state.goal:
+            return await self._execute_goal(state, owner)
         if state.discovery is not None:
             return await self._execute_discovery(state, owner)
         if plan.delegates:
@@ -303,8 +333,9 @@ class WorkflowEngine:
         if not provider or not self._approved_router:
             raise WorkflowError(409, "A configured model destination is required.")
 
-        semantic = state.objective == "job_semantics"
+        semantic = state.objective == "job_semantics" or state.goal is not None
         rewrite = state.objective == "resume_rewrite"
+        dispatched = False
 
         def reviewed_input():
             if provider != "ollama":
@@ -320,6 +351,7 @@ class WorkflowEngine:
             return inputs
 
         def guard(version: str, dispatch: bool) -> None:
+            nonlocal dispatched
             if (semantic or rewrite) and dispatch:
                 reviewed_input()
             if self._provider_configuration(provider)[1] != version:
@@ -328,6 +360,7 @@ class WorkflowEngine:
                 state.id, owner, provider=provider, configuration=version, dispatch=dispatch,
                 event=AuditEvent(event="provider_dispatched", workflow_id=state.id, provider=provider) if dispatch else None,
             )
+            dispatched |= dispatch
 
         def observe(event, ok, reply) -> None:
             self.store.append_event(AuditEvent(
@@ -353,6 +386,10 @@ class WorkflowEngine:
                 permit=RoutePermit(provider, guard, observe),
             )
         except RoutingPaused as error:
+            if state.goal and not dispatched:
+                self._goal_update(state, GoalProgress(task="semantic", status="skipped", reason="model_unavailable"))
+                self._advance(state, "validation")
+                return self._checkpoint(state, owner)
             state.status = "interrupted"
             state.add_issue("routing_paused")
             if error.retry_at is not None:
@@ -360,12 +397,20 @@ class WorkflowEngine:
             return self._checkpoint(state, owner, abandon_dispatch=True)
         except ProviderError as error:
             invalid_response = error.code == "invalid_response"
+            if state.goal and invalid_response and dispatched:
+                self._goal_update(state, GoalProgress(task="semantic", status="failed", reason="model_result_invalid"))
+                self._advance(state, "validation")
+                return self._checkpoint(state, owner, model_finished=True)
             state.add_issue("invalid_result" if invalid_response else "provider_error")
             self._finish(state, "failed")
             return self._checkpoint(state, owner, model_finished=invalid_response, abandon_dispatch=not invalid_response)
         if semantic or rewrite:
             selected = inputs.selection(result) if rewrite else result
             if not isinstance(result, output) or not inputs.accepts(selected):
+                if state.goal:
+                    self._goal_update(state, GoalProgress(task="semantic", status="failed", reason="model_result_invalid"))
+                    self._advance(state, "validation")
+                    return self._checkpoint(state, owner, model_finished=True)
                 state.add_issue("invalid_result")
                 self._finish(state, "failed")
                 return self._checkpoint(state, owner, model_finished=True)
@@ -373,10 +418,104 @@ class WorkflowEngine:
                 state.rewrite_result = selected
             else:
                 state.semantic_result = result
+                if state.goal:
+                    self._goal_update(state, GoalProgress(task="semantic", status="completed"))
         else:
             state.result = result.value
         self._advance(state, "validation")
         return self._checkpoint(state, owner, model_finished=True)
+
+    @staticmethod
+    def _goal_update(state: WorkflowState, progress: GoalProgress) -> None:
+        by_task = {item.task: item for item in state.goal_progress}
+        by_task[progress.task] = progress
+        state.goal_progress = [by_task[task] for task in state.goal.tasks if task in by_task]
+
+    async def _execute_goal(self, state: WorkflowState, owner: str) -> _GraphState:
+        scope, steps = state.goal, state.plan.goal_steps
+        if steps != steps_for(scope, {step.task for step in steps if step.available}):
+            raise WorkflowError(409, "The goal plan changed.")
+        requests = {
+            "catalogue": PreferenceRequest(), "recruitment": PreferenceRequest(),
+            "documents": InventoryRequest(category="resume"),
+            "evidence": EvidenceRequest(categories=["skill", "experience", "education", "project"]),
+        }
+
+        async def perform(step):
+            agent, tool = GOAL_TOOLS[step.task]
+            self.store.authorize(state.id, owner, event=AuditEvent(
+                event="tool_started", workflow_id=state.id, agent=agent, tool=tool,
+            ))
+            self._goal_update(state, GoalProgress(task=step.task, status="running"))
+            self._checkpoint(state, owner)
+            result = None
+            ok, reason = True, None
+            if step.task == "ranking":
+                cancel = Event()
+                try:
+                    page = await asyncio.to_thread(self._workspace.search, scope.search, 10, 0, private=False,
+                                                   cancelled=cancel, career_id=scope.career_id, job_id=scope.job_id)
+                except (JobError, VaultError):
+                    ok = False
+                else:
+                    self.store.authorize(state.id, owner)
+                    state.opportunities = OpportunityRunResult(total=page.total, job_ids=[item.id for item in page.items],
+                        matches=[item.model_dump(include={"id", "title", "company", "score", "eligibility"}) for item in page.items])
+                    if any(item.task == "catalogue" and item.status != "completed" for item in state.goal_progress):
+                        reason = "using_saved_catalogue"
+                finally:
+                    cancel.set()
+            else:
+                result = await self._tools.execute(agent, tool, requests[step.task])
+                ok = result.status == "succeeded"
+            self.store.authorize(state.id, owner)
+            self._goal_update(state, GoalProgress(task=step.task, status="completed" if ok else "failed",
+                                                   reason=reason if ok else "read_failed", result=result))
+            self.store.append_event(AuditEvent(event="tool_finished", workflow_id=state.id, agent=agent, tool=tool,
+                                               tool_status="succeeded" if ok else "failed"))
+            self._checkpoint(state, owner)
+
+        for step in steps:
+            if not step.available:
+                self._goal_update(state, GoalProgress(task=step.task, status="skipped", reason="unavailable"))
+        self._checkpoint(state, owner)
+        for _ in range(len(steps)):
+            finished = {item.task: item.status for item in state.goal_progress if item.status != "running"}
+            pending = [step for step in steps if step.task not in finished]
+            if not pending:
+                break
+            ready = [step for step in pending if all(parent in finished for parent in step.after)]
+            if not ready:
+                raise WorkflowError(409, "The goal has an unresolved dependency.")
+            reads = [step for step in ready if step.task != "semantic"][:2]
+            if reads:
+                tasks = [asyncio.create_task(perform(step)) for step in reads]
+                try:
+                    await asyncio.gather(*tasks)
+                finally:
+                    for task in tasks:
+                        if not task.done():
+                            task.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
+                continue
+            if any(finished[parent] != "completed" for parent in ready[0].after):
+                self._goal_update(state, GoalProgress(task="semantic", status="skipped", reason="no_evidence"))
+                break
+            try:
+                current = self._matching.semantic_input(state.job_id).digest()
+            except (JobError, VaultError):
+                current = None
+            if current != state.input_digest:
+                self._goal_update(state, GoalProgress(task="semantic", status="skipped", reason="review_inputs_changed"))
+                break
+            agent, tool = GOAL_TOOLS["semantic"]
+            self.store.authorize(state.id, owner, event=AuditEvent(event="tool_started", workflow_id=state.id,
+                                                                  agent=agent, tool=tool))
+            self._goal_update(state, GoalProgress(task="semantic", status="running"))
+            self._checkpoint(state, owner)
+            return await self._execute_approved(state, owner)
+        self._advance(state, "validation")
+        return self._checkpoint(state, owner)
 
     async def _execute_specialists(self, state: WorkflowState, owner: str) -> _GraphState:
         assigned = select_specialists(state.objective)
@@ -629,7 +768,9 @@ class WorkflowEngine:
     async def _validate(self, data: _GraphState, runtime: Runtime[_Run]) -> _GraphState:
         state = WorkflowState.model_validate(data["workflow"])
         assigned = select_specialists(state.objective)
-        if state.application is not None:
+        if state.goal and state.plan:
+            valid = {item.task for item in state.goal_progress if item.status != "running"} == set(state.goal.tasks)
+        elif state.application is not None:
             valid = state.application_prepared is True
         elif state.application_batch:
             valid = [item.application_id for item in state.application_results] == [item.application_id for item in state.application_batch]
@@ -686,7 +827,7 @@ class WorkflowEngine:
         return state
 
     def decide(self, workflow_id: str, decision: ApprovalDecision):
-        if decision.provider and self.store.get(workflow_id).objective in ("job_semantics", "resume_rewrite"):
+        if decision.provider and self.store.get(workflow_id).objective in ("job_semantics", "resume_rewrite", "adaptive_goal"):
             raise WorkflowError(422, "This review uses the approved local model only.")
         model, configuration = self._provider_configuration(decision.provider) if decision.provider else (None, None)
         return self.store.decide(workflow_id, decision, model=model, configuration=configuration)
@@ -714,7 +855,7 @@ class WorkflowEngine:
             with tracing_context(enabled=False):
                 deadline = (_PREPARATION_SECONDS if state.preparation is not None or state.application_batch else
                             _DISCOVERY_SECONDS if state.discovery is not None else
-                            _LOCAL_MODEL_SECONDS if state.model_provider == "ollama" else _EXECUTION_SECONDS)
+                            _LOCAL_MODEL_SECONDS if state.model_provider == "ollama" or state.goal else _EXECUTION_SECONDS)
                 async with asyncio.timeout(deadline):
                     await self._graph.ainvoke(
                         {"workflow": state.model_dump(mode="json")},
@@ -727,7 +868,7 @@ class WorkflowEngine:
             self._settle(state.id, owner, "interrupted", "interrupted")
             raise
         except TimeoutError:
-            self._settle(state.id, owner, "interrupted" if state.preparation or state.application or state.application_batch or state.career_focus else "timed_out", "deadline")
+            self._settle(state.id, owner, "interrupted" if state.preparation or state.application or state.application_batch or state.career_focus or state.goal else "timed_out", "deadline")
         except (WorkflowError, JobError, TemplateError):
             self._settle(state.id, owner, "failed", "permission_denied")
         except Exception:

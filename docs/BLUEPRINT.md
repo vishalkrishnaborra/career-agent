@@ -89,6 +89,7 @@ Testing and security are part of every milestone, not deferred to the end.
 | M10.7 | Functional acceptance across M0–M10 |
 | M11 | Advanced agentic capabilities where justified |
 | M11.1 | Expanded public job discovery and employer coverage |
+| M11.2 | Adaptive planning and bounded specialist orchestration |
 | M11.5 | Premium UI/UX redesign, pending approval of visual mockups |
 | M12 | Benchmarks, documentation, and final demonstration |
 
@@ -288,6 +289,10 @@ Run the integrated local workflows, real Ollama and isolated LaTeX rendering, co
 ### M11.1 expanded employer discovery
 
 Discover supported board identifiers from known public links and existing job observations. Require permission confirmation before fetching a new source. Use career-specific search strategies and local preference-based scheduling without ranking by employer size or prestige. Rotate bounded cloud sources under per-board leases and provider cooldowns. Retire missing listings only after a complete snapshot and preserve provenance across local sources.
+
+### M11.2 adaptive agent planning
+
+Decompose supported compound Conversation goals into local catalogue, ranking, evidence, resume inventory and recruitment reviews. Run independent reads in pairs and checkpoint each result under the existing supervisor lease. Continue with saved records or report a skipped prerequisite when a tool is unavailable. An optional job evidence review uses only approved loopback Ollama with pinned inputs. Keep document generation, submissions and sending in their existing workflows.
 
 ## Operational limitations
 
