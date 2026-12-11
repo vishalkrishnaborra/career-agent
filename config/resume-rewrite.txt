@@ -4,3 +4,4 @@ Return a JSON object with at most one choice per supplied slot key, for example 
 Use the zero-based index of an option for that slot. Omit slots where no option improves the wording.
 Prefer wording that directly supports the confirmed keywords. Preserve accomplishments rather than reducing them to titles.
 Use only the options provided. Do not add claims or return prose.
+If current_option is present, it identifies the current wording by its zero-based index in options. Otherwise, current contains the current wording.

@@ -205,6 +205,45 @@ def configure(path, *providers, enabled=True):
     return ModelRouter({provider.id: provider for provider in providers}, credentials, generation_enabled=enabled)
 
 
+def test_public_duplicates_share_validated_response_and_report_redacted_metrics(tmp_path):
+    remote = MockProvider("openrouter", replies=[42])
+    router = configure(tmp_path, remote)
+
+    async def exercise():
+        answers = await asyncio.gather(*(router.generate("synthetic input", Result, privacy="public",
+            allowed_cloud=frozenset({"openrouter"})) for _ in range(5)))
+        assert [answer.value for answer in answers] == [42] * 5 and len(remote.prompts) == 1
+        decisions = router.store.decisions()
+        assert [item.outcome for item in decisions].count("cache_hit") == 4
+        assert all(item.context_bytes > 0 and item.provider == "openrouter" for item in decisions)
+        assert "synthetic input" not in str(decisions)
+
+    asyncio.run(exercise())
+
+
+def test_adaptive_order_uses_observed_latency_without_widening_privacy(tmp_path):
+    from backend.routing import RoutingDecision
+
+    local, remote = MockProvider("ollama", replies=[1]), MockProvider("openrouter", replies=[2])
+    router = configure(tmp_path, local, remote)
+    router.store.save_preferences(RoutingPreferences(adaptive=True, cache_seconds=0))
+
+    async def exercise():
+        await router.check(local)
+        await router.check(remote)
+        for _ in range(3):
+            for name, delay in (("ollama", 500), ("openrouter", 10)):
+                router.store.record_decision(RoutingDecision(task="planning", privacy="public", provider=name,
+                    outcome="selected", latency_ms=delay, context_bytes=100, pinned=False))
+        allowed = frozenset({"openrouter"})
+        assert (await router.generate("public sample", Result, privacy="public", allowed_cloud=allowed)).value == 2
+        assert router.store.decisions()[0].strategy == "latency"
+        assert (await router.generate("private sample", Result, privacy="local", allowed_cloud=allowed)).value == 1
+        assert remote.prompts == ["public sample"]
+
+    asyncio.run(exercise())
+
+
 def test_gemini_confirmation_is_scoped_and_quota_stops_fallback(tmp_path):
     gemini = MockProvider("gemini", replies=[7, ProviderError("quota_exhausted")], verified=False)
     fallback = MockProvider("openrouter")

@@ -358,14 +358,14 @@ async def recognize(page, url, source, *, reveal_steps=False):
     return {"platform": platform, "multi_step": steps, "fields": fields, "step_count": step_count}
 
 
-async def open_offline_preview(runtime, url, source, permit):
+async def open_offline_preview(runtime, url, source, permit, *, headless=False):
     for attempt in range(2):
         permit()
         browser = None
         ready = False
         try:
             browser = await runtime.chromium.launch(
-                executable_path=shutil.which("chromium"), headless=False, chromium_sandbox=True, timeout=7000,
+                executable_path=shutil.which("chromium"), headless=headless, chromium_sandbox=True, timeout=7000,
                 args=["--proxy-server=http://127.0.0.1:1", "--proxy-bypass-list=<-loopback>"],
             )
             context = await browser.new_context(offline=True, service_workers="block",

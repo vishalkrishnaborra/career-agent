@@ -14,7 +14,7 @@ const limits = [
   ["cache_seconds", "Public response cache seconds", 0, 300],
 ] as const;
 
-type Preferences = Record<(typeof tasks)[number], string[]> & Record<(typeof limits)[number][0], number>;
+type Preferences = Record<(typeof tasks)[number], string[]> & Record<(typeof limits)[number][0], number> & { adaptive: boolean };
 type Provider = {
   provider: string;
   label: string;
@@ -39,7 +39,10 @@ type Usage = {
   output_tokens: number | null;
   estimated_cost_usd: number | null;
   reported_cost_usd: number | null;
+  average_latency_ms: number | null;
 };
+type Decision = { task: string; privacy: string; provider: string | null; outcome: string;
+  latency_ms: number; context_bytes: number; pinned: boolean; strategy: string };
 
 const connectionLabels = {
   not_configured: "Setup required",
@@ -56,6 +59,7 @@ export default function AISettingsSection() {
   const [providers, setProviders] = useState<Provider[]>([]);
   const [selected, setSelected] = useState("gemini");
   const [usage, setUsage] = useState<Usage[]>([]);
+  const [decisions, setDecisions] = useState<Decision[]>([]);
   const [preferences, setPreferences] = useState<Preferences | null>(null);
   const [orders, setOrders] = useState<Record<(typeof tasks)[number], string>>({ planning: "", extraction: "", evaluation: "" });
   const [model, setModel] = useState("");
@@ -89,10 +93,13 @@ export default function AISettingsSection() {
   }
 
   async function refreshProviders() {
-    const [providerResponse, usageResponse] = await Promise.all([request("providers"), request("usage")]);
+    const [providerResponse, usageResponse, decisionResponse] = await Promise.all([
+      request("providers"), request("usage"), request("routing/decisions"),
+    ]);
     const entries: Provider[] = await providerResponse.json();
     setProviders(entries);
     setUsage(await usageResponse.json());
+    setDecisions(await decisionResponse.json());
     return entries;
   }
 
@@ -150,6 +157,7 @@ export default function AISettingsSection() {
   function lock() {
     setProviders([]);
     setUsage([]);
+    setDecisions([]);
     setPreferences(null);
     setKey("");
     setModel("");
@@ -228,6 +236,10 @@ export default function AISettingsSection() {
             <fieldset className="space-y-3" disabled={busy}>
               <legend className="font-medium">Routing preferences</legend>
               <p className="supporting-text">Enter provider IDs in priority order, separated by commas. Use ollama, openrouter, gemini, or groq. A blank list pauses that task type.</p>
+              <label><input type="checkbox" checked={preferences.adaptive}
+                onChange={(event) => setPreferences({ ...preferences, adaptive: event.target.checked })} />{" "}
+                Adapt unpinned routing using observed latency and context capacity
+              </label>
               <div className="grid gap-4 md:grid-cols-3">
                 {tasks.map((task) => <label className="profile-field capitalize" key={task}>{task}<input className={inputClass} value={orders[task]} onChange={(event) => setOrders({ ...orders, [task]: event.target.value })} /></label>)}
               </div>
@@ -241,14 +253,20 @@ export default function AISettingsSection() {
             <h3 className="font-medium">Usage today (UTC)</h3>
             <div className="overflow-x-auto">
               <table className="supporting-text min-w-full text-left">
-                <thead><tr>{["Provider", "Checks", "Requests", "Responses", "Input tokens", "Output tokens", "Estimated USD", "Reported USD"].map((label) => <th className="pr-3" key={label} scope="col">{label}</th>)}</tr></thead>
+                <thead><tr>{["Provider", "Checks", "Requests", "Responses", "Input tokens", "Output tokens", "Average latency (ms)", "Estimated USD", "Reported USD"].map((label) => <th className="pr-3" key={label} scope="col">{label}</th>)}</tr></thead>
                 <tbody>
                   {usage.map((item) => <tr key={item.provider}><th className="pr-3" scope="row">{providers.find((entry) => entry.provider === item.provider)?.label}</th>
-                    {[item.checks, item.requests, item.responses, item.input_tokens, item.output_tokens, item.estimated_cost_usd, item.reported_cost_usd].map((value, index) => <td className="pr-3" key={index}>{value ?? "—"}</td>)}
+                    {[item.checks, item.requests, item.responses, item.input_tokens, item.output_tokens, item.average_latency_ms, item.estimated_cost_usd, item.reported_cost_usd].map((value, index) => <td className="pr-3" key={index}>{value ?? "—"}</td>)}
                   </tr>)}
                 </tbody>
               </table>
             </div>
+            {!!decisions.length && <details><summary>Recent routing decisions</summary>
+              <ul>{decisions.slice(0, 10).map((decision, index) => <li key={index}>
+                {decision.task} · {decision.privacy} · {decision.provider ?? "No response provider"} · {decision.outcome.replaceAll("_", " ")}
+                {" · "}{decision.pinned ? "approved route" : decision.strategy} · {decision.latency_ms} ms · {decision.context_bytes} context bytes
+              </li>)}</ul>
+            </details>}
             <button className={actionClass} disabled={busy} onClick={() => void run(async () => { await refreshProviders(); })} type="button">Refresh status and usage</button>{" "}
             <button className={actionClass} disabled={busy} onClick={lock} type="button">Close settings</button>
           </div>

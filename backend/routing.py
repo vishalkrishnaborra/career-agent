@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import json
 import sqlite3
 import time
@@ -41,6 +42,7 @@ class RoutingPreferences(BaseModel):
     retries: int = Field(default=1, ge=0, le=2)
     context_bytes: int = Field(default=12000, ge=1024, le=64000)
     cache_seconds: int = Field(default=120, ge=0, le=300)
+    adaptive: bool = False
 
     @model_validator(mode="after")
     def unique_order(self) -> RoutingPreferences:
@@ -72,6 +74,18 @@ class Usage(BaseModel):
     output_tokens: int | None = None
     estimated_cost_usd: float | None = None
     reported_cost_usd: float | None = None
+    average_latency_ms: int | None = None
+
+
+class RoutingDecision(BaseModel):
+    task: Task
+    privacy: Literal["local", "public"]
+    provider: ProviderID | None
+    outcome: Literal["selected", "cache_hit", "paused", "context_limit", "rejected"]
+    latency_ms: int
+    context_bytes: int
+    pinned: bool
+    strategy: Literal["configured", "latency", "headroom"] = "configured"
 
 
 class _Probe(BaseModel):
@@ -116,6 +130,9 @@ class RoutingStore:
                     requests INTEGER NOT NULL DEFAULT 0, responses INTEGER NOT NULL DEFAULT 0,
                     input_tokens INTEGER, output_tokens INTEGER, reported_cost_usd REAL,
                     PRIMARY KEY(day, provider)
+                );
+                CREATE TABLE IF NOT EXISTS routing_decisions (
+                    seq INTEGER PRIMARY KEY, day TEXT NOT NULL, data TEXT NOT NULL
                 );
             """)
             if write:
@@ -251,11 +268,35 @@ class RoutingStore:
                 row["provider"]: dict(row)
                 for row in db.execute("SELECT * FROM routing_usage WHERE day = ?", (_day(),)).fetchall()
             }
+            latency = {row["provider"]: row["latency"] for row in db.execute("""
+                SELECT json_extract(data,'$.provider') AS provider,
+                       CAST(AVG(json_extract(data,'$.latency_ms')) AS INTEGER) AS latency
+                FROM routing_decisions WHERE day=? AND json_extract(data,'$.outcome')='selected'
+                GROUP BY provider
+            """, (_day(),))}
         return [
-            Usage.model_validate({**records.get(provider, {}), "provider": provider,
+            Usage.model_validate({**records.get(provider, {}), "provider": provider, "average_latency_ms": latency.get(provider),
                 "estimated_cost_usd": 0.0 if records.get(provider, {}).get("requests") else None})
             for provider in providers
         ]
+
+    def record_decision(self, decision: RoutingDecision) -> None:
+        with self._db(write=True) as db:
+            db.execute("INSERT INTO routing_decisions(day,data) VALUES (?,?)", (_day(), decision.model_dump_json()))
+            db.execute("DELETE FROM routing_decisions WHERE seq <= (SELECT MAX(seq)-200 FROM routing_decisions)")
+
+    def decisions(self) -> list[RoutingDecision]:
+        with self._db() as db:
+            return [RoutingDecision.model_validate_json(row["data"]) for row in
+                    db.execute("SELECT data FROM routing_decisions WHERE day=? ORDER BY seq DESC LIMIT 50", (_day(),))]
+
+    def latency_samples(self, task: Task) -> dict[str, int]:
+        samples: dict[str, list[int]] = {}
+        for decision in self.decisions():
+            if (decision.task == task and decision.privacy == "public" and decision.provider
+                    and decision.outcome == "selected" and not decision.pinned):
+                samples.setdefault(decision.provider, []).append(decision.latency_ms)
+        return {provider: sorted(values)[len(values) // 2] for provider, values in samples.items() if len(values) >= 3}
 
 
 def _quota_delay(quota: QuotaSnapshot | None) -> float:
@@ -285,6 +326,7 @@ class ModelRouter:
         self.generation_enabled = generation_enabled
         self.require_approval = require_approval
         self._cache: OrderedDict[str, tuple[float, str]] = OrderedDict()
+        self._public_slots = [asyncio.Lock() for _ in range(32)]
 
     def view(self, provider: ModelProvider) -> ProviderView:
         settings = self.credentials.settings(provider)
@@ -328,6 +370,37 @@ class ModelRouter:
         self.store.record_probe(provider.id, version, probe)
         return self.store.probe(provider.id, version) or probe
 
+    def _prefer(self, eligible, task, size):
+        """Adapt between comparable, currently eligible routes only."""
+        if len(eligible) < 2:
+            return eligible, "configured"
+        samples = self.store.latency_samples(task)
+        observed = {}
+        now = time.time()
+        for provider in eligible:
+            version = self.credentials.version(provider.id)
+            probe = self.store.probe(provider.id, version)
+            if not (probe and probe.info and probe.info.structured and probe.info.context_tokens
+                    and now - probe.checked_at < _PROBE_TTL and not probe.error
+                    and not probe.cost_alert and probe.blocked_until <= now
+                    and not _quota_delay(probe.info.quota)
+                    and (self.store.confirmed(provider.id, version) if provider.id == "gemini" else probe.info.zero_cost_verified)
+                    and size + 1280 <= probe.info.context_tokens):
+                # Preserve configured priority and hard quota stops when availability changes.
+                return eligible, "configured"
+            observed[provider.id] = probe.info.context_tokens
+        if size >= 4000:
+            return sorted(eligible, key=lambda provider: -observed[provider.id]), "headroom"
+        if all(provider.id in samples for provider in eligible):
+            return sorted(eligible, key=lambda provider: samples[provider.id]), "latency"
+        return eligible, "configured"
+
+    def _decision(self, **data) -> None:
+        try:
+            self.store.record_decision(RoutingDecision(**data))
+        except (sqlite3.Error, VaultError):
+            logging.getLogger(__name__).warning("Routing metrics could not be recorded.")
+
     async def generate(
         self, prompt: str, output: type[_Output], *, task: Task = "planning",
         privacy: Literal["local", "public"] = "local",
@@ -340,20 +413,45 @@ class ModelRouter:
             raise ProviderError("invalid_request")
         policy = self.store.preferences()
         schema = output.model_json_schema()
-        context = json.dumps([prompt, schema], ensure_ascii=False, separators=(",", ":")).encode()
+        schema_bytes = json.dumps(schema, ensure_ascii=False, separators=(",", ":")).encode()
+        context = prompt.encode() + b"\0" + schema_bytes
+        started = time.monotonic()
+        provider_id, outcome, strategy = None, "paused", "configured"
         if len(context) > policy.context_bytes:
+            self._decision(task=task, privacy=privacy, provider=None,
+                outcome="context_limit", latency_ms=0, context_bytes=len(context), pinned=permit is not None)
             raise ProviderError("context_limit")
         eligible = [
             self.providers[name] for name in getattr(policy, task)
             if name in self.providers and (name == "ollama" or (privacy == "public" and name in allowed_cloud))
             and (permit is None or name == permit.provider)
         ]
+        if policy.adaptive and permit is None:
+            eligible, strategy = self._prefer(eligible, task, len(context))
+        # Approved and private calls never share work. Public duplicates wait for the
+        # first call to populate its validated cache entry.
+        slot = self._public_slots[sha256(context).digest()[0] % len(self._public_slots)]
         try:
             route_timeout = LOCAL_MODEL_ROUTE_TIMEOUT if any(provider.id == "ollama" for provider in eligible) else _ROUTE_TIMEOUT
             async with asyncio.timeout(route_timeout):
-                return await self._route(eligible, policy, task, privacy, prompt, schema, context, output, permit)
+                if permit is None and privacy == "public" and policy.cache_seconds:
+                    async with slot:
+                        result, provider_id, outcome = await self._route(
+                            eligible, policy, task, privacy, prompt, schema, context, output, permit)
+                else:
+                    result, provider_id, outcome = await self._route(
+                        eligible, policy, task, privacy, prompt, schema, context, output, permit)
+                return result
         except TimeoutError:
             raise RoutingPaused() from None
+        except ProviderError as error:
+            if not isinstance(error, RoutingPaused):
+                outcome = "rejected"
+            raise
+        finally:
+            self._decision(task=task, privacy=privacy, provider=provider_id,
+                outcome=outcome, latency_ms=round((time.monotonic() - started) * 1000),
+                context_bytes=len(context), pinned=permit is not None, strategy=strategy)
 
     async def _route(self, eligible, policy, task, privacy, prompt, schema, context, output, permit):
         next_times: list[float] = []
@@ -413,14 +511,17 @@ class ModelRouter:
                             raise RoutingPaused(probe.blocked_until)
                         next_times.append(probe.blocked_until)
                     continue
-                if len(context) + 1280 > info.context_tokens:
+                budget = len(context) + 1280  # Conservative UTF-8 bound plus output and provider framing.
+                if budget > info.context_tokens:
                     continue
                 # A cache hit still requires an eligible route and the same provider configuration.
                 fingerprint = sha256(f"{provider.id}:{version}:{task}:{privacy}:".encode() + context).hexdigest()
                 cached = self._cache.get(fingerprint) if permit is None and privacy == "public" and policy.cache_seconds else None
                 if cached and time.monotonic() - cached[0] <= policy.cache_seconds:
+                    if self.credentials.version(provider.id) != version or gemini and not self.store.confirmed(provider.id, version):
+                        continue
                     self._cache.move_to_end(fingerprint)
-                    return validate_reply(cached[1], output)
+                    return validate_reply(cached[1], output), provider.id, "cache_hit"
                 warm = getattr(provider, "warm_model", None) if local else None
                 if warm:
                     try:
@@ -477,7 +578,7 @@ class ModelRouter:
                     self._cache.move_to_end(fingerprint)
                     if len(self._cache) > 64:
                         self._cache.popitem(last=False)
-                return result
+                return result, provider.id, "selected"
             if round_number == policy.retries or not retry_delays:
                 break
             await asyncio.sleep(max(retry_delays) + 0.005)

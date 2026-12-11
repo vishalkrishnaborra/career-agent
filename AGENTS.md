@@ -27,6 +27,7 @@
 - Prefer simple functions over unnecessary classes. Split files when responsibility or maintainability requires it, not arbitrarily.
 - Avoid duplicated documentation and configuration; reuse existing code before adding new modules.
 - Never sacrifice security, correctness, or testability merely to reduce code size.
+- Run automated Chromium, Chrome, and Playwright tests headless by default. Use visible browser sessions only when a manual intervention or visual validation explicitly requires one.
 - At the start of each new session, read [docs/BLUEPRINT.md](./docs/BLUEPRINT.md) and [docs/PROGRESS.md](./docs/PROGRESS.md).
 - Write public project content, interface text, comments and GitHub descriptions in natural, simple language. Keep it accurate, concise and professional; avoid unnecessary buzzwords, exaggerated claims, repetition, excessive headings, decorative emojis and corporate phrasing.
 - Start commit messages with a natural action ending in "-ing" (for example, "Setting the backend and frontend for FRIDAY"). Do not use conventional prefixes such as `feat:`, `fix:`, `chore:` or `refactor:`.

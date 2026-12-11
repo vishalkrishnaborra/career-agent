@@ -52,7 +52,7 @@ _ALIASES = {
     "profile": "summary", "professional-summary": "summary", "work": "experience", "work-experience": "experience",
     "courses": "coursework", "course": "coursework", **dict.fromkeys(("name", "focus", "contact", "phone", "email"), "keep"),
 }
-_PROMPT = (CONFIG_DIR / "resume-rewrite.txt").read_text(encoding="utf-8").strip()
+_PROMPT, _COMPACT_WORDING = (CONFIG_DIR / "resume-rewrite.txt").read_text(encoding="utf-8").strip().rsplit("\n", 1)
 
 
 class CareerConfig(TemplateModel):
@@ -160,12 +160,15 @@ class RewriteInput(TemplateModel):
     current: list[str]
 
     def prompt(self) -> str:
-        data = {
-            "keywords": self.keywords,
-            **{f"slot_{index}": {"section": slot, "current": self.current[index], "options": self.wording[index]}
-               for index, slot in enumerate(self.slots)},
-        }
-        return f"{_PROMPT}\nData:\n{json.dumps(data, ensure_ascii=False, separators=(',', ':'))}"
+        data = {"keywords": self.keywords}
+        repeated_bytes = sum(len(current.encode()) for current, options in zip(self.current, self.wording, strict=True)
+                             if current in options)
+        compact = repeated_bytes >= 450
+        for index, (slot, options, current) in enumerate(zip(self.slots, self.wording, self.current, strict=True)):
+            selection = {"current_option": options.index(current)} if compact and current in options else {"current": current}
+            data[f"slot_{index}"] = {"section": slot, **selection, "options": options}
+        instructions = f"{_PROMPT}\n{_COMPACT_WORDING}" if compact else _PROMPT
+        return f"{instructions}\nData:\n{json.dumps(data, ensure_ascii=False, separators=(',', ':'))}"
 
     def response_model(self) -> type[TemplateModel]:
         return create_model("ResumeWordingSelection", __base__=TemplateModel, **{

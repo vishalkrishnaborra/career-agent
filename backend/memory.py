@@ -284,20 +284,22 @@ class Memory:
                     or (entry.agent and entry.agent != scope.agent)
                     or (entry.task and entry.task != scope.task)
                     or (entry.delegates and scope.agent not in entry.delegates)
-                    or (entry.kind in _AUDIENCE and scope.agent not in _AUDIENCE[entry.kind])
-                    or self._status(entry, sources, conflicts) == "outdated"):
+                    or (entry.kind in _AUDIENCE and scope.agent not in _AUDIENCE[entry.kind])):
+                continue
+            status = self._status(entry, sources, conflicts)
+            if status == "outdated":
                 continue
             specificity = 4 * bool(entry.career_id) + 2 * bool(entry.task) + bool(entry.agent)
-            eligible.append((specificity, row, entry))
+            eligible.append((specificity, row, entry, status))
         # Relevance is deterministic. A more specific choice shadows a broader one.
         ordered, options = [], {}
-        for score, row, entry in sorted(eligible, key=lambda item: (-item[0], -item[1]["updated"], item[1]["id"])):
+        for score, row, entry, status in sorted(eligible, key=lambda item: (-item[0], -item[1]["updated"], item[1]["id"])):
             if entry.option:
                 if entry.kind not in options:
                     options[entry.kind] = (score, {entry.option})
                 elif options[entry.kind][0] == score:
                     options[entry.kind][1].add(entry.option)
-            if self._status(entry, sources, conflicts) == "current":
+            if status == "current":
                 ordered.append((score, row, entry))
         recalled, seen = [], set()
         for score, row, entry in ordered:

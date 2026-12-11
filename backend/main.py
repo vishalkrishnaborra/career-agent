@@ -78,7 +78,7 @@ from backend.workflow_store import WorkflowError, WorkflowStart, WorkflowState
 from backend.workflows import WorkflowEngine
 from backend.specialist_tools import ToolRegistry
 from backend.providers import GroqProvider, OllamaProvider, OpenRouterProvider
-from backend.routing import ModelRouter, ProviderID, ProviderView, RoutingPreferences, Usage
+from backend.routing import ModelRouter, ProviderID, ProviderView, RoutingDecision, RoutingPreferences, Usage
 from backend.resume_templates import TemplateError, TemplateStore, VersionGuard, _body, template_router
 from backend.resume_tailoring import (
     CareerConfig, CareerEdit, DeleteVersion, DraftScope, EditDraft, RenderDecision, RenderReview,
@@ -1094,6 +1094,10 @@ def create_app(
     @ai.get("/usage")
     def routing_usage() -> list[Usage]:
         return router.store.usage(providers)
+
+    @ai.get("/routing/decisions")
+    def routing_decisions() -> list[RoutingDecision]:
+        return router.store.decisions()
 
     @ai.get("/settings", response_model=ProviderSettings)
     def ai_settings(provider: ProviderID = "gemini") -> ProviderSettings:

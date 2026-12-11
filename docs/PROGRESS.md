@@ -64,6 +64,7 @@
 | M10.7 — Final functional acceptance testing | Acceptance matrix records local results and hosted blockers |
 | M11.1 — Expanded job discovery and employer coverage | Multi-board scheduling, public source suggestions and career strategies implemented locally |
 | M11.2 — Adaptive agent planning and tool orchestration | Bounded compound goals, parallel local reviews and task recovery |
+| M11.3 — Intelligent model routing and context optimization | Adaptive routing, compact evidence context and redacted decision metrics |
 
 ## M0.5 verified results
 
@@ -527,3 +528,12 @@ This file records milestone status only; it does not define requirements for pen
 - Compound goals cover the registered local reviews. Live discovery, document generation, applications and sending retain their existing scoped workflows. No new dependency or MCP integration was needed.
 - Chrome exercised the compound plan, approval, resume, progress and results through the local dashboard. TypeScript, the production build, all 12 Worker and PWA tests, npm audit and `pip check` passed. OSV still reports the same four transitive `orjson` advisories. The existing public Python deployment gate remains in effect.
 - The final real-LaTeX regression passed 278 backend tests with three opt-in local inference cases skipped. All three live Ollama cases passed in the separate live-enabled run, including the approved compound goal with `qwen3:4b`. The conversation regression caught a label change for unsupported commands. The fix restored the clarification label and passed the final rerun.
+
+## M11.3 intelligent model routing and context optimization
+
+- Verified `3510ee7`. AI Settings offers adaptive ordering for unpinned requests. It uses recent same-task latency when enough samples exist and context headroom for larger inputs. Existing free-tier, quota, capability, privacy and provider-approval checks still apply. The dashboard reports latency, context size and redacted route outcomes.
+- Approved and private calls stay outside the shared response cache. Concurrent identical public requests can reuse a validated response only on a currently eligible provider configuration. Semantic job review prioritizes confirmed labels relevant to the explicit requirements when the input exceeds its label limit. Memory retrieval retains task, agent, career and thread scope. Resume wording review references the existing option by index where possible and retains exact wording alternatives. Older wording review digests need a fresh review when their prompt changes.
+- Three paired real `qwen3:4b` runs used 589 versus 502 input tokens per request and 57 output tokens in both variants. Median latency was 2,009 ms before compression and 2,034 ms after it. All six expected evidence-backed options were selected in every run. An initial short-prompt quality regression led to retaining the original format for short reviews. The final live workflow regenerated and approved both one-page PDF fixtures successfully.
+- The updated approved Gemini route correctly returned 42 for a synthetic arithmetic request in 2,674 ms end to end, with 18 input tokens and 11 output tokens. The baseline request ended after 5,128 ms with uncertain delivery and no usable result. It was left unretried. This pair does not establish a cloud speedup. Gemini did not report a monetary cost field. The saved free-tier confirmation and daily limits governed both requests.
+- Browser regressions run headless, including the carried-forward preference in `AGENTS.md`. No deployment was activated. The existing public Python deployment gate remains in effect.
+- The final headless backend suite passed 280 tests with real LaTeX, with three opt-in Ollama tests passed separately. The additional lossless prompt-compaction test passed separately. All 12 Worker and PWA checks, TypeScript, the production build, npm audit and `pip check` passed. OSV still flags the four known transitive `orjson` advisories.

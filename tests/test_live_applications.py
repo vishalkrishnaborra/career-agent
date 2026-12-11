@@ -1,5 +1,4 @@
-﻿import asyncio
-import os
+import asyncio
 import shutil
 import ssl
 from datetime import UTC, datetime, timedelta
@@ -121,7 +120,7 @@ def portal(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("suffix, expected", [("confirmed", "submitted"), ("uncertain", "uncertain"), ("failed", "failed")])
-@pytest.mark.skipif(not shutil.which("chromium") or not os.environ.get("DISPLAY"), reason="Requires visible Chromium")
+@pytest.mark.skipif(not shutil.which("chromium"), reason="Requires Chromium")
 def test_network_application_dispatch(tmp_path, monkeypatch, portal, suffix, expected):
     records, receipt = portal
     url = f"https://{HOST}/jobs/{suffix}"

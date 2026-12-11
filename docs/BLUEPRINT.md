@@ -90,6 +90,7 @@ Testing and security are part of every milestone, not deferred to the end.
 | M11 | Advanced agentic capabilities where justified |
 | M11.1 | Expanded public job discovery and employer coverage |
 | M11.2 | Adaptive planning and bounded specialist orchestration |
+| M11.3 | Model routing and evidence-preserving context optimization |
 | M11.5 | Premium UI/UX redesign, pending approval of visual mockups |
 | M12 | Benchmarks, documentation, and final demonstration |
 
@@ -293,6 +294,10 @@ Discover supported board identifiers from known public links and existing job ob
 ### M11.2 adaptive agent planning
 
 Decompose supported compound Conversation goals into local catalogue, ranking, evidence, resume inventory and recruitment reviews. Run independent reads in pairs and checkpoint each result under the existing supervisor lease. Continue with saved records or report a skipped prerequisite when a tool is unavailable. An optional job evidence review uses only approved loopback Ollama with pinned inputs. Keep document generation, submissions and sending in their existing workflows.
+
+### M11.3 model routing and context optimization
+
+Keep the configured order for each task and offer adaptive ordering for unpinned requests with verified compatible routes. Use observed latency for small requests and context headroom for larger ones. Bound serialized inputs, keep approved private reviews local, compact repeated wording without changing the available choices and retain scoped memory retrieval. Coalesce duplicate public requests through the existing validated cache. Record redacted routing decisions and provider usage.
 
 ## Operational limitations
 

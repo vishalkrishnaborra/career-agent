@@ -720,10 +720,18 @@ class JobMatching:
         requirements = listing_requirements(job.details).requirements
         unmatched = sorted({_normalized(name) for name in requirements.required_skills or []
                             if _normalized(name) not in skills and _skill_requirements(name) == [name]})[:24]
-        confirmed = sorted(name for name in skills if _skill_requirements(name) == [name])[:24]
+        confirmed = sorted(name for name in skills if _skill_requirements(name) == [name])
         if not unmatched or not confirmed:
             raise JobError(409, "Semantic review needs an unmatched explicit requirement and at least one confirmed skill label.")
-        return SemanticInput(requirements=unmatched, confirmed_skills=confirmed)
+        if len(confirmed) > 24:
+            requirement_terms = [set(re.findall(r"[^\W_]+", label)) for label in unmatched]
+
+            def overlap(label):
+                terms = set(re.findall(r"[^\W_]+", label))
+                return max(len(terms & wanted) for wanted in requirement_terms)
+
+            confirmed.sort(key=overlap, reverse=True)
+        return SemanticInput(requirements=unmatched, confirmed_skills=confirmed[:24])
 
     def _evaluate(self, job_id, details, status, moment, context, fingerprint, *, force=False):
         revision = sha256(details.encode()).digest()

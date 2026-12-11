@@ -1,5 +1,4 @@
-﻿import asyncio
-import os
+import asyncio
 import shutil
 
 import httpx
@@ -11,7 +10,7 @@ from test_live_applications import HOST, LETTER, PDF, portal
 from test_resume_tailoring import TOKEN, make_app, send
 
 
-@pytest.mark.skipif(not shutil.which("chromium") or not os.environ.get("DISPLAY"), reason="Requires visible Chromium")
+@pytest.mark.skipif(not shutil.which("chromium"), reason="Requires Chromium")
 def test_batch_dispatch_isolates_outcomes_and_recovers_pending_work(tmp_path, monkeypatch, portal):
     records, receipt = portal
 
@@ -174,7 +173,7 @@ def test_batch_dispatch_isolates_outcomes_and_recovers_pending_work(tmp_path, mo
     asyncio.run(exercise())
 
 
-@pytest.mark.skipif(not shutil.which("chromium") or not os.environ.get("DISPLAY"), reason="Requires visible Chromium")
+@pytest.mark.skipif(not shutil.which("chromium"), reason="Requires Chromium")
 def test_worker_fifth_job_captcha_does_not_block_remaining_nine(tmp_path, monkeypatch, portal):
     records, _ = portal
     monkeypatch.setenv("FRIDAY_WORKER_AUTOMATION", "1")

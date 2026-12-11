@@ -1,6 +1,5 @@
-﻿import asyncio
+import asyncio
 import json
-import os
 import shutil
 
 import httpx
@@ -37,7 +36,7 @@ CUSTOM = NATIVE.replace('<label>Degree<select name="education" required><option 
                         '<div role="listbox" id="degrees" hidden><div role="option">Bachelor</div></div>').encode()
 
 
-@pytest.mark.skipif(not shutil.which("chromium") or not os.environ.get("DISPLAY"), reason="Requires visible Chromium")
+@pytest.mark.skipif(not shutil.which("chromium"), reason="Requires Chromium")
 def test_dynamic_native_batch_uses_exact_multipart_and_separate_authorization(tmp_path, monkeypatch, portal):
     records, _ = portal
     monkeypatch.setenv("FRIDAY_BROWSER_DISCOVERY_ORIGINS", ORIGIN)
