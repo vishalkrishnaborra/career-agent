@@ -10,6 +10,8 @@ const keys = {
   answer_review: { name: "Application review order", task: "application", options: ["screening_first", "standard_first"] },
   message_style: { name: "Outreach message style", task: "communication", options: ["concise", "balanced"] },
   workflow_pause: { name: "Specialist review pause", task: "specialist_review", options: ["pause", "continue"] },
+  discovery_strategy: { name: "Discovery source priority", task: "discovery", options: ["balanced", "outcome_assisted"] },
+  preparation_strategy: { name: "Shortlist preparation order", task: "preparation", options: ["fit_first", "deadline_first"] },
 };
 type Key = keyof typeof keys;
 type State = { settings: { revision: number; enabled: boolean }; careers: { id: string; name: string }[] };
@@ -65,6 +67,8 @@ export default function LearningPanel() {
       })}>{state.settings.enabled ? "Pause learning" : "Enable learning"}</button>
       <p className="text-sm">Approved changes stay in effect until rolled back.</p>
       <p className="text-sm"><a className="underline" href="#analytics">Review application outcome evidence</a> before recording a preference from past results.</p>
+      {key === "discovery_strategy" && <p className="text-sm">Outcome assisted uses comparable recorded interviews to break ties between due sources.</p>}
+      {key === "preparation_strategy" && <p className="text-sm">Deadline first prioritizes eligible shortlisted drafts with deadlines in the next three days.</p>}
       <label>Preference<select className={input} value={key} onChange={(e) => { setKey(e.target.value as Key); clearReview(); }}>
         {Object.entries(keys).map(([id, item]) => <option value={id} key={id}>{item.name}</option>)}
       </select></label>

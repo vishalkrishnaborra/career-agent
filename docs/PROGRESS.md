@@ -65,6 +65,7 @@
 | M11.1 — Expanded job discovery and employer coverage | Multi-board scheduling, public source suggestions and career strategies implemented locally |
 | M11.2 — Adaptive agent planning and tool orchestration | Bounded compound goals, parallel local reviews and task recovery |
 | M11.3 — Intelligent model routing and context optimization | Adaptive routing, compact evidence context and redacted decision metrics |
+| M11.4 — Outcome-driven intelligence and agent evaluation | Career-scoped comparisons, approved strategies and reproducible evaluation fixtures |
 
 ## M0.5 verified results
 
@@ -537,3 +538,10 @@ This file records milestone status only; it does not define requirements for pen
 - The updated approved Gemini route correctly returned 42 for a synthetic arithmetic request in 2,674 ms end to end, with 18 input tokens and 11 output tokens. The baseline request ended after 5,128 ms with uncertain delivery and no usable result. It was left unretried. This pair does not establish a cloud speedup. Gemini did not report a monetary cost field. The saved free-tier confirmation and daily limits governed both requests.
 - Browser regressions run headless, including the carried-forward preference in `AGENTS.md`. No deployment was activated. The existing public Python deployment gate remains in effect.
 - The final headless backend suite passed 280 tests with real LaTeX, with three opt-in Ollama tests passed separately. The additional lossless prompt-compaction test passed separately. All 12 Worker and PWA checks, TypeScript, the production build, npm audit and `pip check` passed. OSV still flags the four known transitive `orjson` advisories.
+
+## M11.4 outcome-driven intelligence and agent evaluation
+
+- Verified `deaa173`. Career reviews now pair same-career source and tailoring comparisons with recorded sample sizes, submitted resume references and explicit uncertainty. Each comparable group requires at least ten submissions that have had 30 days to mature and a recorded response or outcome for at least half of the group. Signals also require separated Wilson intervals. Sparse or poorly tracked data produces guidance to gather evidence. Skill roadmaps distinguish unconfirmed proficiency from missing evidence.
+- Approved learning choices can use a supported source signal only as a tie-breaker among due, otherwise comparable local discovery sources. Deadline-first preparation can prioritize shortlisted drafts due in the next three days while retaining eligibility, minimum fit, draft limits and existing approval controls. Neither strategy writes qualification claims or interprets rejection reasons. Approval is explicit and uses the current evidence token and existing rollback history.
+- The [evaluation fixtures](./EVALUATION.md) document expected eligibility, factuality, planning, outcome and recovery measurements. The compact synthetic wording fixture fell from 3,190 to 2,583 UTF-8 bytes and preserved all six exact wording scopes.
+- The headless regression passed all 292 backend tests with real `qwen3:4b` and LaTeX, including five of five expected eligibility labels, two structurally valid and approved one-page PDFs for the synthetic roles, and the approved compound goal. Controlled recovery reused the completed evidence read, resumed the unfinished one, and did not replay uncertain submission. The 12 Worker and PWA checks, TypeScript, production build, npm audit and `pip check` passed. OSV reported the same four transitive `orjson` advisories, and the public Python deployment gate remains in effect.

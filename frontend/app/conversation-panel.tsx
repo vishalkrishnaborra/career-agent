@@ -16,7 +16,7 @@ type Run = { id: string; status: string; stage: string; agents: string[]; comple
   approval: Approval | null; activity: { at: string; tool: string; tool_status: string | null }[];
   discovery: { total: number; matches: Job[] } | null; sources: { source_id: string; status: string; added: number }[];
   documents?: Draft[]; application?: Job & { ready: boolean; unanswered: number; concerns: string[] };
-  career?: { roles: string[]; recommendations: { key: string; title: string; reason: string }[] };
+  career?: { roles: string[]; recommendations: { key: string; title: string; reason: string; uncertainty?: string }[] };
   goal_steps?: GoalStep[]; goal_progress?: GoalProgress[]; semantic_suggestions?: number | null;
 };
 
@@ -109,7 +109,8 @@ function RunCard({ run, turn, busy, control, choose }: {
     {run.career && <div className="space-y-2">
       <p>Career review · {run.career.roles.join(", ") || "No target roles selected"}</p>
       <ul className="list-disc pl-5">{run.career.recommendations.slice(0, 5).map((item) =>
-        <li key={item.key}><strong>{item.title}</strong><p>{item.reason}</p></li>)}</ul>
+        <li key={item.key}><strong>{item.title}</strong><p>{item.reason}</p>
+          {item.uncertainty && <p className="supporting-text">{item.uncertainty}</p>}</li>)}</ul>
       <a className="underline" href="#career-workflows">Open career reviews</a>
     </div>}
   </div>;

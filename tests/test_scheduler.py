@@ -215,3 +215,92 @@ def test_scheduled_discovery_skips_only_cloud_owned_boards(tmp_path, monkeypatch
     scheduler = app.state.scheduler
     asyncio.run(scheduler.handlers["discovery"](lambda: None, scheduler))
     assert calls == ["/v1/boards/local-board/jobs"]
+
+
+def test_discovery_outcomes_require_approved_strategy(tmp_path, monkeypatch):
+    async def exercise():
+        app, _, template_id = make_app(tmp_path)
+        scheduler = app.state.scheduler
+        discovery = app.state.job_discovery
+        monkeypatch.setattr("backend.jobs._REFRESH_INTERVAL", 0)
+        monkeypatch.setattr("backend.jobs._HOST_INTERVAL", 0)
+        calls, reports = [], []
+
+        def fetch(request):
+            calls.append(request.url.host)
+            return httpx.Response(200, json=[] if request.url.host == "api.lever.co"
+                                  else {"jobs": [], "meta": {"total": 0}})
+
+        discovery.transport = httpx.MockTransport(fetch)
+        for board in ("one", "two", "three"):
+            discovery.store.add_source(SourceInput(provider="greenhouse", board=board, company="Synthetic Employer",
+                                                   permission_confirmed=True))
+        discovery.store.add_source(SourceInput(provider="lever", board="four", company="Synthetic Employer",
+                                               permission_confirmed=True))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test",
+                                     headers={"Authorization": "Bearer " + TAILORING_TOKEN}) as client:
+            _, career, _ = await seed_tailoring(client, template_id)
+
+            def analytics(*args, **kwargs):
+                reports.append(True)
+                return {"strategy_evidence": [{"career_id": career["id"], "dimension": "source", "value": "lever"}]}
+
+            monkeypatch.setattr(app.state.analytics, "report", analytics)
+            assert (await client.put("/api/learning/settings", json={"revision": 0, "enabled": True})).is_success
+            scope = {"career_id": career["id"], "setting": "discovery_strategy", "task": "discovery", "value": "outcome_assisted"}
+            proposal = (await client.post("/api/learning/feedback", json=scope)).json()
+            await scheduler.handlers["discovery"](lambda: None, scheduler)
+            assert not reports
+            with scheduler._db(write=True) as db:
+                db.execute("DELETE FROM source_runs")
+            with discovery.store._connection(write=True) as db:
+                db.execute("UPDATE discovery_sources SET next_allowed=NULL")
+            accepted = await client.post("/api/learning/approve", json={
+                **scope, "token": proposal["choices"][0]["token"], "confirmed": True})
+            assert accepted.is_success
+            calls.clear()
+            await scheduler.handlers["discovery"](lambda: None, scheduler)
+            assert reports == [True] and calls[0] == "api.lever.co"
+
+    asyncio.run(exercise())
+
+
+def test_approved_deadline_strategy_prioritizes_preparation_without_rendering(tmp_path):
+    async def exercise():
+        app, _, template_id = make_app(tmp_path)
+        scheduler = app.state.scheduler
+        scheduler.now = lambda: instant("2027-01-21T04:00:00+00:00")
+        config(scheduler, minimum_fit=0)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test",
+                                     headers={"Authorization": "Bearer " + TAILORING_TOKEN}) as client:
+            _, career, _ = await seed_tailoring(client, template_id)
+            response = await client.post("/api/jobs/manual", json={
+                "title": "Analyst", "company": "Synthetic deadline employer", "deadline": "2027-01-22T00:00:00Z",
+            })
+            assert response.is_success
+            job = response.json()
+            await client.post("/api/jobs/opportunities/bulk", json={"action": "shortlisted", "ids": [job["id"]]})
+            assert (await client.put("/api/learning/settings", json={"revision": 0, "enabled": True})).is_success
+            scope = {"career_id": career["id"], "setting": "preparation_strategy", "task": "preparation", "value": "deadline_first"}
+            proposal = (await client.post("/api/learning/feedback", json=scope)).json()
+            assert (await client.post("/api/learning/approve", json={
+                **scope, "token": proposal["choices"][0]["token"], "confirmed": True,
+            })).is_success
+            order = []
+            service = app.state.workflows.preparation
+            original = service.prepare_text
+
+            def record(target, guard):
+                order.append(str(target.job_id))
+                return original(target, guard)
+
+            service.prepare_text = record
+            result = await scheduler.handlers["preparation"](lambda: None, scheduler)
+            assert result.count == 2 and order[0] == job["id"]
+            drafts = (await client.get("/api/tailoring")).json()["drafts"]
+            assert len(drafts) == 2
+            for draft in drafts:
+                detail = (await client.get(f"/api/tailoring/drafts/{draft['id']}")).json()
+                assert detail["status"] == "pending" and detail["render"] is None
+
+    asyncio.run(exercise())

@@ -91,6 +91,7 @@ Testing and security are part of every milestone, not deferred to the end.
 | M11.1 | Expanded public job discovery and employer coverage |
 | M11.2 | Adaptive planning and bounded specialist orchestration |
 | M11.3 | Model routing and evidence-preserving context optimization |
+| M11.4 | Outcome-driven intelligence and agent evaluation |
 | M11.5 | Premium UI/UX redesign, pending approval of visual mockups |
 | M12 | Benchmarks, documentation, and final demonstration |
 
@@ -298,6 +299,10 @@ Decompose supported compound Conversation goals into local catalogue, ranking, e
 ### M11.3 model routing and context optimization
 
 Keep the configured order for each task and offer adaptive ordering for unpinned requests with verified compatible routes. Use observed latency for small requests and context headroom for larger ones. Bound serialized inputs, keep approved private reviews local, compact repeated wording without changing the available choices and retain scoped memory retrieval. Coalesce duplicate public requests through the existing validated cache. Record redacted routing decisions and provider usage.
+
+### M11.4 outcome-driven intelligence
+
+Use comparable, mature, same-career cohorts to surface source and tailoring associations. Require observed outcome coverage and present uncertainty alongside each finding. Let owner-approved learning settings adjust local discovery tie-breaking and pending draft order within existing constraints. Use fixed datasets and the live local runtime to measure representative outcomes. See the [evaluation fixtures](./EVALUATION.md).
 
 ## Operational limitations
 

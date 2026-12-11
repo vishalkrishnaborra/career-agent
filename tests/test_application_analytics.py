@@ -1,9 +1,10 @@
 import asyncio
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import httpx
 
-from backend.application_analytics import recommendations
+from backend.application_analytics import Listing, recommendations, strategy_evidence
 from test_resume_tailoring import TOKEN, make_app, seed, send
 
 
@@ -77,3 +78,35 @@ def test_recommendations_need_mature_samples_and_separation():
     findings = recommendations(totals, [group("A", 20, 20), group("B", 20, 0)], 0)
     assert len(findings) == 2 and all("association" in item["evidence"] for item in findings)
     assert all(item["link"] == "#adaptive-learning" for item in findings)
+
+
+def test_strategy_cohorts_require_maturity_observation_and_same_profile():
+    now = datetime(2026, 12, 12, tzinfo=UTC)
+    start = now - timedelta(days=90)
+
+    def cohort(career, source, strategy, *, count=20, wins=0, coverage=True, age=40):
+        submitted = now - timedelta(days=age)
+        return [
+            Listing(dimensions={"career": career, "source": source, "strategy": strategy,
+                                "resume": f"{strategy or source} / v1"},
+                    events={"submitted": submitted}, submission_events=(
+                        {"interviewed": submitted + timedelta(days=4)} if index < wins else
+                        {"rejected": submitted + timedelta(days=4)} if coverage else {}
+                    ))
+            for index in range(count)
+        ]
+
+    stronger = cohort("A", "lever", "local review", wins=20)
+    weaker = cohort("A", "greenhouse", "deterministic")
+    untracked = cohort("A", "ashby", "unknown", coverage=False)
+    short = cohort("A", "github", None, count=9)
+    recent = cohort("A", "smartrecruiters", None, age=5, wins=20)
+    other = cohort("B", "greenhouse", "deterministic", wins=20)
+    assert not strategy_evidence(stronger + untracked + short + recent + other, start, now, now)
+    result = strategy_evidence(stronger + weaker + untracked + short + recent + other, start, now, now)
+    assert {(item["dimension"], item["value"]) for item in result} == {
+        ("source", "lever"), ("strategy", "local review"),
+    }
+    assert all(item["career_id"] == "A" and item["sample"] == item["peer_sample"] == 20 for item in result)
+    assert all(item["interviews"] == 20 and item["peer_interviews"] == 0 for item in result)
+    assert all(item["resume_versions"] == ["local review / v1"] for item in result)

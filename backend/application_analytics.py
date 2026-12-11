@@ -116,6 +116,45 @@ def interval(success, total):
     return ((center - radius) / (1 + z**2 / total), (center + radius) / (1 + z**2 / total))
 
 
+def strategy_evidence(rows, start, end, now):
+    """Compare mature applications within a career and one observed dimension."""
+    dimensions = ("source", "strategy")
+    cohorts = defaultdict(list)
+    for row in rows:
+        if (career := row.dimensions.get("career")) and (stamp := row.events.get("submitted")) and start <= stamp < end:
+            for dimension in dimensions:
+                if key := row.dimensions.get(dimension):
+                    cohorts[career, dimension, key].append(row)
+    comparisons = defaultdict(list)
+    for (career, dimension, key), cohort in cohorts.items():
+        mature = [row for row in cohort if row.events["submitted"] + HORIZON <= now]
+        if len(mature) < MIN_GROUP:
+            continue
+        wins = sum("interviewed" in row.submission_events and
+                   row.submission_events["interviewed"] <= row.events["submitted"] + HORIZON for row in mature)
+        coverage = sum(any(stage in row.submission_events and
+                           row.submission_events[stage] <= row.events["submitted"] + HORIZON
+                           for stage in ("response", "interviewed", "offered", "rejected")) for row in mature)
+        if coverage * 2 >= len(mature):
+            comparisons[career, dimension].append((key, wins, len(mature), coverage, mature))
+    findings = []
+    for (career, dimension), groups in comparisons.items():
+        if len(groups) < 2:
+            continue
+        all_wins, all_size = sum(group[1] for group in groups), sum(group[2] for group in groups)
+        for key, wins, size, covered, mature in groups:
+            peer_wins, peer_size = all_wins - wins, all_size - size
+            if interval(wins, size)[0] <= interval(peer_wins, peer_size)[1]:
+                continue
+            versions = sorted({row.dimensions["resume"] for row in mature if row.dimensions.get("resume")})
+            findings.append({
+                "career_id": career, "dimension": dimension, "value": key, "interviews": wins, "sample": size,
+                "peer_interviews": peer_wins, "peer_sample": peer_size, "recorded_outcomes": covered,
+                "resume_versions": versions[:5],
+            })
+    return sorted(findings, key=lambda row: (-row["sample"], row["career_id"], row["dimension"], row["value"]))[:12]
+
+
 def recommendations(totals, groups, preparation_backlog):
     findings = []
     if totals["submitted"] and totals["no_response"]:
@@ -316,6 +355,7 @@ class OutcomeAnalytics:
                 "groups": result[:100], "group_count": len(result), "options": options,
                 "recommendations": recommendations(totals, result if group != "resume" else [], backlog),
                 "outcomes_without_submission_timing": unmatched_timing,
+                "strategy_evidence": strategy_evidence(selected, start, end, now),
                 "as_of": now.isoformat()}
 
     def summary(self, start, end, now, query=None):

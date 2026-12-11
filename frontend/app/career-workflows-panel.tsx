@@ -6,7 +6,7 @@ import { useState } from "react";
 
 type Career = { id: string; name: string };
 type Focus = "assessment" | "skills" | "outcomes" | "opportunities" | "resume" | "interview";
-type Recommendation = { key: string; kind: Focus; title: string; reason: string; references: string[] };
+type Recommendation = { key: string; kind: Focus; title: string; reason: string; references: string[]; uncertainty?: string };
 type Review = {
   id: string; created: string; focus: Focus; roles: string[]; previous_id: string | null; updated_preferences: boolean;
   preferences: { industries: string[]; regions: Record<string, number>; work_modes: string[] };
@@ -152,6 +152,9 @@ export default function CareerWorkflowsPanel({ runs, memory, onStarted }: {
           return <li key={item.key}>
             <a className="underline" href={links[item.kind]}>{item.title}</a>
             <p>{item.reason}</p>
+            {item.uncertainty && <p className="supporting-text">{item.uncertainty}</p>}
+            {item.uncertainty && (item.kind === "opportunities" || item.kind === "resume") &&
+              <a href="#adaptive-learning" className="underline">Review strategy settings</a>}
             {!!item.references.length && <details><summary className="cursor-pointer">Source record references</summary>
               <ul className="pl-4">{item.references.map((ref) => <li key={ref}><code className="break-all">{ref}</code></li>)}</ul>
             </details>}

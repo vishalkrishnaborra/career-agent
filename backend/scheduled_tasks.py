@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 
+from backend.application_analytics import AnalyticsQuery
 from backend.job_models import JobError, JobRequirements, OpportunitySearch
 from backend.job_matching import _COMMON_COUNTRIES, _countries, _country
 from backend.resume_preparation import PreparationScope
@@ -46,7 +47,7 @@ def next_discovery(at, interval, postings):
     return baseline
 
 
-def handlers(discovery, workspace, gmail, interviews, outreach, preparation, external=None):
+def handlers(discovery, workspace, gmail, interviews, outreach, preparation, external=None, *, learning=None, analytics=None):
     jobs = workspace.jobs
     cloud_boards = set(os.environ.get("FRIDAY_CLOUD_MANAGED_BOARDS", "").lower().split(","))
     cloud_boards = {board.strip() for board in cloud_boards if board.strip()}
@@ -54,6 +55,20 @@ def handlers(discovery, workspace, gmail, interviews, outreach, preparation, ext
     def cloud_managed(source):
         region = "-eu" if source.provider == "lever" and source.region == "eu" else ""
         return f"{source.provider}{region}:{source.board.lower()}" in cloud_boards
+
+    def outcome_sources(at):
+        if not learning or not analytics or not learning.settings()["enabled"]:
+            return set()
+        careers = preparation.tailoring.configured_careers()
+        enabled = {str(career.id) for career in careers
+                   if learning.effective("discovery_strategy", career.id, "discovery") == "outcome_assisted"}
+        if not enabled:
+            return set()
+        moment = datetime.fromtimestamp(at, UTC)
+        report = analytics.report(AnalyticsQuery(start=moment.date() - timedelta(days=89), end=moment.date()),
+                                  now=moment, include_inventory=False)
+        return {item["value"] for item in report["strategy_evidence"]
+                if item["career_id"] in enabled and item["dimension"] == "source"}
 
     async def discover(guard, scheduler):
         at = scheduler.now()
@@ -74,10 +89,17 @@ def handlers(discovery, workspace, gmail, interviews, outreach, preparation, ext
                 + bool(industries.intersection(name.casefold() for name in entry.industries))
                 for entry in jobs.employers()
             }
-        pending = sorted((source for source in sources if schedule[source.id] <= at), key=lambda source: (
+        due_sources = [source for source in sources if schedule[source.id] <= at]
+        guard()
+        try:
+            preferred_sources = await asyncio.to_thread(outcome_sources, at) if len(due_sources) > 3 else set()
+        except (JobError, TemplateError, VaultError):
+            preferred_sources = set()
+        pending = sorted(due_sources, key=lambda source: (
             schedule[source.id] // 3600,
             source.status in {"restricted", "invalid", "timeout", "unavailable", "rate_limited"},
-            -relevance.get(source.company.casefold(), 0), schedule[source.id], source.id,
+            -relevance.get(source.company.casefold(), 0), source.provider not in preferred_sources,
+            schedule[source.id], source.id,
         ))
         added, failures = 0, 0
         for source in pending[:3]:
@@ -181,10 +203,31 @@ def handlers(discovery, workspace, gmail, interviews, outreach, preparation, ext
                and item.score >= settings.minimum_fit]
         if not ids:
             return Result(status="idle")
+        targets = {}
+        if learning and learning.settings()["enabled"]:
+            at = scheduler.now()
+            urgency = {}
+            strategies = {}
+            for identifier in ids:
+                guard()
+                target = preparation.plan(PreparationScope(job_ids=[identifier]))[0]
+                targets[identifier] = target
+                if target.issue:
+                    continue
+                if target.career_id not in strategies:
+                    strategies[target.career_id] = learning.effective("preparation_strategy", target.career_id, "preparation")
+                if strategies[target.career_id] == "deadline_first":
+                    try:
+                        deadline = jobs.get(str(identifier)).details.deadline
+                    except JobError:
+                        continue
+                    if deadline and at < deadline.timestamp() <= at + 3 * 86400:
+                        urgency[identifier] = deadline.timestamp()
+            ids.sort(key=lambda identifier: urgency.get(identifier, float("inf")))
         created, failures = 0, 0
         for identifier in ids:
             guard()
-            target = preparation.plan(PreparationScope(job_ids=[identifier]))[0]
+            target = targets.get(identifier) or preparation.plan(PreparationScope(job_ids=[identifier]))[0]
             if target.issue:
                 continue
             key = sha256(target.model_dump_json().encode()).hexdigest()

@@ -86,6 +86,14 @@ def test_representative_matches_and_employer_neutrality(candidate, listings):
     assert next(part.reason for part in ambiguous.breakdown if part.factor == "geography") == "Uses a city hint for ranking only."
 
 
+@pytest.mark.parametrize(("case", "eligibility"), [
+    ("startup", "eligible"), ("enterprise", "eligible"), ("research", "ineligible"),
+    ("weak", "uncertain"), ("ambiguous", "uncertain"),
+])
+def test_evaluation_expected_eligibility(case, eligibility, candidate, listings):
+    assert evaluate(case, listings[case], "open", candidate, NOW).eligibility == eligibility
+
+
 def test_explicit_disqualifiers_and_unknowns(candidate, listings):
     job = listings["startup"]
     for requirements, expected in [

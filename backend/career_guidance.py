@@ -299,6 +299,7 @@ class CareerGuidance:
             outcomes = analytics["metrics"]
             result.update(skills=skills[:100], alternatives=adjacent[:10], certifications=certs[:10],
                           resume=self._resume(career.id, relevant, skills, {item["key"]: item for item in analytics["groups"]}),
+                          strategy_evidence=analytics["strategy_evidence"],
                           outcomes={key: outcomes[key] for key in ("submitted", "responded", "interviewed", "pending")})
         return result
 

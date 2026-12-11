@@ -282,7 +282,8 @@ def create_app(
     app.include_router(career_router(career_reviews, workflows, authorize_sensitive_operation))
     external = ExternalTracking(applications, workflows.store)
     app.include_router(conversation_router(Conversations(workflows, external), authorize_sensitive_operation))
-    background = scheduled_handlers(discovery, workspace, communications, interviews, outreach, preparation_service, external)
+    background = scheduled_handlers(discovery, workspace, communications, interviews, outreach, preparation_service, external,
+                                    learning=learning, analytics=analytics)
     scheduler = Scheduler(profiles.data_dir, workflows.store.policy, background)
     briefings = Briefings(scheduler, applications, workflows.store, background["alerts"], analytics=analytics, guidance=guidance,
                           career_reviews=career_reviews)

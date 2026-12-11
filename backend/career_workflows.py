@@ -53,6 +53,7 @@ class Recommendation(TemplateModel):
     title: str
     reason: str
     references: list[str] = Field(default_factory=list, max_length=10)
+    uncertainty: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class Assessment(TemplateModel):
@@ -166,9 +167,25 @@ class CareerWorkflows:
         response["completed_goals"] = sum(item["evidence_current"] for item in goals)
 
         recommendations = []
-        def suggest(kind, value, title, reason, references=()):
+        def suggest(kind, value, title, reason, references=(), uncertainty=None):
             recommendations.append(Recommendation(key=recommendation_key(kind, value), kind=kind, title=title,
-                                                  reason=reason, references=list(references)[:10]))
+                                                  reason=reason, references=list(references)[:10], uncertainty=uncertainty))
+
+        for item in report["strategy_evidence"][:2]:
+            source = item["dimension"] == "source"
+            kind = "opportunities" if source else "resume"
+            label = item["value"].split(" (", 1)[0]
+            suggest(kind, item["value"],
+                    f"Review {label} discovery coverage" if source else f"Compare submitted versions from {label}",
+                    f"Within 30 days, {item['interviews']} of {item['sample']} applications recorded interviews, "
+                    f"versus {item['peer_interviews']} of {item['peer_sample']} in comparable groups for this career. "
+                    f"{item['recorded_outcomes']} applications in this group had a recorded response or outcome.",
+                    item["resume_versions"], "This association may reflect role, timing, employer or tracking differences.")
+        if (career.preferences.target_roles and focus in {"assessment", "outcomes", "resume", "opportunities"}
+                and not report["strategy_evidence"]):
+            suggest("outcomes", "strategy-insufficient", "Gather more comparable application outcomes",
+                    "Strategy comparisons need at least two mature groups with ten submissions and recorded outcomes for at least half of each group.",
+                    uncertainty="Current records do not establish a reliable strategy difference.")
 
         if not career.preferences.target_roles:
             suggest("assessment", "target-roles", "Choose target roles for this career profile",
@@ -194,7 +211,9 @@ class CareerWorkflows:
                 next_step = "Review confirmed evidence and decide whether to complete the goal."
             suggest("skills", item["name"], f"Advance the {item['name']} roadmap",
                     f"{item['required']} listings list this skill as required and {item['preferred']} as preferred. {next_step}",
-                    ([goal["id"]] if goal else []) + [ref["id"] for ref in item["examples"]])
+                    ([goal["id"]] if goal else []) + [ref["id"] for ref in item["examples"]],
+                    "Review existing evidence before recording proficiency." if item["state"] == "unconfirmed" else
+                    "No confirmed evidence was found for this skill. Demand reflects the sampled listings.")
             if sum(rec.kind == "skills" for rec in recommendations) == 3:
                 break
         for _, job, hits in self._opportunities(career, catalogue[0], now):

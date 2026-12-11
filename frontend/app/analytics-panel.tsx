@@ -22,6 +22,9 @@ type Report = {
   groups: (Metrics & { key: string; label: string; activity: Activity })[]; group_count: number;
   options: Record<Dimension, Record<string, string>>;
   recommendations: { text: string; evidence: string; link: string }[];
+  strategy_evidence: { career_id: string; dimension: "source" | "strategy"; value: string;
+    interviews: number; sample: number; peer_interviews: number; peer_sample: number; recorded_outcomes: number;
+    resume_versions: string[] }[];
 };
 
 const input = "profile-input block rounded-lg border p-2";
@@ -143,6 +146,16 @@ export default function AnalyticsPanel() {
       </div>
       <div className="space-y-2">
         <h4 className="font-semibold">Recommendations for review</h4>
+        {!!report.strategy_evidence?.length && <details>
+          <summary>Comparable strategy evidence</summary>
+          <p className="supporting-text">Recorded associations may reflect roles, timing, employers or incomplete tracking.</p>
+          <ul>{report.strategy_evidence.map((item) =>
+            <li key={`${item.career_id}/${item.dimension}/${item.value}`}>
+              <strong>{report.options.career[item.career_id]} · {item.value}</strong>
+              <p>{item.interviews}/{item.sample} recorded interviews within 30 days versus {item.peer_interviews}/{item.peer_sample} in comparable groups. {item.recorded_outcomes} recorded responses or outcomes.</p>
+              {!!item.resume_versions.length && <p>Submitted resume versions · {item.resume_versions.join(", ")}</p>}
+            </li>)}</ul>
+        </details>}
         {report.recommendations.length === 0 ? <p>No recommendation supported by the selected records.</p> :
           <ul className="list-disc space-y-2 pl-6">{report.recommendations.map((item) =>
             <li key={item.text + item.evidence}><a className="underline" href={item.link}>{item.text}</a><p>{item.evidence}</p></li>)}</ul>}

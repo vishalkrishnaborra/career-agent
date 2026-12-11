@@ -13,12 +13,15 @@ from pydantic import Field, StrictBool, model_validator
 from backend.resume_templates import TemplateError, TemplateModel
 from backend.tailoring_policy import PolicyConfig
 
-Setting = Literal["work_mode", "resume_summary", "answer_review", "message_style", "workflow_pause"]
-Task = Literal["ranking", "resume_tailoring", "application", "communication", "specialist_review"]
+Setting = Literal["work_mode", "resume_summary", "answer_review", "message_style", "workflow_pause",
+                  "discovery_strategy", "preparation_strategy"]
+Task = Literal["ranking", "resume_tailoring", "application", "communication", "specialist_review", "discovery", "preparation"]
 OPTIONS = {"work_mode": ("remote", "hybrid", "on_site"), "resume_summary": ("omit", "keep"),
            "answer_review": ("screening_first", "standard_first"), "message_style": ("concise", "balanced"),
-           "workflow_pause": ("pause", "continue")}
-TASKS = dict(zip(OPTIONS, ("ranking", "resume_tailoring", "application", "communication", "specialist_review")))
+           "workflow_pause": ("pause", "continue"), "discovery_strategy": ("balanced", "outcome_assisted"),
+           "preparation_strategy": ("fit_first", "deadline_first")}
+TASKS = dict(zip(OPTIONS, ("ranking", "resume_tailoring", "application", "communication", "specialist_review",
+                          "discovery", "preparation"), strict=True))
 Source = Literal["explicit", "shortlist", "dismissal", "resume_edit", "resume_approval", "resume_rejection",
                  "answer_correction", "message_edit", "workflow_choice"]
 logger = logging.getLogger(__name__)
