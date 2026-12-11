@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from backend.job_models import JobError, ManualJob, SourceInput
+from backend.job_models import EmployerInput, JobError, ManualJob, OpportunitySearch, SourceInput, board_from_public_link
 from backend.jobs import JobDiscovery, JobStore
 from backend.main import create_app
 from backend.profile import ProfileStore
@@ -58,6 +58,58 @@ def ashby(**fields):
 def unpaced(monkeypatch):
     monkeypatch.setattr("backend.jobs._REFRESH_INTERVAL", 0)
     monkeypatch.setattr("backend.jobs._HOST_INTERVAL", 0)
+
+
+def test_board_candidates_and_career_strategies_are_local_and_scoped(tmp_path):
+    assert board_from_public_link("https://boards.greenhouse.io/embed/job_board?for=sample").board == "sample"
+    assert board_from_public_link("https://boards.greenhouse.io/embed/job_board?for=one&for=two") is None
+    store = JobStore(tmp_path)
+    entry = store.add_employer(EmployerInput(
+        name="Synthetic employer", career_url="https://jobs.eu.lever.co/synthetic-eu",
+        industries=["Research"], markets=["France"], categories=["research"],
+    ))
+    for title, url in (
+        ("Analyst", "https://job-boards.greenhouse.io/synthetic/jobs/7"),
+        ("Coordinator", "https://jobs.lever.co.attacker.example/no"),
+        ("Engineer", "https://jobs.ashbyhq.com/%2e%2e/other"),
+    ):
+        store.manual(ManualJob(company=entry.name, title=title, application_url=url))
+    assert {(board.provider, board.region, board.board) for board in store.board_candidates(entry.id)} == {
+        ("lever", "eu", "synthetic-eu"), ("greenhouse", "global", "synthetic"),
+    }
+    assert store.sources() == []
+    store.opportunity_preferences(OpportunitySearch(query="global"))
+    store.opportunity_preferences(OpportunitySearch(query="research"), career_id="one")
+    reopened = JobStore(tmp_path)
+    assert reopened.opportunity_preferences(career_id="one").query == "research"
+    assert reopened.opportunity_preferences(career_id="two").query == "global"
+
+
+def test_large_metadata_fallback_keeps_detailed_observations(tmp_path, unpaced, monkeypatch):
+    store = JobStore(tmp_path)
+    source = add(store)
+    monkeypatch.setattr("backend.job_sources.MAX_RESPONSE", 400_000)
+    calls = []
+
+    def fetch(request):
+        content = request.url.params.get("content")
+        calls.append(content)
+        if len(calls) == 1:
+            return httpx.Response(200, json={"jobs": [greenhouse(1), greenhouse(900)], "meta": {"total": 2}})
+        if content:
+            return httpx.Response(200, content=b"x" * 400_001)
+        jobs = [{"id": index, "title": f"Role {index}", "absolute_url": f"https://job-boards.greenhouse.io/fixture/jobs/{index}"}
+                for index in range(1, 601)]
+        return httpx.Response(200, json={"jobs": jobs, "meta": {"total": len(jobs)}})
+
+    discovery = JobDiscovery(store, stopped=lambda: False, transport=httpx.MockTransport(fetch))
+    first = asyncio.run(discovery.refresh(source.id))
+    assert first.source.status == "complete"
+    second = asyncio.run(discovery.refresh(source.id))
+    assert (second.source.status, second.received, second.added, second.closed) == ("partial", 600, 599, 0)
+    assert calls == ["true", "true", None]
+    rows = list(store.matching_candidates(time.time(), include_expired=False))
+    assert len(rows) == 601 and any(DESCRIPTION in str(row["details"]) for row in rows)
 
 
 def test_snapshots_provenance_manual_and_cross_source_dedup(tmp_path: Path, unpaced) -> None:

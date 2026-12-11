@@ -15,7 +15,7 @@ from uuid import uuid4
 import httpx
 
 from backend.job_models import (
-    Disposition, EmployerInput, EmployerView, OpportunitySearch,
+    BoardReference, Disposition, EmployerInput, EmployerView, OpportunitySearch, board_from_public_link,
     JobData, JobError, JobStatus, JobSummary, JobView, ManualJob, Observation,
     RefreshResult, RefreshStatus, SourceInput, SourceUpdate, SourceView, canonical_job_url, internship_listing,
 )
@@ -136,6 +136,9 @@ class JobStore:
                     CREATE TABLE IF NOT EXISTS job_view_preferences (
                         id INTEGER PRIMARY KEY CHECK(id = 1), data TEXT NOT NULL
                     );
+                    CREATE TABLE IF NOT EXISTS job_career_searches (
+                        career_id TEXT PRIMARY KEY, data TEXT NOT NULL
+                    );
                 """)
                 if write:
                     db.execute("BEGIN IMMEDIATE")
@@ -181,6 +184,24 @@ class JobStore:
     def employers(self) -> list[EmployerView]:
         with self._connection() as db:
             return sorted(self._employers(db).values(), key=lambda entry: entry.name.casefold())
+
+    def board_candidates(self, employer_id: str) -> list[BoardReference]:
+        with self._connection() as db:
+            employer = self._employers(db).get(employer_id)
+            if not employer or not employer.enabled:
+                raise JobError(404, "Enabled employer not found.")
+            rows = db.execute("""SELECT json_extract(data,'$.details.posting_url'),json_extract(data,'$.details.application_url')
+                FROM jobs WHERE status<>'expired' AND json_extract(data,'$.details.company')=? COLLATE NOCASE
+                ORDER BY last_seen DESC LIMIT 100""", (employer.name,))
+            candidates = list(employer.boards)
+            for link in [employer.career_url, *(link for row in rows for link in row)]:
+                board = board_from_public_link(link)
+                if board:
+                    candidates.append(board)
+            unique = {}
+            for board in candidates:
+                unique.setdefault((board.provider, board.region, board.board.casefold()), board)
+            return list(unique.values())[:10]
 
     def add_employer(self, employer: EmployerInput) -> EmployerView:
         entry = EmployerView(id=uuid4().hex, **employer.model_dump())
@@ -422,7 +443,8 @@ class JobStore:
             return self._job(db, job_id, now)
 
     def finish(self, source: SourceView, owner: str, posts: list[tuple[str, JobData]], *,
-               status: RefreshStatus, skipped: int, etag=None, modified=None, retry_after: float = 0) -> RefreshResult:
+               status: RefreshStatus, skipped: int, etag=None, modified=None, retry_after: float = 0,
+               summary_only: bool = False) -> RefreshResult:
         with self._connection(write=True) as db:
             row = self._source(db, source.id)
             now = time.time()
@@ -438,7 +460,13 @@ class JobStore:
                 """, (host, now + retry_after))
             affected = set()
             added = updated = closed = 0
+            prior = {item["external_id"]: item["data"] for item in db.execute(
+                "SELECT external_id,data FROM job_observations WHERE source_id=?", (source.id,)
+            )} if summary_only else {}
             for external_id, job in posts:
+                if external_id in prior:
+                    previous = JobData.model_validate_json(prior[external_id])
+                    job = JobData.model_validate({**previous.model_dump(), **job.model_dump(exclude_none=True, exclude_defaults=True)})
                 group, new, change = self._upsert(db, source.id, source.provider, external_id, job, now, owner)
                 affected.add(group)
                 added += int(new)
@@ -638,8 +666,15 @@ class JobStore:
                 "SELECT 1 FROM job_dispositions WHERE job_id = ? AND state = 'shortlisted'", (job_id,),
             ).fetchone() is not None
 
-    def opportunity_preferences(self, search: OpportunitySearch | None = None) -> OpportunitySearch:
+    def opportunity_preferences(self, search: OpportunitySearch | None = None, *, career_id=None) -> OpportunitySearch:
         with self._connection(write=search is not None) as db:
+            if career_id:
+                if search is not None:
+                    db.execute("INSERT OR REPLACE INTO job_career_searches VALUES (?,?)", (str(career_id), search.model_dump_json()))
+                    return search
+                scoped = db.execute("SELECT data FROM job_career_searches WHERE career_id=?", (str(career_id),)).fetchone()
+                if scoped:
+                    return OpportunitySearch.model_validate_json(scoped["data"])
             if search is not None:
                 db.execute("INSERT OR REPLACE INTO job_view_preferences VALUES (1, ?)", (search.model_dump_json(),))
                 return search
@@ -681,6 +716,7 @@ class JobDiscovery:
         etag = modified = None
         status: RefreshStatus = "partial"
         retry_after = 0
+        summary_only = False
 
         async def before_request(host: str) -> None:
             while True:
@@ -701,6 +737,7 @@ class JobDiscovery:
                 async for page in source_adapter.pages(source, client, before_request, validators):
                     posts.extend(page.jobs)
                     skipped += page.skipped
+                    summary_only |= page.summary_only
                     if page.unchanged:
                         status = "unchanged"
                     elif page.complete and not skipped:
@@ -720,5 +757,5 @@ class JobDiscovery:
             status, posts = "paused", []
         return self.store.finish(
             source, owner, posts, status=status, skipped=skipped,
-            etag=etag, modified=modified, retry_after=retry_after,
+            etag=etag, modified=modified, retry_after=retry_after, summary_only=summary_only,
         )

@@ -694,7 +694,11 @@ class JobMatching:
 
     def context(self, today: date, *, private: bool = True, career_id=None) -> MatchContext:
         profile = self.profiles.get_profile()
-        preferences = self.apply_learned_preferences(profile.preferences if profile else CareerPreferences(), career_id)
+        resolver = getattr(self, "career_preferences", None)
+        scoped = resolver(career_id) if resolver and career_id else None
+        preferences = self.apply_learned_preferences(
+            scoped or (profile.preferences if profile else CareerPreferences()), career_id
+        )
         return MatchContext(
             preferences, self.settings(),
             self.knowledge.confirmed_match_evidence(profile) if profile else {},

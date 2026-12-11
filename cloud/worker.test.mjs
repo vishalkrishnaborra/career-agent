@@ -42,6 +42,54 @@ function send(env, path, options = {}) {
   return worker.fetch(new Request(origin + path, options), env);
 }
 
+test("discovery rotates five boards and keeps listings when a paged snapshot overlaps", async (t) => {
+  const { db, env } = setup();
+  Object.assign(env, { CLOUD_SCHEDULER: "on", LEVER_BOARDS: "one,two,three,four,five,one,../invalid" });
+  const calls = [];
+  let overlap = false;
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = async (target) => {
+    const url = new URL(target);
+    const board = url.pathname.split("/").at(-1);
+    const offset = Number(url.searchParams.get("skip") ?? 0);
+    const limit = Number(url.searchParams.get("limit"));
+    calls.push([board, offset]);
+    const indices = overlap
+      ? (offset === 0 ? Array.from({ length: 20 }, (_, index) => index) : [19])
+      : Array.from({ length: Math.min(limit, 91 - offset) }, (_, index) => offset + index);
+    return Response.json(indices.map((id) => ({ id: `12345678-1234-1234-1234-${String(id).padStart(12, "0")}`,
+      text: "Synthetic posting", categories: { location: "Remote" } })));
+  };
+  const run = async () => {
+    let pending;
+    worker.scheduled({}, env, { waitUntil(promise) { pending = promise; } });
+    await pending;
+  };
+  try {
+    const start = performance.now();
+    await run();
+    assert.deepEqual(new Set(calls.map(([board]) => board)), new Set(["one", "two", "three"]));
+    await run();
+    t.diagnostic(`Five paged boards, 455 rows, 25 requests: ${(performance.now() - start).toFixed(1)} ms in local SQLite`);
+    assert.equal(calls.length, 25);
+    assert.equal(db.prepare("SELECT count(*) AS count FROM jobs WHERE active=1").get().count, 455);
+    assert.equal(db.prepare("SELECT count(*) AS count FROM schedule WHERE name LIKE 'discovery:lever:%' AND status='ok'").get().count, 5);
+    overlap = true;
+    db.exec("UPDATE schedule SET due=0 WHERE name='discovery:lever:one'");
+    await run();
+    assert.equal(db.prepare("SELECT status FROM schedule WHERE name='discovery:lever:one'").get().status, "partial");
+    assert.equal(db.prepare("SELECT count(*) AS count FROM jobs WHERE active=1").get().count, 455);
+    db.prepare("UPDATE schedule SET status='upstream_limited',due=? WHERE name='discovery:lever:one'").run(Date.now() + 60_000);
+    db.exec("UPDATE schedule SET due=0 WHERE name='discovery:lever:two'");
+    const before = calls.length;
+    await run();
+    assert.equal(calls.length, before);
+  } finally {
+    globalThis.fetch = oldFetch;
+    db.close();
+  }
+});
+
 test("deployment readiness rejects partial schema and hosted loopback settings", async () => {
   const { db, env } = setup();
   assert.equal((await send(env, "/health")).status, 200);

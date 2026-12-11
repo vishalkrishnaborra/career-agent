@@ -37,7 +37,7 @@ from backend.knowledge import (
 )
 from backend.gemini import GeminiProvider
 from backend.job_models import (
-    BoardToken, EmployerInput, EmployerUpdate, EmployerView,
+    BoardReference, BoardToken, EmployerInput, EmployerUpdate, EmployerView,
     JobError, JobStatus, JobSummary, JobView, ManualJob, RefreshResult, SourceInput, SourceUpdate, SourceView,
 )
 from backend.jobs import JobDiscovery, JobStore
@@ -165,6 +165,9 @@ def create_app(
         TemplateStore(Path(data_dir)) if data_dir else TemplateStore()
     )
     tailoring = TailoringStore(workspace, knowledge, templates, profiles.data_dir)
+    matching.career_preferences = lambda career_id: next(
+        (career.preferences for career in tailoring.configured_careers() if career.id == career_id), None
+    )
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         warmup = None
@@ -1224,6 +1227,8 @@ def create_app(
     async def start_workflow(payload: WorkflowStart) -> WorkflowState:
         if payload.memory_career_id and not applications._career(payload.memory_career_id):
             raise TemplateError(404, "Career profile not found.")
+        if payload.discovery and payload.discovery.career_id and not applications._career(payload.discovery.career_id):
+            raise JobError(404, "Career profile not found.")
         local_specialist = not any((payload.values, payload.model_provider, payload.resume, payload.preparation,
                                    payload.application, payload.discovery, payload.job_id))
         explicit_pause = "pause_after_plan" in payload.model_fields_set
@@ -1271,12 +1276,16 @@ def create_app(
         return interpret_search(request.text)
 
     @job_api.get("/opportunities/preferences")
-    def opportunity_preferences() -> OpportunitySearch:
-        return jobs.opportunity_preferences()
+    def opportunity_preferences(career_id: UUID | None = None) -> OpportunitySearch:
+        if career_id and not applications._career(career_id):
+            raise JobError(404, "Career profile not found.")
+        return jobs.opportunity_preferences(career_id=career_id)
 
     @job_api.put("/opportunities/preferences")
-    def save_opportunity_preferences(search: OpportunitySearch) -> OpportunitySearch:
-        return jobs.opportunity_preferences(search)
+    def save_opportunity_preferences(search: OpportunitySearch, career_id: UUID | None = None) -> OpportunitySearch:
+        if career_id and not applications._career(career_id):
+            raise JobError(404, "Career profile not found.")
+        return jobs.opportunity_preferences(search, career_id=career_id)
 
     @job_api.get("/opportunities/saved")
     def saved_opportunity_searches() -> list[SavedSearch]:
@@ -1359,6 +1368,10 @@ def create_app(
     @job_api.get("/employers")
     def list_employers() -> list[EmployerView]:
         return jobs.employers()
+
+    @job_api.get("/employers/{employer_id}/boards")
+    def employer_boards(employer_id: BoardToken) -> list[BoardReference]:
+        return jobs.board_candidates(employer_id)
 
     @job_api.post("/employers", status_code=201)
     def add_employer(employer: EmployerInput) -> EmployerView:

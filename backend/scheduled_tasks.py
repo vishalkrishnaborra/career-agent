@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 
 from backend.job_models import JobError, JobRequirements, OpportunitySearch
-from backend.job_matching import _COMMON_COUNTRIES, _countries
+from backend.job_matching import _COMMON_COUNTRIES, _countries, _country
 from backend.resume_preparation import PreparationScope
 from backend.resume_templates import TemplateError
 from backend.scheduler import Result
@@ -64,7 +64,21 @@ def handlers(discovery, workspace, gmail, interviews, outreach, preparation, ext
             prior = dict(db.execute("SELECT source,due FROM source_runs"))
         schedule = {source.id: max(prior.get(source.id, 0), source.next_allowed.timestamp() if source.next_allowed else 0)
                     for source in sources}
-        pending = sorted((source for source in sources if schedule[source.id] <= at), key=lambda source: (schedule[source.id], source.id))
+        relevance = {}
+        if settings.adaptive_discovery and sources:
+            preferences = workspace.matching.context(datetime.fromtimestamp(at, UTC).date(), private=False).preferences
+            countries = {_country(name): weight for name, weight in preferences.preferred_country_weights.items()}
+            industries = {name.casefold() for name in preferences.industries}
+            relevance = {
+                entry.name.casefold(): max((countries.get(_country(market), 0) for market in entry.markets), default=0)
+                + bool(industries.intersection(name.casefold() for name in entry.industries))
+                for entry in jobs.employers()
+            }
+        pending = sorted((source for source in sources if schedule[source.id] <= at), key=lambda source: (
+            schedule[source.id] // 3600,
+            source.status in {"restricted", "invalid", "timeout", "unavailable", "rate_limited"},
+            -relevance.get(source.company.casefold(), 0), schedule[source.id], source.id,
+        ))
         added, failures = 0, 0
         for source in pending[:3]:
             guard()

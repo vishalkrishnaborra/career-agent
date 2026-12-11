@@ -1,5 +1,8 @@
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
+const PAGE_SIZE = 20;
+const MAX_PAGES = 6;
+const MAX_SNAPSHOT = 180;
 export const boardPattern = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 export function listingUrl(board, id) {
   const [provider, slug] = board.split(":");
@@ -15,7 +18,7 @@ class Paused extends Error {
 
 async function boundedJson(url, options = {}, limit = 256_000) {
   const response = await fetch(url, { ...options, redirect: "error", signal: AbortSignal.timeout(6500) });
-  if (response.status === 429 || response.status === 403) {
+  if (response.status === 429 || (response.status === 403 && response.headers.has("Retry-After"))) {
     await response.body?.cancel();
     const retry = response.headers.get("Retry-After");
     const delay = /^\d+$/.test(retry ?? "") ? Number(retry) * 1000 : Date.parse(retry) - Date.now();
@@ -23,7 +26,7 @@ async function boundedJson(url, options = {}, limit = 256_000) {
   }
   if (!response.ok) {
     await response.body?.cancel();
-    throw new Paused(response.status === 401 || response.status === 400 ? "authorization_required" : "upstream_unavailable");
+    throw new Paused([400, 401, 403, 451].includes(response.status) ? "authorization_required" : "upstream_unavailable");
   }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -46,16 +49,26 @@ async function discover(env, lease, now, name, provider, board) {
   const lever = provider.startsWith("lever");
   const greenhouse = provider === "greenhouse";
   const url = greenhouse ? `https://boards-api.greenhouse.io/v1/boards/${board}/jobs`
-    : lever ? `https://api.${provider === "lever-eu" ? "eu." : ""}lever.co/v0/postings/${board}?mode=json&limit=100`
+    : lever ? `https://api.${provider === "lever-eu" ? "eu." : ""}lever.co/v0/postings/${board}?mode=json&limit=${PAGE_SIZE}`
     : `https://api.ashbyhq.com/posting-api/job-board/${board}`;
   const payload = await boundedJson(url);
-  const jobs = lever ? payload : payload?.jobs;
+  let jobs = lever ? payload : payload?.jobs;
   if (!Array.isArray(jobs)) throw new Paused("invalid_feed");
-  let complete = greenhouse ? payload.meta?.total === jobs.length && jobs.length <= 100
-    : lever ? jobs.length < 100 : payload.apiVersion === "1" && jobs.length <= 100;
+  let complete = greenhouse ? payload.meta?.total === jobs.length && jobs.length <= MAX_SNAPSHOT
+    : lever ? jobs.length < PAGE_SIZE : payload.apiVersion === "1" && jobs.length <= MAX_SNAPSHOT;
+  if (lever) {
+    if (jobs.length > PAGE_SIZE) throw new Paused("invalid_feed");
+    jobs = [...jobs];
+    for (let page = 1; !complete && page < MAX_PAGES; page++) {
+      const next = await boundedJson(`${url}&skip=${page * PAGE_SIZE}`);
+      if (!Array.isArray(next) || next.length > PAGE_SIZE) throw new Paused("invalid_feed");
+      jobs.push(...next);
+      complete = next.length < PAGE_SIZE;
+    }
+  }
   const key = greenhouse ? board : provider + ":" + board;
   const rows = new Map();
-  for (const job of jobs.slice(0, 100)) {
+  for (const job of jobs.slice(0, MAX_SNAPSHOT)) {
     if (provider === "ashby" && job?.isListed === false) continue;
     const id = provider === "ashby" && typeof job?.jobUrl === "string"
       ? job.jobUrl.split("/").at(-1) : job?.id;
@@ -83,8 +96,9 @@ async function discover(env, lease, now, name, provider, board) {
       SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), ?, ?
       FROM json_each(?) WHERE ${guard}
       ON CONFLICT(board, source_id) DO UPDATE SET title=excluded.title, location=excluded.location,
-      last_seen=excluded.last_seen, active=1`)
-      .bind(key, now, now, data, name, lease, Date.now()),
+      last_seen=excluded.last_seen, active=1 WHERE jobs.active=0 OR jobs.title<>excluded.title
+      OR jobs.location<>excluded.location OR jobs.last_seen<=?`)
+      .bind(key, now, now, data, name, lease, Date.now(), now - DAY),
     env.DB.prepare(`UPDATE jobs SET active=0 WHERE board=? AND active=1 AND ? AND source_id NOT IN
       (SELECT json_extract(value,'$[0]') FROM json_each(?)) AND ${guard}`)
       .bind(key, complete ? 1 : 0, data, name, lease, Date.now()),
@@ -160,13 +174,32 @@ async function tick(env, name, work) {
 export async function runSchedule(env) {
   if (env.CLOUD_SCHEDULER !== "on") return;
   // Independent leases let either feed continue after the other encounters a quota or token failure.
-  const boards = [
-    ["discovery", "greenhouse", env.GREENHOUSE_BOARD],
-    ["discovery:lever", env.LEVER_REGION === "eu" ? "lever-eu" : "lever", env.LEVER_BOARD],
-    ["discovery:ashby", "ashby", env.ASHBY_BOARD],
+  const sources = [
+    ["discovery", "greenhouse", env.GREENHOUSE_BOARD, env.GREENHOUSE_BOARDS],
+    ["discovery:lever", "lever", env.LEVER_REGION === "eu" ? undefined : env.LEVER_BOARD, env.LEVER_BOARDS],
+    ["discovery:lever", "lever-eu", env.LEVER_REGION === "eu" ? env.LEVER_BOARD : undefined, env.LEVER_EU_BOARDS],
+    ["discovery:ashby", "ashby", env.ASHBY_BOARD, env.ASHBY_BOARDS],
   ];
+  const boards = sources.flatMap(([legacyName, provider, legacy, list]) => {
+    const slugs = [...new Set(((list ?? "").split(",")).map((item) => item.trim()).filter((item) => boardPattern.test(item)))];
+    return [
+      ...(boardPattern.test(legacy ?? "") ? [[legacyName, provider, legacy]] : []),
+      ...slugs.filter((slug) => slug !== legacy).slice(0, 5).map((slug) => [`discovery:${provider}:${slug}`, provider, slug]),
+    ];
+  });
+  const names = boards.map(([name]) => name);
+  const { results: existing } = await env.DB.prepare(
+    "SELECT name,due,lease_until,status FROM schedule WHERE name IN (SELECT value FROM json_each(?))",
+  ).bind(JSON.stringify(names)).all();
+  const schedule = new Map(existing.map((row) => [row.name, Math.max(row.due, row.lease_until)]));
+  const now = Date.now();
+  const throttledNames = new Set(existing.filter((row) => row.status === "upstream_limited" && row.due > now)
+    .map((row) => row.name));
+  const throttledProviders = new Set(boards.filter(([name]) => throttledNames.has(name)).map(([, provider]) => provider));
+  const pending = boards.filter(([name, provider]) => (schedule.get(name) ?? 0) <= now && !throttledProviders.has(provider))
+    .sort(([left], [right]) => (schedule.get(left) ?? 0) - (schedule.get(right) ?? 0)).slice(0, 3);
   const results = await Promise.allSettled([tick(env, "recruitment", recruitment), maintainQueue(env, Date.now()),
-    ...boards.filter(([, , board]) => board).map(([name, provider, board]) =>
+    ...pending.map(([name, provider, board]) =>
       tick(env, name, (env, lease, now) => discover(env, lease, now, name, provider, board))),
   ]);
   if (results.some((result) => result.status === "rejected")) throw new Error("Cloud schedule storage unavailable");

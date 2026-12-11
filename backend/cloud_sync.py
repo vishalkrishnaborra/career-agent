@@ -129,7 +129,9 @@ def _metadata(kind, payload):
     if kind == "notification":
         name = payload["name"]
         if (set(payload) == {"name", "status", "checked", "count", "due"}
-                and name in ("recruitment", "discovery", "discovery:lever", "discovery:ashby")
+                and (name in ("recruitment", "discovery", "discovery:lever", "discovery:ashby")
+                     or isinstance(name, str) and re.fullmatch(
+                         r"discovery:(?:greenhouse|lever(?:-eu)?|ashby):[a-z0-9][a-z0-9_-]{0,63}", name))
                 and payload["status"] in ("pending", "ok", "partial", "authorization_required", "not_configured",
                                           "upstream_unavailable", "upstream_limited", "response_too_large",
                                           "invalid_feed", "unavailable")

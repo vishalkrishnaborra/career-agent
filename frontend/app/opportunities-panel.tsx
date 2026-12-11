@@ -18,7 +18,7 @@ type Row = {
 type Page = { items: Row[]; total: number };
 type Detail<T> = { job: T; match: Match; sources: Record<string, string> };
 type Saved = { id: string; name: string; search: Search };
-type Scope = { search: Search; source_ids: string[] };
+type Scope = { search: Search; source_ids: string[]; career_id?: string };
 type DiscoveryRun = {
   id: string; objective: string; stage: string; status: string; discovery?: Scope;
   active_source?: string; source_outcomes?: { source_id: string; status: string; message: string | null; added: number; updated: number }[];
@@ -38,10 +38,11 @@ const workflowIssues: Record<string, string> = {
 };
 
 export default function OpportunitiesPanel<T>({
-  request, workflow, startReview, sources, revision, imported, reloadSources, renderJob, selectedListing,
+  request, workflow, startReview, sources, revision, imported, reloadSources, renderJob, selectedListing, loadCareers,
 }: {
   request: Request; workflow: Request; startReview: (id: string, requestId: string) => Promise<string>;
   sources: Source[]; revision: number; imported: string | null; reloadSources: () => Promise<void>; selectedListing: string;
+  loadCareers: () => Promise<{ id: string; name: string }[]>;
   renderJob: (job: T, sources: Record<string, string>) => ReactNode;
 }) {
   const [draft, setDraft] = useState<Search | null>(null);
@@ -52,6 +53,7 @@ export default function OpportunitiesPanel<T>({
   const [page, setPage] = useState<Page>({ items: [], total: 0 });
   const [offset, setOffset] = useState(0);
   const [learningCareer, setLearningCareer] = useState("");
+  const [careers, setCareers] = useState<{ id: string; name: string }[]>([]);
   const [refresh, setRefresh] = useState(0);
   const [checked, setChecked] = useState<string[]>([]);
   const [detail, setDetail] = useState<Detail<T> | null>(null);
@@ -78,8 +80,16 @@ export default function OpportunitiesPanel<T>({
 
   useEffect(() => {
     let current = true;
+    loadCareers().then((items) => { if (current) setCareers(items); }).catch(() => {});
+    return () => { current = false; };
+  }, [loadCareers]);
+
+  const profileQuery = learningCareer ? "?career_id=" + encodeURIComponent(learningCareer) : "";
+
+  useEffect(() => {
+    let current = true;
     Promise.all([
-      request<Search>("/opportunities/preferences"), request<Saved[]>("/opportunities/saved"),
+      request<Search>("/opportunities/preferences" + profileQuery), request<Saved[]>("/opportunities/saved"),
       workflow<DiscoveryRun[]>(""),
     ]).then(([preferences, searches, runs]) => {
       if (!current) return;
@@ -87,7 +97,7 @@ export default function OpportunitiesPanel<T>({
       setRun(runs.find((item) => item.objective === "discover_opportunities") ?? null);
     }).catch((error: Error) => { if (current) { setMessage(error.message); setLoading(false); } });
     return () => { current = false; };
-  }, [request, workflow]);
+  }, [request, workflow, profileQuery]);
 
   useEffect(() => {
     if (!search) return;
@@ -157,7 +167,7 @@ export default function OpportunitiesPanel<T>({
   }
 
   async function launch(criteria: Search) {
-    const scope = { search: criteria, source_ids: sourceIds };
+    const scope = { search: criteria, source_ids: sourceIds, ...(learningCareer ? { career_id: learningCareer } : {}) };
     const key = JSON.stringify(scope);
     if (startKey.current?.scope !== key) startKey.current = { scope: key, id: crypto.randomUUID() };
     setRun(await workflow<DiscoveryRun>("", "POST", {
@@ -227,6 +237,16 @@ export default function OpportunitiesPanel<T>({
     <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); apply(draft); }}>
       <fieldset className="grid gap-2 grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))]" disabled={busy}>
         <legend className="font-medium">Search and sort</legend>
+        {careers.length > 0 && <label>Career profile<select className={input} value={learningCareer}
+          onChange={(event) => {
+            const selected = event.currentTarget.value;
+            sessionStorage.setItem("friday:ranking-career", selected);
+            setLearningCareer(selected);
+            setOffset(0);
+          }}>
+          <option value="">Global preferences</option>
+          {careers.map((career) => <option value={career.id} key={career.id}>{career.name}</option>)}
+        </select></label>}
         {Object.entries({ query: "Keywords", location: "Location", company: "Company", employment_type: "Employment type" }).map(([key, name]) =>
           <label key={key}>{name}<input className={input} maxLength={key === "query" ? 240 : key === "employment_type" ? 80 : 120}
             value={draft[key as "query" | "location" | "company" | "employment_type"]}
@@ -252,9 +272,9 @@ export default function OpportunitiesPanel<T>({
       </fieldset>
       <button className={button} type="submit" disabled={busy}>Search opportunities</button>
       <button className={button} type="button" disabled={busy} onClick={() => void act(async () => {
-        apply(await request<Search>("/opportunities/preferences", "PUT", draft));
-        setMessage("Default view saved.");
-      })}>Save as default view</button>
+        apply(await request<Search>("/opportunities/preferences" + profileQuery, "PUT", draft));
+        setMessage(learningCareer ? "Career search strategy saved." : "Default view saved.");
+      })}>{learningCareer ? "Save career search strategy" : "Save as default view"}</button>
     </form>
     <details className="space-y-2">
       <summary>Saved searches and matching preferences</summary>
@@ -302,6 +322,7 @@ export default function OpportunitiesPanel<T>({
           {` · ${label(run.discovery.search.view)} view · ${label(run.discovery.search.sort)} order`}
           {run.discovery.search.source_id && ` · Filtered to ${sourceName(run.discovery.search.source_id)}`}
           {run.discovery.search.show_filtered && " · Includes jobs outside matching preferences"}
+          {run.discovery.career_id && ` · Career: ${careers.find((career) => career.id === run.discovery?.career_id)?.name ?? "Saved career profile"}`}
         </p>}
         {run.errors.map((error, index) => <p key={index}>{workflowIssues[error.code] ?? label(error.code)}</p>)}
         <ul>{run.source_outcomes?.map((item) => <li key={item.source_id}>

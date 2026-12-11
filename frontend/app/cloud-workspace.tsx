@@ -121,7 +121,7 @@ export default function CloudWorkspace() {
       <h2 className="text-xl font-semibold">Background notifications</h2>
       {!snapshot?.status.length && <p>No scheduled results yet.</p>}
       <ul>{snapshot?.status.map((item) => <li key={item.name}>
-        {sources[item.name] ?? item.name} · {labels[item.status] ?? item.status}
+        {sources[item.name] ?? item.name.replace(/^discovery:/, "").replace(":", " · ")} · {labels[item.status] ?? item.status}
         {item.count !== null && (item.name === "recruitment" ? ` · ${item.count === 21 ? "21+" : item.count} recent subject matches` : ` · ${item.count} listings`)}
         {item.checked && ` · Checked ${new Date(item.checked).toLocaleString()}`}
         {item.due > 0 && ` · Next eligible ${new Date(item.due).toLocaleString()}`}

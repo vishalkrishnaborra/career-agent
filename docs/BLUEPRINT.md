@@ -88,6 +88,7 @@ Testing and security are part of every milestone, not deferred to the end.
 | M10.6 | Personal deployment readiness and consolidated onboarding |
 | M10.7 | Functional acceptance across M0–M10 |
 | M11 | Advanced agentic capabilities where justified |
+| M11.1 | Expanded public job discovery and employer coverage |
 | M11.5 | Premium UI/UX redesign, pending approval of visual mockups |
 | M12 | Benchmarks, documentation, and final demonstration |
 
@@ -283,6 +284,10 @@ Rehearse the authenticated Workers and D1 dashboard using synthetic state. Keep 
 ### M10.7 functional acceptance
 
 Run the integrated local workflows, real Ollama and isolated LaTeX rendering, controlled application portals and the hybrid deployment rehearsal. Record which capabilities passed, which used simulated services and which still need authorized live validation in the [acceptance matrix](./ACCEPTANCE.md).
+
+### M11.1 expanded employer discovery
+
+Discover supported board identifiers from known public links and existing job observations. Require permission confirmation before fetching a new source. Use career-specific search strategies and local preference-based scheduling without ranking by employer size or prestige. Rotate bounded cloud sources under per-board leases and provider cooldowns. Retire missing listings only after a complete snapshot and preserve provenance across local sources.
 
 ## Operational limitations
 

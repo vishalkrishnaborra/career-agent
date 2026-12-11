@@ -57,6 +57,38 @@ def test_internship_search_uses_title_when_employment_type_is_missing(tmp_path):
     assert page.total == 1
 
 
+def test_career_search_preferences_and_workflow_scope(tmp_path):
+    async def exercise():
+        app = create_app(profile_store=ProfileStore(tmp_path), local_auth_token=TOKEN)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test",
+                                     headers={"Authorization": "Bearer " + TOKEN}) as client:
+            for role in ("Research Analyst", "Retail Supervisor"):
+                response = await client.post("/api/jobs/manual", json={"title": role})
+                assert response.status_code == 201
+            response = await client.post("/api/tailoring/careers", json={
+                "name": "Research", "preferences": {"target_roles": ["Research Analyst"]},
+            })
+            assert response.status_code == 201, response.text
+            identifier = response.json()["id"]
+            path = "/api/jobs/opportunities/preferences"
+            assert (await client.put(path, json={"query": "Retail"})).status_code == 200
+            assert (await client.put(path, params={"career_id": identifier}, json={"query": "Research"})).status_code == 200
+            assert (await client.get(path)).json()["query"] == "Retail"
+            assert (await client.get(path, params={"career_id": identifier})).json()["query"] == "Research"
+            assert (await client.get(path, params={"career_id": str(uuid4())})).status_code == 404
+            result = await client.post("/api/jobs/opportunities/search", params={"career_id": identifier}, json={})
+            assert result.json()["items"][0]["title"] == "Research Analyst"
+            launch = await client.post("/api/workflows", json={
+                "objective": "discover_opportunities", "request_id": str(uuid4()),
+                "discovery": {"career_id": identifier, "search": {"query": "Research"}},
+            })
+            assert launch.status_code == 202, launch.text
+            assert launch.json()["discovery"]["career_id"] == identifier
+        await app.state.workflows.close()
+
+    asyncio.run(exercise())
+
+
 @pytest.mark.parametrize("mode", ["assisted", "autonomous"])
 def test_discovery_scope_dedup_partial_results_and_queue(tmp_path, monkeypatch, mode):
     monkeypatch.setattr("backend.jobs._HOST_INTERVAL", 0)

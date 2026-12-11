@@ -200,7 +200,7 @@ class Conversations:
             elif intent == "discovery":
                 search = interpret_search(re.sub(r"^(?:please )?discover\s+", "", message.text, flags=re.I))
                 turn.plan = WorkflowStart(objective="discover_opportunities", discovery=DiscoveryScope(
-                    search=search, source_ids=message.source_ids), **request)
+                    search=search, source_ids=message.source_ids, career_id=turn.selected_career), **request)
             elif intent == "evaluation":
                 prior = next((item.plan.discovery.search for item in previous if item.plan and item.plan.discovery
                               and item.intent == "discovery"), None)
@@ -215,7 +215,8 @@ class Conversations:
                 else:
                     turn.note = "Choose a job from results or find jobs before asking for an evaluation."
                     return turn
-                turn.plan = WorkflowStart(objective="discover_opportunities", discovery=scope, **request)
+                turn.plan = WorkflowStart(objective="discover_opportunities",
+                                          discovery=scope.model_copy(update={"career_id": turn.selected_career}), **request)
             elif intent == "documents":
                 shortlist = interpret_preparation(message.text)
                 if not shortlist and not turn.selected_job:

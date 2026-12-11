@@ -146,6 +146,7 @@ export default function JobDiscoverySection() {
 
   const request = useCallback(<T,>(path: string, method?: string, body?: object) => send<T>("jobs", path, method, body), [send]);
   const workflow = useCallback(<T,>(path: string, method?: string, body?: object) => send<T>("workflows", path, method, body), [send]);
+  const loadCareers = useCallback(() => send<{ id: string; name: string }[]>("career-guidance", "/careers"), [send]);
   const reloadSources = useCallback(async () => setSources(await request<Source[]>("/sources")), [request]);
 
   async function startReview(jobId: string, requestId: string) {
@@ -276,6 +277,7 @@ export default function JobDiscoverySection() {
         <div className="mt-4 space-y-5">
           <OpportunitiesPanel<Posting> request={request} workflow={workflow} startReview={startReview}
             sources={sources} revision={revision} imported={imported} reloadSources={reloadSources} selectedListing={selectedListing}
+            loadCareers={loadCareers}
             renderJob={(job, names) => <Listing job={job} sources={names} />} />
           <details className="space-y-4">
             <summary className="font-medium">Employers, sources, and manual import</summary>
@@ -311,6 +313,11 @@ export default function JobDiscoverySection() {
                       {configured ? `${providers[board.provider]} configured` : `Set up ${providers[board.provider]}`}
                     </button>;
                   })}
+                  <button className={button} disabled={busy || !employer.enabled} onClick={() => void run(async () => {
+                    const boards = await request<Board[]>(`/employers/${employer.id}/boards`);
+                    setEmployers((current) => current.map((item) => item.id === employer.id ? { ...item, boards } : item));
+                    if (!boards.length) setMessage("No supported board found in known public links. Open the careers page for assisted discovery.");
+                  })} type="button">Find supported boards</button>
                   <button className={button} disabled={busy} onClick={() => void run(async () => {
                     const updated = await request<Employer>(`/employers/${employer.id}`, "PATCH", { enabled: !employer.enabled });
                     setEmployers((current) => current.map((item) => item.id === updated.id ? updated : item));

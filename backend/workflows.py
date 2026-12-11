@@ -510,7 +510,7 @@ class WorkflowEngine:
         cancel_ranking = Event()
         try:
             page = await asyncio.to_thread(self._workspace.search, scope.search, 20, 0, private=False,
-                                           cancelled=cancel_ranking, job_id=scope.job_id)
+                                           cancelled=cancel_ranking, job_id=scope.job_id, career_id=scope.career_id)
         finally:
             cancel_ranking.set()
         self.store.authorize(state.id, owner)

@@ -30,6 +30,7 @@ class Page:
     unchanged: bool = False
     etag: str | None = None
     modified: str | None = None
+    summary_only: bool = False
 
 
 class SourceFailure(RuntimeError):
@@ -266,7 +267,8 @@ async def _get(client, before_request, host, path, *, params=None, validators=No
                     wait = max(60, int(reset) - datetime.now(UTC).timestamp()) if reset.isascii() and reset.isdecimal() and len(reset) <= 10 else 60
                     raise SourceFailure("rate_limited", wait)
             if status in (401, 403, 451):
-                raise SourceFailure("restricted")
+                retry = response.headers.get("retry-after")
+                raise SourceFailure("restricted", _retry_seconds(retry) if retry else 0)
             if status == 503 and response.headers.get("retry-after"):
                 raise SourceFailure("unavailable", _retry_seconds(response.headers["retry-after"]))
             if status != 200:
@@ -310,6 +312,9 @@ class SnapshotBoard:
         if payload is _NOT_MODIFIED:
             yield Page(unchanged=True)
             return
+        summary_only = greenhouse and payload is None
+        if summary_only:
+            payload, headers = await _get(client, before_request, self.host(source), path)
         if not isinstance(payload, dict) or not isinstance(payload.get("jobs"), list):
             raise SourceFailure("invalid")
         items = payload["jobs"]
@@ -319,7 +324,8 @@ class SnapshotBoard:
             expected = type(total) is int and total == len(items)
         else:
             expected = payload.get("apiVersion") == "1"
-        page.complete = expected and not page.skipped
+        page.complete = expected and not page.skipped and not summary_only
+        page.summary_only = summary_only
         page.etag = _validator(headers.get("etag"))
         page.modified = _validator(headers.get("last-modified"))
         yield page

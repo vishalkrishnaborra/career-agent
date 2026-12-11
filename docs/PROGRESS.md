@@ -62,6 +62,7 @@
 | M10.5 — Reliability, performance and recovery | Local warm-up, polling and restore fencing implemented |
 | M10.6 — Live deployment and consolidated onboarding | Local deployment rehearsal complete. Hosted activation awaits owner approval |
 | M10.7 — Final functional acceptance testing | Acceptance matrix records local results and hosted blockers |
+| M11.1 — Expanded job discovery and employer coverage | Multi-board scheduling, public source suggestions and career strategies implemented locally |
 
 ## M0.5 verified results
 
@@ -507,3 +508,12 @@ This file records milestone status only; it does not define requirements for pen
 - A transient Chromium error during offline preview setup now gets one retry on the already fetched snapshot. The regression injects the error and checks browser cleanup and a single fetch. Both focused browser reruns passed. The original intermittent Chromium failure’s root cause remains unconfirmed.
 - The final backend run passed all 275 tests with real Ollama and real LaTeX enabled. Eleven Worker and PWA checks, TypeScript, local and cloud production builds, all five local D1 migrations, the Wrangler dry run, the frontend audit and `pip check` passed.
 - Chrome exercised all nine local workspaces and a saved conversation. In local Wrangler, Chrome queued a job and the existing bridge processed and synchronized it once without duplicates. The PWA offline view recovered when connectivity returned. OSV still reports four `orjson` advisories. Hosted and owner-account validation remain deferred.
+
+## M11.1 expanded job discovery
+
+- Verified `df64c52`. Added reviewed employer options in aerospace, logistics, education, retail, lab services, hospitality and manufacturing. **Find supported boards** extracts identifiers from known public URLs and existing employer listings. It makes no network requests and leaves enrollment behind the existing permission confirmation.
+- Career selection applies the profile’s target roles, geography and other preferences and stores a separate default search. The existing supervised discovery approval includes the career scope. Background source selection uses the owner profile’s market and industry preferences, source health and existing posting-time evidence. Older due sources retain priority.
+- Cloud scheduling accepts multiple boards per provider, rotates up to three due boards per invocation, paginates Lever and respects provider cooldowns. Partial, capped and inconsistent feeds retain earlier listings. Local Greenhouse uses a metadata fallback when detailed JSON is too large or unreadable and preserves previously fetched detail. Existing local deduplication and provenance apply.
+- The live local adapter imported 14 Wikimedia listings in 0.50 s, 253 Zoox listings in 7.35 s, 76 CERN listings in 0.42 s and 85 Inter IKEA Group listings in 0.97 s. SpaceX’s metadata fallback imported 3,468 listings in 4.78 s and reported a partial refresh. Ashby returned HTTP 403 from the test environment. These counts are point-in-time observations.
+- The controlled cloud test imported 455 listings across five independent paged boards using 25 in-process fixture requests in 54.4 ms. This excludes network and hosted CPU usage. A separate local fixture covered a 600-row metadata fallback, preservation of detailed records and protection against false expiry. See the [cloud deployment limits](./DEPLOYMENT.md#m95-background-synchronization).
+- Regression with real LaTeX passed 276 backend tests and skipped two opt-in Ollama tests. Twelve Worker and PWA tests, TypeScript, local and cloud builds, Wrangler’s local migrations and deployment dry run, the frontend dependency audit and `pip check` passed. Chrome verified profile selection, strategy persistence and permission-gated board suggestions. The OSV scan still reports four transitive `orjson` advisories. Hosted scheduling and public Python exposure remain subject to the existing deployment gates.

@@ -194,6 +194,31 @@ class BoardReference(JobModel):
         return self
 
 
+def board_from_public_link(value: str | None) -> BoardReference | None:
+    clean = safe_job_url(value)
+    if not clean:
+        return None
+    url = urlsplit(clean)
+    hosts = {
+        "boards.greenhouse.io": ("greenhouse", "global"),
+        "job-boards.greenhouse.io": ("greenhouse", "global"),
+        "jobs.lever.co": ("lever", "global"), "jobs.eu.lever.co": ("lever", "eu"),
+        "jobs.ashbyhq.com": ("ashby", "global"), "jobs.smartrecruiters.com": ("smartrecruiters", "global"),
+    }
+    provider = hosts.get(url.hostname)
+    parts = url.path.strip("/").split("/")
+    if provider and provider[0] == "greenhouse" and parts[0] == "embed":
+        values = [value for key, value in parse_qsl(url.query) if key == "for"]
+        if len(values) != 1:
+            return None
+        parts = values
+    if url.hostname == "boards-api.greenhouse.io" and len(parts) >= 3 and parts[:2] == ["v1", "boards"]:
+        provider, parts = ("greenhouse", "global"), parts[2:]
+    if not provider or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", parts[0]):
+        return None
+    return BoardReference(provider=provider[0], region=provider[1], board=parts[0])
+
+
 class SourceInput(BoardReference):
     company: Name
     employer_group: EmployerGroup = "other"
@@ -312,6 +337,7 @@ class DiscoveryScope(JobModel):
     search: OpportunitySearch = Field(default_factory=OpportunitySearch)
     source_ids: list[UUID] = Field(default_factory=list, max_length=4)
     job_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    career_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def selected_job_stays_local(self):
