@@ -256,7 +256,7 @@ def test_real_ollama_tailoring_preserves_locked_single_page_pdf(tmp_path):
                 await send(client, path + "/resume", expected=409)
                 await send(client, path + "/approval", {"decision": "approve", "revision": 1})
                 await send(client, path + "/resume")
-                completed = await wait_for(client, path, "completed", timeout=42)
+                completed = await wait_for(client, path, "completed", timeout=112)
                 assert isinstance(completed["rewrite_result"]["choices"], list)
                 adoption = await client.post(base + "/rewrite/" + workflow["id"])
                 if adoption.status_code == 409:

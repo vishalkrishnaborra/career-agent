@@ -26,7 +26,7 @@ _TRANSIENT = {"rate_limited", "quota_exhausted", "limit_unknown", "unavailable",
 _PROBE_TTL = 300
 _ROUTE_TIMEOUT = 8
 _PROVIDER_TIMEOUT = 2
-LOCAL_MODEL_ROUTE_TIMEOUT = 35
+LOCAL_MODEL_ROUTE_TIMEOUT = 105
 _Output = TypeVar("_Output", bound=BaseModel)
 
 
@@ -421,6 +421,16 @@ class ModelRouter:
                 if cached and time.monotonic() - cached[0] <= policy.cache_seconds:
                     self._cache.move_to_end(fingerprint)
                     return validate_reply(cached[1], output)
+                warm = getattr(provider, "warm_model", None) if local else None
+                if warm:
+                    try:
+                        await warm(model, key)
+                    except ProviderError as error:
+                        retry_at = time.time() + max(5, _failure_delay(error, round_number))
+                        if permit:
+                            raise RoutingPaused(retry_at) from None
+                        next_times.append(retry_at)
+                        continue
                 try:
                     day = self.store.reserve(provider.id, version)
                 except ProviderError:

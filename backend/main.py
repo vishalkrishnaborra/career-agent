@@ -1,3 +1,4 @@
+import asyncio
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -151,6 +152,7 @@ def create_app(
     validate_deployment(os.environ.get("FRIDAY_DEPLOYMENT", "local"), origin=dashboard_origin,
                         auth=auth_mode, data_dir=data_dir, bearer=bool(configured_token))
     mode = dashboard_auth_mode(auth_mode, dashboard_origin)
+    recovery_mode = os.environ.get("FRIDAY_RECOVERY_MODE") == "1"
     origins = dashboard_origins(dashboard_origin)
     public_branding: dict[str, str] = load_public_branding(config_dir)
     profiles = profile_store or (ProfileStore(Path(data_dir)) if data_dir else ProfileStore())
@@ -165,18 +167,34 @@ def create_app(
     tailoring = TailoringStore(workspace, knowledge, templates, profiles.data_dir)
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        warmup = None
         try:
             workflows.store.recover()
+            if recovery_mode:
+                workflows.emergency(True)
             browsers.recover()
             live_applications.recover()
             batches.recover()
             outreach.recover()
             interviews.recover()
             scheduler.start()
+            policy, stopped = workflows.store.policy()
+            if policy.allow_model_generation and not stopped and credentials.configured_model("ollama") and not machine_busy():
+                async def warm_local():
+                    try:
+                        model, _, key, _ = credentials.snapshot("ollama")
+                        await providers["ollama"].warm_model(model, key)
+                    except (ProviderError, VaultError):
+                        pass
+
+                warmup = asyncio.create_task(warm_local())
             app.state.ready = True
             yield
         finally:
             app.state.ready = False
+            if warmup:
+                warmup.cancel()
+                await asyncio.gather(warmup, return_exceptions=True)
             await scheduler.close()
             await batches.close()
             await browsers.close()
@@ -1146,7 +1164,8 @@ def create_app(
                                                   job_id=job_id, model_provider="ollama"))
             if state.status == "interrupted":
                 approval = workflows.store.approval(state.id)
-                if approval and approval.status == "approved" and not state.errors:
+                before_dispatch = not state.errors or state.errors[-1].code == "routing_paused"
+                if approval and approval.status == "approved" and before_dispatch:
                     state = workflows.start(state.id)
                 else:
                     return {"status": "paused"}
@@ -1171,6 +1190,8 @@ def create_app(
 
     @workflow.post("/emergency", status_code=204)
     async def emergency_stop(payload: EmergencySwitch) -> Response:
+        if recovery_mode and not payload.engaged:
+            raise WorkflowError(409, "Complete backup reconciliation and restart without recovery mode before releasing the stop.")
         workflows.emergency(payload.engaged)
         return Response(status_code=204)
 

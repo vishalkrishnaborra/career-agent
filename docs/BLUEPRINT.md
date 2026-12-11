@@ -84,6 +84,7 @@ Testing and security are part of every milestone, not deferred to the end.
 | M10.2 | Real AI integration and evidence-backed resume tailoring |
 | M10.3 | Application workflow and external tracking |
 | M10.4 | Security and privacy hardening |
+| M10.5 | Reliability, performance and recovery |
 | M11 | Advanced agentic capabilities where justified |
 | M11.5 | Premium UI/UX redesign, pending approval of visual mockups |
 | M12 | Benchmarks, documentation, and final demonstration |
@@ -268,6 +269,10 @@ Import explicitly confirmed manual submissions into the existing tracker and dup
 ### M10.4 security and privacy hardening
 
 Review session and worker access, external action approvals, encrypted storage, untrusted inputs, renderer isolation, dependency risks, and recovery. Keep security boundaries compatible with future tenant isolation and document residual risks before deploying publicly.
+
+### M10.5 reliability, performance and recovery
+
+Warm local models within bounded resource limits. Separate readiness failures from model dispatch and keep uncertain external effects fenced across restarts. Keep routine status polling independent of workflow writes. Rehearse backup reconciliation before releasing the supervisor stop and report measured behavior and unresolved dependency risks.
 
 ## Operational limitations
 

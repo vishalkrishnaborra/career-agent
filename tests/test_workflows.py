@@ -1,5 +1,7 @@
 import asyncio
 import json
+import shutil
+import sqlite3
 from pathlib import Path
 from uuid import uuid4
 
@@ -52,6 +54,9 @@ def test_local_worker_inference_executes_once_after_review(tmp_path, monkeypatch
 
         monkeypatch.setattr(ollama, "check_connection", check)
         monkeypatch.setattr(ollama, "generate_json", generate)
+        async def warm(*args):
+            return None
+        monkeypatch.setattr(ollama, "warm_model", warm)
         async with app.router.lifespan_context(app), httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://localhost", headers=AUTH,
         ) as client:
@@ -84,6 +89,47 @@ def test_local_worker_inference_executes_once_after_review(tmp_path, monkeypatch
             assert calls == ["synthetic"]
 
     asyncio.run(exercise())
+
+
+def test_restore_requires_reconciliation_and_never_retries_an_inflight_submission(tmp_path, monkeypatch):
+    from backend.applications import ApplicationStart
+    from backend.job_models import ManualJob
+
+    async def exercise():
+        original = tmp_path / "original"
+        restored = tmp_path / "restored"
+        first = create_app(profile_store=ProfileStore(original), local_auth_token=TOKEN)
+        apps = first.state.application_batches.applications
+        job = apps.workspace.jobs.manual(ManualJob(title="Synthetic recovery",
+                                                    posting_url="https://employer.example/jobs/recovery"))
+        record = apps.create(ApplicationStart(job_id=job.id))
+        with apps._db(write=True) as db:
+            db.execute("""INSERT INTO application_executions(application_id,request_id,status,updated)
+                          VALUES (?,?,'dispatching','2026-12-10T00:00:00+00:00')""", (record["id"], str(uuid4())))
+        shutil.copytree(original, restored)
+        profile = ProfileStore(restored)
+        monkeypatch.setenv("FRIDAY_RECOVERY_MODE", "1")
+        restarted = create_app(profile_store=profile, local_auth_token=TOKEN)
+        async with restarted.router.lifespan_context(restarted), httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=restarted), base_url="http://test", headers=AUTH,
+        ) as http:
+            assert (await http.get(BASE + "/control")).json()["emergency_stop"]
+            assert (await http.post(BASE + "/emergency", json={"engaged": False})).status_code == 409
+            execution = await http.get(f"/api/applications/{record['id']}/execution")
+            assert execution.json()["status"] == "uncertain"
+        monkeypatch.delenv("FRIDAY_RECOVERY_MODE")
+        reconciled = create_app(profile_store=profile, local_auth_token=TOKEN)
+        assert reconciled.state.workflows.store.policy()[1]  # Explicit release still required.
+
+    asyncio.run(exercise())
+
+
+def test_workflow_poll_does_not_need_the_write_lock(tmp_path):
+    engine = WorkflowEngine(tmp_path)
+    assert engine.store.recent() == []
+    with sqlite3.connect(engine.store.path) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        assert engine.store.recent() == []
 
 
 def test_protected_api_and_restart_resume(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:

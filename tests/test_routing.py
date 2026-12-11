@@ -135,6 +135,43 @@ def test_ollama_refuses_cloud_models_and_redirects() -> None:
     assert len(calls) == 1 and calls[0].url.host == "127.0.0.1"
 
 
+def test_ollama_warmup_is_promptless_coalesced_and_resets_after_disconnect():
+    calls = []
+    fail_chat = True
+
+    async def wire(request):
+        path = request.url.path
+        calls.append(path)
+        if path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": LOCAL, "digest": "a" * 64}]})
+        if path == "/api/show":
+            return httpx.Response(200, json={"capabilities": ["completion"],
+                                            "model_info": {"test.context_length": 8192}})
+        if path == "/api/generate":
+            assert json.loads(request.content) == {"model": LOCAL, "stream": False, "keep_alive": "2m"}
+            await asyncio.sleep(0.01)
+            return httpx.Response(200, json={"done": True, "done_reason": "load"})
+        if fail_chat:
+            raise httpx.ConnectError("synthetic disconnect", request=request)
+        return httpx.Response(200, json={"done": True, "done_reason": "stop", "message": {"content": '{"value":42}'}})
+
+    async def exercise():
+        nonlocal fail_chat
+        provider = OllamaProvider(httpx.MockTransport(wire))
+        key = SecretStr("")
+        await asyncio.gather(*(provider.warm_model(LOCAL, key) for _ in range(5)))
+        assert calls.count("/api/generate") == 1
+        with pytest.raises(ProviderError):
+            await provider.generate_json(LOCAL, key, 1, "Synthetic", Result.model_json_schema())
+        await provider.warm_model(LOCAL, key)
+        fail_chat = False
+        result = await provider.generate_json(LOCAL, key, 1, "Synthetic", Result.model_json_schema())
+        assert Result.model_validate_json(result.text).value == 42
+        assert calls.count("/api/generate") == 2
+
+    asyncio.run(exercise())
+
+
 class MockProvider:
     def __init__(self, provider_id: str, replies=(), *, verified=True, context=30000):
         self.id = self.label = provider_id

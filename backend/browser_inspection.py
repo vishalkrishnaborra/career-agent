@@ -310,11 +310,13 @@ def map_field(field):
 
 
 async def recognize(page, url, source, *, reveal_steps=False):
-    content = snapshot(source)
+    content = snapshot(source).replace("<body", "<body data-friday-preview", 1)
     await page.set_content("<!doctype html><meta charset=utf-8><meta http-equiv=Content-Security-Policy "
                            """content="default-src 'none'; form-action 'none'; base-uri 'none'">"""
                            "<title>FRIDAY read-only application preview</title>" + content, timeout=5000)
-    text = (await page.locator("body").inner_text(timeout=5000))[:100_000]
+    body = page.locator("body[data-friday-preview]")
+    await body.wait_for(state="attached", timeout=5000)
+    text = (await body.inner_text(timeout=5000))[:100_000]
     for code, pattern in {
         "captcha": r"verify (?:that )?you are human|complete the captcha|just a moment\.\.\.",
         "mfa": r"two.factor authentication|multi.factor authentication|enter (?:the|your) verification code",
@@ -346,6 +348,10 @@ async def recognize(page, url, source, *, reveal_steps=False):
         }""")
     platform, selector = PLATFORMS.get(urlsplit(url).hostname, ("generic", ""))
     fields, steps = await inspect_fields(page, selector)
+    if not fields and await body.locator(CONTROLS).count():
+        # Chromium can return an empty visibility snapshot just after replacing the document.
+        await asyncio.sleep(0.05)
+        fields, steps = await inspect_fields(page, selector)
     if not fields:
         raise InspectionBlocked("unsupported")
     return {"platform": platform, "multi_step": steps, "fields": fields, "step_count": step_count}

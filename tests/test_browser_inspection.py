@@ -190,6 +190,17 @@ def test_filled_preview_uses_confirmed_data_and_never_dispatches(tmp_path, monke
         app, _, template_id = make_app(tmp_path)
         service = app.state.browser_sessions
         monkeypatch.setattr(browser, "fetch_application", lambda url, permit: source)
+        inspect_fields = browser.inspect_fields
+        first_snapshot = True
+
+        async def delayed_snapshot(page, selector):
+            nonlocal first_snapshot
+            if first_snapshot:
+                first_snapshot = False
+                return [], False
+            return await inspect_fields(page, selector)
+
+        monkeypatch.setattr(browser, "inspect_fields", delayed_snapshot)
         permitted_files = {"resume": ("approved", pdf), "letter": ("outdated", None)}
         monkeypatch.setattr(service.applications, "browser_document", lambda application, version, kind: permitted_files[kind])
         from test_resume_tailoring import seed

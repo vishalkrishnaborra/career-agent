@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
+from threading import Lock
 from typing import Iterator, Literal
 from uuid import UUID, uuid4
 
@@ -165,6 +166,8 @@ class WorkflowStore:
 
     def __init__(self, data_dir: Path) -> None:
         self.path = data_dir / "workflows.sqlite3"
+        self._schema_lock = Lock()
+        self._initialized = False
 
     @contextmanager
     def _connection(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
@@ -174,13 +177,19 @@ class WorkflowStore:
             connection.row_factory = sqlite3.Row
             try:
                 with connection:
-                    connection.execute("""
-                        CREATE TABLE IF NOT EXISTS workflows (
-                            id TEXT PRIMARY KEY, state TEXT NOT NULL, updated_at TEXT NOT NULL,
-                            owner TEXT, lease_until REAL
-                        )
-                    """)
-                    initialize(connection)
+                    if not self._initialized:
+                        with self._schema_lock:
+                            if not self._initialized:
+                                connection.execute("""
+                                    CREATE TABLE IF NOT EXISTS workflows (
+                                        id TEXT PRIMARY KEY, state TEXT NOT NULL, updated_at TEXT NOT NULL,
+                                        owner TEXT, lease_until REAL
+                                    )
+                                """)
+                                initialize(connection)
+                                connection.execute("CREATE INDEX IF NOT EXISTS workflow_leases ON workflows(lease_until) "
+                                                   "WHERE owner IS NOT NULL")
+                                self._initialized = True
                     if write:
                         connection.execute("BEGIN IMMEDIATE")
                     yield connection
@@ -256,6 +265,13 @@ class WorkflowStore:
         self._save(db, state, None, None)
 
     def recover(self) -> None:
+        with self._connection() as db:
+            timestamp = time.time()
+            due = db.execute("""SELECT EXISTS(SELECT 1 FROM workflows WHERE owner IS NOT NULL AND lease_until<=?)
+                OR EXISTS(SELECT 1 FROM execution_approvals WHERE status IN ('pending','approved') AND expires<=?)""",
+                             (timestamp, timestamp)).fetchone()[0]
+        if not due:
+            return
         with self._connection(write=True) as db:
             timestamp = time.time()
             stale = db.execute(

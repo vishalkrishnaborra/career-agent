@@ -235,7 +235,7 @@ class Scheduler:
     def finish(self, task, owner, status, result=None):
         at = self.now()
         with self._db(write=True) as db:
-            row = db.execute("SELECT * FROM tasks WHERE task=? AND owner=?", (task, owner)).fetchone()
+            row = db.execute("SELECT * FROM tasks WHERE task=? AND owner=? AND lease>?", (task, owner, at)).fetchone()
             if not row:
                 return
             _, settings = self._config(db)

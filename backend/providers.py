@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from time import monotonic
 from decimal import Decimal, InvalidOperation
 
 import httpx
@@ -146,6 +147,23 @@ class OllamaProvider:
 
     def __init__(self, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self._transport = transport
+        self._warm_lock = asyncio.Lock()
+        self._warmed_model = None
+        self._warm_until = 0.0
+
+    async def warm_model(self, model, credential):
+        """Coalesce promptless local loads without charging a generation reservation."""
+        async with self._warm_lock:
+            if model == self._warmed_model and monotonic() < self._warm_until:
+                return
+            await self.check_connection(model, credential, 3)
+            status = await self._call("POST", "/api/generate", 65, {
+                "model": model, "stream": False, "keep_alive": "2m",
+            })
+            if status.get("done") is not True or status.get("done_reason") != "load":
+                raise ProviderError("invalid_response")
+            self._warmed_model = model
+            self._warm_until = monotonic() + 90
 
     def validate_model(self, model: str) -> None:
         if "cloud" in model.casefold() or not re.fullmatch(rf"{_SEGMENT}(?:/{_SEGMENT})?(?::{_SEGMENT})?", model):
@@ -188,14 +206,21 @@ class OllamaProvider:
 
     async def generate_json(self, model, credential, timeout, prompt, schema) -> ProviderReply:
         self.validate_model(model)
-        result = await self._call("POST", "/api/chat", timeout, {
-            "model": model, "messages": [{"role": "user", "content": prompt}],
-            "stream": False, "think": False, "format": schema, "options": {"num_predict": 1024, "temperature": 0},
-        })
+        try:
+            result = await self._call("POST", "/api/chat", timeout, {
+                "model": model, "messages": [{"role": "user", "content": prompt}],
+                "stream": False, "think": False, "format": schema, "keep_alive": "2m",
+                "options": {"num_predict": 1024, "temperature": 0},
+            })
+        except (ProviderError, asyncio.CancelledError):
+            self._warm_until = 0
+            raise
         message = result.get("message")
         content = message.get("content") if isinstance(message, dict) else None
         if result.get("done") is not True or result.get("done_reason") != "stop" or not isinstance(content, str) or not content.strip():
             raise ProviderError("invalid_response")
+        if self._warmed_model == model:
+            self._warm_until = monotonic() + 90
         return ProviderReply(
             text=content, input_tokens=count(result.get("prompt_eval_count")),
             output_tokens=count(result.get("eval_count")),

@@ -59,6 +59,7 @@
 | M10.2 — Real AI integration and resume tailoring | Gemini, Ollama and evidence-backed PDF preparation validated |
 | M10.3 — Application workflow and external tracking | Local import and reconciliation validated with controlled fixtures |
 | M10.4 — Security and privacy hardening | Access, input and replay controls tightened. Upstream dependency risk remains |
+| M10.5 — Reliability, performance and recovery | Local warm-up, polling and restore fencing implemented |
 
 ## M0.5 verified results
 
@@ -480,3 +481,12 @@ This file records milestone status only; it does not define requirements for pen
 - Uploads reject ambiguous DOCX archive entries and XML document types. Ambiguous Gmail authentication metadata remains review-only. Regression checks exercised the existing prompt, SSRF, approval, vault, PDF, LaTeX and recovery boundaries with synthetic data.
 - The frontend dependency audit reported zero advisories. The PyPI scan covered 57 installed distributions. Upgrading Debian pip to `26.3.1` cleared its advisories. Four findings remain in transitive `orjson 3.13.0` without an unaffected compatible PyPI release. The targeted history scan found no matches for the checked credential patterns across 824 reachable Git blobs. See the [architecture security notes](./ARCHITECTURE.md#security-review-boundaries) for audit limits and recovery requirements.
 - The full regression rerun with real LaTeX passed 270 tests and skipped two optional live Ollama tests. One intermittent Chromium preview failure from the first run passed both a focused rerun and the full rerun. Ten Worker and PWA tests, TypeScript, both frontend builds, `pip check`, and local Wrangler migration and HTTP checks passed.
+
+## M10.5 reliability, performance and recovery
+
+- Verified `9befc59`. Ollama now warms the configured local model without prompt data or spending a generation reservation. Concurrent warm-up calls coalesce. Provider failures before dispatch keep a valid approval eligible for recovery. Uncertain dispatches remain fenced.
+- Chromium waits for the sanitized preview document and rechecks an empty visibility snapshot once within the offline page. The adversarial fixture forces an initial empty result and verifies that preview filling still makes zero requests.
+- Workflow polling no longer starts a write transaction without recovery work. In 300 local polls of a synthetic empty store, median latency moved from 0.620 ms to 0.322 ms and p95 from 0.935 ms to 0.562 ms. With a write transaction held, the old poll failed after 502 ms and the updated poll succeeded in 0.36 ms.
+- A real `qwen3:4b` cold load on the RTX 4050 took 7.15 seconds. Five subsequent structured calls had a 0.187-second median. Both live Ollama regression cases passed, including structured output and real one-page PDF tailoring. These are local measurements with synthetic inputs.
+- A restored backend can start with the existing supervisor stop locked on. Restart recovery and cooldown checks preserve uncertain outcomes and reject expired scheduler writes. Older backups still require reconciliation against actions taken after the snapshot. The unresolved `orjson` advisories remain a public-deployment blocker.
+- The full backend regression passed 273 tests with two opt-in live Ollama cases skipped and passed separately. Four focused Chromium reruns passed. Ten Worker and PWA checks, TypeScript, the production build, the frontend dependency audit and `pip check` passed.

@@ -59,6 +59,7 @@ def test_durable_concurrency_budget_resource_pressure_and_recovery(tmp_path):
     assert gmail[0] == "gmail" and discovery[0] == "discovery" and first.claim() is None
     first.finish(*discovery, "complete", Result(count=1))
     current[0] += 181
+    first.finish(*gmail, "complete", Result(count=90))  # Expired even before another executor claims it.
     # A new worker reclaims the missed claim once it expires.
     retry = resumed.claim()
     assert retry[0] == gmail[0] and retry[1] != gmail[1]
@@ -67,6 +68,7 @@ def test_durable_concurrency_budget_resource_pressure_and_recovery(tmp_path):
     current[0] += 3600
     assert first.claim() is None
     assert any(row["status"] == "interrupted" for row in first.view()["history"])
+    assert not any(row["count"] == 90 for row in first.view()["history"])
     assert first.view()["tasks"]["discovery"]["used"] == 1
     load[0] = False
     stopped[0] = True
