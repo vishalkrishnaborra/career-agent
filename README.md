@@ -25,6 +25,8 @@ The local app supports encrypted profile details, document review, a professiona
 
 The installation identity has build-time overrides `NEXT_PUBLIC_FRIDAY_APP_NAME`, `NEXT_PUBLIC_FRIDAY_APP_SHORT_NAME`, and `NEXT_PUBLIC_FRIDAY_APP_DESCRIPTION`. Replace the PNGs under `frontend/public/icons` to customize the launcher assets. Keep them aligned with the dashboard branding in `config/branding.yaml`. Theme choice is local to the browser.
 
+The dashboard defaults to Obsidian dark and also offers warm Light and System themes. Theme tokens live in `frontend/app/globals.css`. Set `NEXT_PUBLIC_FRIDAY_MASCOT=0`, `NEXT_PUBLIC_FRIDAY_ANIMATION=0`, or `NEXT_PUBLIC_FRIDAY_STARTUP=0` at build time to disable each presentation feature independently. Reduced-motion preferences turn off the visual motion while retaining state cues. Startup follows dashboard session readiness and dismisses within three seconds.
+
 ## Local development (Windows PowerShell)
 
 From the repository root, create the Python environment and install backend dependencies:

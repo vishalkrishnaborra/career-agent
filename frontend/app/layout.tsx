@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { webBrand } from "./web-brand";
+import { presentation, webBrand } from "./web-brand";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -12,10 +12,7 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   colorScheme: "dark light",
-  themeColor: [
-    { media: "(prefers-color-scheme: dark)", color: webBrand.dark },
-    { media: "(prefers-color-scheme: light)", color: webBrand.light },
-  ],
+  themeColor: webBrand.dark,
 };
 
 export default function RootLayout({
@@ -25,7 +22,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body data-motion={presentation.animation ? "on" : "off"}>{children}</body>
     </html>
   );
 }

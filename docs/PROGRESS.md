@@ -66,6 +66,7 @@
 | M11.2 — Adaptive agent planning and tool orchestration | Bounded compound goals, parallel local reviews and task recovery |
 | M11.3 — Intelligent model routing and context optimization | Adaptive routing, compact evidence context and redacted decision metrics |
 | M11.4 — Outcome-driven intelligence and agent evaluation | Career-scoped comparisons, approved strategies and reproducible evaluation fixtures |
+| M11.5.1 — Visual identity, mascot and design system | Approved identity applied across the shared shell |
 
 ## M0.5 verified results
 
@@ -545,3 +546,10 @@ This file records milestone status only; it does not define requirements for pen
 - Approved learning choices can use a supported source signal only as a tie-breaker among due, otherwise comparable local discovery sources. Deadline-first preparation can prioritize shortlisted drafts due in the next three days while retaining eligibility, minimum fit, draft limits and existing approval controls. Neither strategy writes qualification claims or interprets rejection reasons. Approval is explicit and uses the current evidence token and existing rollback history.
 - The [evaluation fixtures](./EVALUATION.md) document expected eligibility, factuality, planning, outcome and recovery measurements. The compact synthetic wording fixture fell from 3,190 to 2,583 UTF-8 bytes and preserved all six exact wording scopes.
 - The headless regression passed all 292 backend tests with real `qwen3:4b` and LaTeX, including five of five expected eligibility labels, two structurally valid and approved one-page PDFs for the synthetic roles, and the approved compound goal. Controlled recovery reused the completed evidence read, resumed the unfinished one, and did not replay uncertain submission. The 12 Worker and PWA checks, TypeScript, production build, npm audit and `pip check` passed. OSV reported the same four transitive `orjson` advisories, and the public Python deployment gate remains in effect.
+
+## M11.5.1 visual identity, mascot and design system
+
+- Verified `6a2c599`. The shared dashboard now defaults to Obsidian and Graphite with Ivory, muted grey and Terracotta. Warm Light and System remain available. The light theme uses darker terracotta for text and controls to retain contrast.
+- The robot mascot and matching launcher assets use a rounded ivory head, dark face, terracotta eyes, ear pads and an angled antenna. Idle and starting states blink, a successful connection winks, and the disconnected state has a static expression. Motion, mascot visibility and startup can each be disabled independently of branding and workflow behavior.
+- Startup follows session readiness and uses a three-second dismissal limit. The dashboard’s existing session and connection states handle continued loading or errors. The roadmap now prioritizes dedicated workspaces and progressive disclosure.
+- Headless Chrome verified dark default, light and system switching, theme persistence, desktop and mobile rendering, all mascot states, reduced motion, immediate startup dismissal on readiness and the timeout under a delayed session. Sampled text and accent color pairs ranged from 5.52:1 to 14.71:1. Both frontend builds, TypeScript, 12 Worker and PWA checks, npm audit and `pip check` passed. The headless backend suite passed 289 tests with real LaTeX. All three opt-in Ollama tests passed separately.

@@ -70,8 +70,12 @@ async function recover(signal?: AbortSignal) {
 const button = "retry-button rounded-lg border px-3 py-2";
 const cloud = process.env.NEXT_PUBLIC_FRIDAY_CLOUD === "1";
 
+export function useDashboardSession() {
+  return useSyncExternalStore(subscribe, () => state, () => "checking");
+}
+
 export default function SessionGate({ children }: { children: ReactNode }) {
-  const status = useSyncExternalStore(subscribe, () => state, () => "checking");
+  const status = useDashboardSession();
   const codeInput = useRef<HTMLInputElement>(null);
   const channel = useRef<BroadcastChannel | null>(null);
   const [busy, setBusy] = useState(false);

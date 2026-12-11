@@ -5,7 +5,9 @@ import Dashboard from "./dashboard";
 import CloudWorkspace from "./cloud-workspace";
 import SessionGate, { apiFetch } from "./session";
 import AppearanceControls from "./appearance-controls";
-import { webBrand } from "./web-brand";
+import Mascot from "./mascot";
+import Startup from "./startup";
+import { presentation, webBrand } from "./web-brand";
 
 type Branding = {
   display_name: string;
@@ -43,6 +45,7 @@ export default function Home() {
 
   return (
     <main className="dashboard-shell">
+      <Startup />
       <a className="skip-link" href="#workspace" onClick={(event) => {
         const workspace = document.getElementById("workspace");
         if (workspace) {
@@ -52,7 +55,9 @@ export default function Home() {
       }}>Skip to workspace</a>
       <header className="dashboard-header">
         <div className="dashboard-brand">
-          <img className="brand-mark" src={webBrand.icons.small} width={44} height={44} alt="" />
+          {presentation.mascot
+            ? <Mascot state={connection === "checking" ? "working" : connection === "connected" ? "ready" : "offline"} />
+            : <img className="brand-mark" src={webBrand.icons.small} width={44} height={44} alt="" />}
           <div>
             <h1>{branding?.display_name ?? webBrand.name}</h1>
             {branding && <p>{branding.description}</p>}

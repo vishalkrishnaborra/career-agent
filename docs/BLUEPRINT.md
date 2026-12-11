@@ -92,7 +92,8 @@ Testing and security are part of every milestone, not deferred to the end.
 | M11.2 | Adaptive planning and bounded specialist orchestration |
 | M11.3 | Model routing and evidence-preserving context optimization |
 | M11.4 | Outcome-driven intelligence and agent evaluation |
-| M11.5 | Premium UI/UX redesign, pending approval of visual mockups |
+| M11.5 | Premium UI/UX redesign |
+| M11.5.1 | Approved visual identity, mascot and design system |
 | M12 | Benchmarks, documentation, and final demonstration |
 
 The roadmap gives direction only; milestone-specific instructions and architect approval define implementation scope.
@@ -100,11 +101,11 @@ The roadmap gives direction only; milestone-specific instructions and architect 
 ### M11.5 premium UI/UX redesign
 
 - Create an original interface inspired by Cloudflare's technical minimalism and Claude's conversational design. Use near-black backgrounds, restrained warm accents, thin borders and dotted graphics. Make conversation a clear entry point to existing workflows, with readable responses and inline actions.
-- Add an animated opportunity globe based on available discovery data, live visualizations of actual agent activity, and a cute robot mascot. Provide static alternatives for reduced motion and resource-constrained devices.
+- Use dedicated workspaces and progressive disclosure to keep information focused. Show actual agent activity where it helps users track work. Use the mascot for restrained state feedback and provide static alternatives for reduced motion.
 - Design a lightweight startup animation with a loading bar that completes or dismisses within three seconds. Let users reach the workspace as soon as it's ready and show continued loading in context when needed.
 - Refine responsive desktop, tablet and mobile layouts and the PWA's install, standalone and offline experiences. Preserve keyboard access, accessible contrast and existing private-data caching restrictions.
 - Keep branding assets and identity settings configurable independently of theme tokens, layouts and application logic.
-- Present visual mockups covering the conversation, dashboard, responsive layouts and motion states. Obtain explicit project-owner approval of the mockups before starting implementation.
+- Apply the approved identity and mascot in M11.5.1. Obtain explicit approval of visual mockups before implementing further workspace redesigns.
 
 ### M5.2 application form inspection
 

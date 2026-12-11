@@ -1,13 +1,13 @@
 ﻿"use client";
 
 import { useEffect, useState } from "react";
-import { webBrand } from "./web-brand";
+import { presentation, webBrand } from "./web-brand";
 
 type Theme = "system" | "dark" | "light";
 type InstallEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: "accepted" | "dismissed" }> };
 
 export default function AppearanceControls() {
-  const [theme, setTheme] = useState<Theme>("system");
+  const [theme, setTheme] = useState<Theme>(presentation.defaultTheme);
   const [install, setInstall] = useState<InstallEvent | null>(null);
   const [standalone, setStandalone] = useState(false);
   const [notice, setNotice] = useState("");
@@ -15,7 +15,7 @@ export default function AppearanceControls() {
   useEffect(() => {
     try {
       const saved = localStorage.getItem("friday-appearance");
-      if (saved === "dark" || saved === "light") setTheme(saved);
+      if (saved === "dark" || saved === "light" || saved === "system") setTheme(saved);
     } catch { /* Browser preferences are optional. */ }
     const display = window.matchMedia("(display-mode: standalone)");
     const installed = () => {
@@ -44,10 +44,15 @@ export default function AppearanceControls() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
-      const color = theme === "system" ? (meta.media.includes("light") ? "light" : "dark") : theme;
-      meta.content = webBrand[color];
-    }
+    const scheme = window.matchMedia("(prefers-color-scheme: light)");
+    const updateColor = () => {
+      const color = theme === "system" ? (scheme.matches ? "light" : "dark") : theme;
+      document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')?.setAttribute("content", webBrand[color]);
+    };
+    updateColor();
+    if (theme !== "system") return;
+    scheme.addEventListener("change", updateColor);
+    return () => scheme.removeEventListener("change", updateColor);
   }, [theme]);
 
   async function prompt() {

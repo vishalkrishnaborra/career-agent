@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { GoalPlan, type Approval, type GoalStep, type GoalProgress } from "./execution-controls";
 import { apiFetch } from "./session";
+import Mascot from "./mascot";
 
 type Thread = { id: string; updated?: string };
 type Job = { id: string; title: string | null; company: string | null; score?: number; eligibility?: string };
@@ -237,6 +238,7 @@ export default function ConversationPanel() {
       })}>New conversation</button>
     </div>
     {!turns.length && <div className="conversation-empty">
+      <Mascot />
       <p>Ask FRIDAY to find roles, prepare a resume, or review an application.</p>
       <div className="flex flex-wrap gap-2" aria-label="Example commands">
       <a className={button} href="#onboarding">Set up FRIDAY</a>
