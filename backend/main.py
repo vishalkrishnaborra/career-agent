@@ -298,6 +298,8 @@ def create_app(
         response = await call_next(request)
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            response.headers["Referrer-Policy"] = "no-referrer"
         return response
 
     @app.exception_handler(RequestValidationError)
@@ -965,9 +967,7 @@ def create_app(
             if len(content) + len(chunk) > MAX_UPLOAD_BYTES:
                 raise DocumentTooLargeError()
             content.extend(chunk)
-        return app.state.document_store.upload(
-            decoded_filename, category, bytes(content)
-        )
+        return await run_in_threadpool(app.state.document_store.upload, decoded_filename, category, bytes(content))
 
     @app.get(
         "/api/documents",

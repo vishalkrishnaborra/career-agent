@@ -136,7 +136,9 @@ class Sessions:
         return code
 
     def _check_origin(self, request):
-        if request.headers.get("origin") not in self.origins or request.headers.get("sec-fetch-site") == "cross-site":
+        origins = request.headers.getlist("origin")
+        sites = request.headers.getlist("sec-fetch-site")
+        if len(origins) != 1 or origins[0] not in self.origins or len(sites) > 1 or "cross-site" in sites:
             raise HTTPException(403, "Dashboard request origin is invalid.")
 
     def _active_cookie(self, value, *, renew=False):
@@ -156,14 +158,16 @@ class Sessions:
 
     def browser(self, request):
         value = request.cookies.get(COOKIE, "")
-        if not _ID.fullmatch(value) or request.headers.get("sec-fetch-site") == "cross-site":
+        sites = request.headers.getlist("sec-fetch-site")
+        if not _ID.fullmatch(value) or "cross-site" in sites or len(sites) > 1:
             raise unauthorized()
         unsafe = request.method not in SAFE_METHODS
         if unsafe or request.headers.get("origin") is not None:
             self._check_origin(request)
         if unsafe:
-            candidate = request.headers.get(CSRF_HEADER, "")
-            if not re.fullmatch(r"[a-f0-9]{64}", candidate) or not hmac.compare_digest(candidate, csrf_for(value)):
+            proof = request.headers.getlist(CSRF_HEADER)
+            if (len(proof) != 1 or not re.fullmatch(r"[a-f0-9]{64}", proof[0])
+                    or not hmac.compare_digest(proof[0], csrf_for(value))):
                 raise HTTPException(403, "The dashboard request failed its CSRF check.")
         return self._active_cookie(value, renew=unsafe)
 

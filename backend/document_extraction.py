@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import stat
 import zipfile
 from dataclasses import dataclass
 from datetime import date
@@ -12,7 +13,7 @@ from urllib.parse import urlsplit
 
 from docx import Document as DocxDocument
 from docx.opc.exceptions import PackageNotFoundError
-from lxml.etree import XMLSyntaxError
+from lxml.etree import XMLParser, XMLSyntaxError, fromstring
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
@@ -172,6 +173,20 @@ def _extract_docx(content: bytes) -> str:
                 > MAX_DOCX_UNCOMPRESSED_BYTES
             ):
                 raise DocumentExtractionError("The DOCX contents exceed extraction limits.")
+            names = set()
+            parser = XMLParser(resolve_entities=False, load_dtd=False, no_network=True)
+            for part in parts:
+                name = part.filename.rstrip("/")
+                folded = name.casefold()
+                if (not name or folded in names or "\\" in name or ":" in name
+                        or any(component in ("", ".", "..") for component in name.split("/"))
+                        or stat.S_ISLNK(part.external_attr >> 16) or part.flag_bits & 1):
+                    raise DocumentExtractionError("The DOCX package has unsupported entries.")
+                names.add(folded)
+                if not part.is_dir() and folded.endswith((".xml", ".rels")):
+                    with archive.open(part) as member:
+                        if fromstring(member.read(), parser).getroottree().docinfo.doctype:
+                            raise DocumentExtractionError("DOCX XML document types are unsupported.")
             if "word/document.xml" not in archive.namelist() or archive.testzip():
                 raise DocumentExtractionError("The DOCX file is invalid.")
         document = DocxDocument(BytesIO(content))

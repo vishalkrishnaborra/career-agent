@@ -60,6 +60,9 @@ def test_exact_match_disallows_ambiguous_forwarded_or_unauthenticated_mail():
     assert analyze_mail(email(subject, RECEIPT, verified=False), [app])["application_id"] is None
     assert analyze_mail(email(subject, RECEIPT), [{**app, "link": "https://jobs.lever.co/employer"}])["application_id"] is None
     assert analyze_mail(email(subject, RECEIPT, sender="recruiter@other.example"), [app])["application_id"] is None
+    ambiguous = email(subject, RECEIPT)
+    ambiguous["payload"]["headers"].append({"name": "Authentication-Results", "value": "mx.google.com; dmarc=fail"})
+    assert analyze_mail(ambiguous, [app])["application_id"] is None
 
 
 def test_mocked_oauth_incremental_sync_recovery_review_and_redaction(tmp_path):

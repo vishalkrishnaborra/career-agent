@@ -42,7 +42,12 @@ async function session(request, env) {
   const match = /^(\d{13}\.[a-f0-9-]{36})\.([a-f0-9]{64})$/.exec(value ?? "");
   if (!match || Number(match[1].split(".")[0]) <= Date.now()) return false;
   const [key, data] = await signed(env, match[1]);
-  return await crypto.subtle.verify("HMAC", key, Uint8Array.from(match[2].match(/../g), (part) => parseInt(part, 16)), data) ? value : null;
+  if (!await crypto.subtle.verify("HMAC", key, Uint8Array.from(match[2].match(/../g), (part) => parseInt(part, 16)), data)) {
+    return null;
+  }
+  const revoked = await env.DB.prepare("SELECT digest FROM revoked_dashboard_sessions WHERE digest=?")
+    .bind(await csrfFor("revocation:" + value)).first();
+  return revoked ? null : value;
 }
 
 async function makeSession(env) {
@@ -97,10 +102,13 @@ async function dashboard(env, url) {
 }
 
 async function workerRequest(request, env, url) {
+  const auth = request.headers.get("Authorization") ?? "";
+  const presented = auth.slice(7);
+  if (request.headers.has("Origin") || !auth.startsWith("Bearer ") || !secretPattern.test(presented)) {
+    return json({ error: "Worker authorization required" }, 401);
+  }
   const registered = await env.DB.prepare("SELECT digest,enrollment,revoked FROM worker_registration WHERE singleton=1").first();
-  const presented = (request.headers.get("Authorization") ?? "").slice(7);
-  if (request.method === "POST" && url.pathname === "/worker/v1/register" && !request.headers.has("Origin")
-      && request.headers.get("Authorization")?.startsWith("Bearer ") && await equal(presented, env.CLOUD_WORKER_TOKEN)) {
+  if (request.method === "POST" && url.pathname === "/worker/v1/register" && await equal(presented, env.CLOUD_WORKER_TOKEN)) {
     const body = JSON.parse(await decode(request));
     if (typeof body?.credential !== "string" || !secretPattern.test(body.credential)
         || body.credential === env.CLOUD_WORKER_TOKEN || body.credential === env.CLOUD_OWNER_TOKEN
@@ -114,9 +122,7 @@ async function workerRequest(request, env, url) {
         registered.digest !== await csrfFor(body.credential))) return json({ error: "Enrollment already consumed" }, 409);
     return json({ registered: true });
   }
-  const auth = request.headers.get("Authorization") ?? "";
-  if (request.headers.has("Origin") || !auth.startsWith("Bearer ") || !registered || registered.revoked ||
-      registered.enrollment !== await csrfFor(env.CLOUD_WORKER_TOKEN) || !secretPattern.test(presented) ||
+  if (!registered || registered.revoked || registered.enrollment !== await csrfFor(env.CLOUD_WORKER_TOKEN) ||
       !await equal(await csrfFor(presented), registered.digest)) {
     return json({ error: "Worker authorization required" }, 401);
   }
@@ -180,11 +186,12 @@ async function workerRequest(request, env, url) {
             (body.state === "released" && terminalReasons.has(body.reason))))) return json({ error: "Invalid receipt" }, 400);
     const deferred = body.state === "deferred";
     const row = await env.DB.prepare(`UPDATE tasks SET state=?,lease_until=CASE WHEN ? THEN lease_until ELSE 0 END,
-      worker_reason=? WHERE id=? AND lease=? AND ((state='leased' AND lease_until>? AND expires>?) OR (state=? AND state<>'leased'))
+      worker_reason=? WHERE id=? AND lease=? AND ((state='leased' AND lease_until>? AND expires>?)
+        OR (state=? AND state<>'leased' AND worker_reason IS ?))
       AND (SELECT CASE WHEN revoked=1 THEN '' ELSE digest END FROM worker_registration WHERE singleton=1) IS ?
       AND (? IS NULL OR capability IN ('browser','inference'))
       RETURNING id`).bind(deferred ? "leased" : body.state, deferred ? 1 : 0, body.reason ?? null,
-        body.id, body.lease, now, now, body.state, workerDigest, body.reason ?? null).first();
+        body.id, body.lease, now, now, body.state, body.reason ?? null, workerDigest, body.reason ?? null).first();
     return row ? json({ accepted: true }) : json({ error: "Lease unavailable" }, 409);
   }
   return json({ error: "Not found" }, 404);
@@ -217,7 +224,15 @@ async function handle(request, env) {
   if (write && request.headers.get("X-Friday-CSRF") !== await csrfFor(value)) return json({ error: "Invalid request proof" }, 403);
   if (url.pathname === "/api/session") {
     if (request.method === "GET") return json({ csrf: await csrfFor(value) });
-    if (request.method === "DELETE") return new Response(null, { status: 204, headers: { ...headers, "Set-Cookie": cookie("", 0) } });
+    if (request.method === "DELETE") {
+      await env.DB.batch([
+        env.DB.prepare(`DELETE FROM revoked_dashboard_sessions WHERE digest IN
+          (SELECT digest FROM revoked_dashboard_sessions WHERE expires<=? LIMIT 100)`).bind(Date.now()),
+        env.DB.prepare("INSERT OR IGNORE INTO revoked_dashboard_sessions VALUES (?,?)")
+          .bind(await csrfFor("revocation:" + value), Number(value.split(".")[0])),
+      ]);
+      return new Response(null, { status: 204, headers: { ...headers, "Set-Cookie": cookie("", 0) } });
+    }
   }
   if (request.method === "GET" && url.pathname === "/api/cloud") return dashboard(env, url);
   if (request.method === "POST" && url.pathname === "/api/cloud/revoke-worker") {

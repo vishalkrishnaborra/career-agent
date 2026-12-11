@@ -58,6 +58,7 @@
 | M10.1 — Automatic local worker execution | Supported browser and inference dispatch validated locally |
 | M10.2 — Real AI integration and resume tailoring | Gemini, Ollama and evidence-backed PDF preparation validated |
 | M10.3 — Application workflow and external tracking | Local import and reconciliation validated with controlled fixtures |
+| M10.4 — Security and privacy hardening | Access, input and replay controls tightened. Upstream dependency risk remains |
 
 ## M0.5 verified results
 
@@ -472,3 +473,10 @@ This file records milestone status only; it does not define requirements for pen
 - Verified `1f0389f`. External imports share the existing application ledger and store a confirmed submission date, outcome, and exact submitted-render reference when supplied. Applications and Conversation support idempotent intake. Private status links and reference IDs are encrypted and excluded from dashboard responses and cloud data.
 - The existing alerts schedule checks opted-in public pages. Controlled HTTPS fixtures covered listing metadata, status-change deduplication, ambiguous updates, a CAPTCHA pause, and a verified Gmail interview match for a backdated import. Authenticated and unsupported providers remain assisted without automated browser sign-in. No live Gmail account or employer portal was used.
 - Tests verified exact approved PDF association, the duplicate-submit guard, analytics, status notifications, deadlines and conversation replay. The full regression with real LaTeX passed 267 tests with two optional Ollama tests skipped. TypeScript, the production build, eight Worker and PWA checks, dependency checks, and a Chrome import and mobile layout check passed.
+
+## M10.4 security and privacy hardening
+
+- Verified `29d0a55`. Cloud logout now revokes sessions in D1. Terminal Worker receipts can only be replayed unchanged. Malformed Worker authorization is rejected before D1 access. Local session checks reject ambiguous security headers, and the dashboard adds frame, referrer and MIME protections.
+- Uploads reject ambiguous DOCX archive entries and XML document types. Ambiguous Gmail authentication metadata remains review-only. Regression checks exercised the existing prompt, SSRF, approval, vault, PDF, LaTeX and recovery boundaries with synthetic data.
+- The frontend dependency audit reported zero advisories. The PyPI scan covered 57 installed distributions. Upgrading Debian pip to `26.3.1` cleared its advisories. Four findings remain in transitive `orjson 3.13.0` without an unaffected compatible PyPI release. The targeted history scan found no matches for the checked credential patterns across 824 reachable Git blobs. See the [architecture security notes](./ARCHITECTURE.md#security-review-boundaries) for audit limits and recovery requirements.
+- The full regression rerun with real LaTeX passed 270 tests and skipped two optional live Ollama tests. One intermittent Chromium preview failure from the first run passed both a focused rerun and the full rerun. Ten Worker and PWA tests, TypeScript, both frontend builds, `pip check`, and local Wrangler migration and HTTP checks passed.

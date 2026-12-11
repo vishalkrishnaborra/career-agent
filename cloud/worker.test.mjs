@@ -15,6 +15,7 @@ function setup(db = new DatabaseSync(":memory:"), migrate = true) {
     db.exec(readFileSync(new URL("./migrations/0002_local_worker.sql", import.meta.url), "utf8"));
     db.exec(readFileSync(new URL("./migrations/0003_background_sync.sql", import.meta.url), "utf8"));
     db.exec(readFileSync(new URL("./migrations/0004_worker_outcome.sql", import.meta.url), "utf8"));
+    db.exec(readFileSync(new URL("./migrations/0005_session_revocation.sql", import.meta.url), "utf8"));
   }
   const binding = {
     prepare(sql) {
@@ -60,6 +61,28 @@ async function enroll(env) {
   })).status, 200);
   return { Authorization: "Bearer " + credential };
 }
+
+test("owner sign-out revokes that session without revoking other sessions", async () => {
+  const { env } = setup();
+  const first = await signIn(env);
+  const second = await signIn(env);
+  assert.equal((await send(env, "/api/session", { method: "DELETE",
+    headers: { ...first, Origin: origin, "X-Friday-CSRF": "wrong" } })).status, 403);
+  assert.equal((await send(env, "/api/session", { method: "DELETE",
+    headers: { ...first, Origin: origin } })).status, 204);
+  assert.equal((await send(env, "/api/cloud", { headers: first })).status, 401);
+  assert.equal((await send(env, "/api/cloud", { headers: second })).status, 200);
+});
+
+test("worker authentication rejects malformed requests before touching D1", async () => {
+  const { env } = setup();
+  env.DB = { prepare() { throw new Error("Unexpected database access"); } };
+  const path = "/worker/v1/claim";
+  assert.equal((await send(env, path, { method: "POST" })).status, 401);
+  assert.equal((await send(env, path, { method: "POST", headers: { Authorization: "Bearer malformed" } })).status, 401);
+  assert.equal((await send(env, path, { method: "POST",
+    headers: { Authorization: "Bearer " + env.CLOUD_WORKER_TOKEN, Origin: origin } })).status, 401);
+});
 
 test("independent scheduled discovery and recruitment persist bounded results and back off", async (t) => {
   const { db, env } = setup();
@@ -259,6 +282,8 @@ test("deferred worker outcomes are redacted and do not block other queued jobs",
   assert.equal(retry.id, first.id);
   assert.equal((await finish(first, "released", "captcha")).status, 409);
   assert.equal((await finish(retry, "released", "captcha")).status, 200);
+  assert.equal((await finish(retry, "released", "captcha")).status, 200);
+  assert.equal((await finish(retry, "released", "failed")).status, 409);
   const dashboard = await (await send(env, "/api/cloud", { headers: owner })).json();
   assert.equal(dashboard.tasks.find((task) => task.id === retry.id).reason, "captcha");
 });
@@ -270,6 +295,7 @@ test("backup and rollback preserve public queue state but rotated secrets fence 
   db.exec("INSERT INTO jobs VALUES(1,'synthetic','42','Analyst','Remote',0,0)");
   db.exec(readFileSync(new URL("./migrations/0003_background_sync.sql", import.meta.url), "utf8"));
   db.exec(readFileSync(new URL("./migrations/0004_worker_outcome.sql", import.meta.url), "utf8"));
+  db.exec(readFileSync(new URL("./migrations/0005_session_revocation.sql", import.meta.url), "utf8"));
   const { env } = setup(db, false);
   const owner = { ...await signIn(env), Origin: origin };
   const workerHeaders = await enroll(env);

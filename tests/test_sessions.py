@@ -57,9 +57,18 @@ def test_cookie_auth_persists_across_app_restart_and_still_requires_workflow_app
     assert client.post("/api/profile", json={}, headers={"Origin": ORIGIN}).status_code == 403
     assert client.post("/api/profile", json={}, headers={CSRF_HEADER: csrf}).status_code == 403
     assert client.post("/api/profile", json={}, headers={**cookie_headers(csrf), "Origin": "https://other.example.test"}).status_code == 403
+    assert client.post("/api/profile", json={}, headers=[
+        ("Origin", ORIGIN), ("Origin", "https://other.example.test"), (CSRF_HEADER, csrf),
+    ]).status_code == 403
+    assert client.post("/api/profile", json={}, headers=[
+        ("Origin", ORIGIN), (CSRF_HEADER, csrf), (CSRF_HEADER, "different"),
+    ]).status_code == 403
     assert client.get("/api/session", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 401
     assert client.get("/api/session", headers={"Origin": "https://other.example.test"}).status_code == 403
-    assert client.post("/api/profile", json={}, headers=cookie_headers(csrf)).status_code == 201
+    created = client.post("/api/profile", json={}, headers=cookie_headers(csrf))
+    assert created.status_code == 201
+    assert created.headers["x-content-type-options"] == "nosniff"
+    assert created.headers["referrer-policy"] == "no-referrer"
 
     _, restarted = start(tmp_path, at, monkeypatch)
     restarted.cookies.set(COOKIE, raw)

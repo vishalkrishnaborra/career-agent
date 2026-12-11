@@ -11,8 +11,15 @@ const nextConfig: NextConfig = {
   ...(process.env.NEXT_PUBLIC_FRIDAY_CLOUD === "1" ? { output: "export" } : {
     async headers() {
       return [{
+        source: "/:path*",
+        headers: [
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "no-referrer" },
+        ],
+      }, {
         source: "/sw.js",
-        headers: [{ key: "Cache-Control", value: "no-cache" }, { key: "X-Content-Type-Options", value: "nosniff" }],
+        headers: [{ key: "Cache-Control", value: "no-cache" }],
       }];
     },
     async rewrites() {

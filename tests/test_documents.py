@@ -1,6 +1,7 @@
 import asyncio
 import io
 import sqlite3
+import zipfile
 from pathlib import Path
 
 import httpx
@@ -9,11 +10,30 @@ from docx import Document
 from pypdf import PdfWriter
 
 from backend.documents import DocumentStore, MAX_UPLOAD_BYTES
+from backend.document_extraction import DocumentExtractionError, extract_document
 from backend.main import create_app
 from backend.profile import ProfileCreate, ProfileStore, VaultError
 
 
 PROFILE_TOKEN = "test-profile-token-that-is-long-enough-123456"
+
+
+@pytest.mark.parametrize("name, sentinel", [
+    ("word/../unexpected.xml", b"<data/>"),
+    ("WORD/DOCUMENT.XML", b"<data/>"),
+    ("word/extra.xml", b"<!DOCTYPE data><data/>"),
+])
+def test_docx_rejects_ambiguous_entries_and_dtds(name, sentinel):
+    clean, modified = io.BytesIO(), io.BytesIO()
+    document = Document()
+    document.add_paragraph("Synthetic resume evidence for secure extraction.")
+    document.save(clean)
+    with zipfile.ZipFile(clean) as source, zipfile.ZipFile(modified, "w") as target:
+        for member in source.infolist():
+            target.writestr(member.filename, source.read(member))
+        target.writestr(name, sentinel)
+    with pytest.raises(DocumentExtractionError):
+        extract_document("synthetic.docx", modified.getvalue())
 
 
 def _request(

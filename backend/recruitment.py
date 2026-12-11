@@ -69,9 +69,13 @@ def analyze_mail(message, applications):
         return None
     payload = message.get("payload") or {}
     headers = {}
+    ambiguous_headers = set()
     for header in payload.get("headers", [])[:100]:
         if isinstance(header.get("name"), str) and isinstance(header.get("value"), str):
-            headers.setdefault(header["name"].casefold(), header["value"][:4096])
+            name = header["name"].casefold()
+            if name in headers:
+                ambiguous_headers.add(name)
+            headers.setdefault(name, header["value"][:4096])
     subject = " ".join(headers.get("subject", "").split())[:240]
     parts = list(_parts(payload))
     plain = "\n".join(text for kind, text in parts if kind == "text/plain")
@@ -90,7 +94,9 @@ def analyze_mail(message, applications):
     domain = _mailbox_domain(headers.get("from", ""))
     authentication = headers.get("authentication-results", "")
     # Treat forwarded, reply and conflicting mail as review-only, even with an application reference.
-    verified = bool(domain and re.match(r"^mx\.google\.com\s*;", authentication, re.I) and
+    verified = bool(domain and not ambiguous_headers.intersection({"from", "subject", "authentication-results"})
+                    and len(payload.get("headers", [])) <= 100
+                    and re.match(r"^mx\.google\.com\s*;", authentication, re.I) and
                     re.search(r"\bdmarc=pass\b[^;]*\bheader\.from=" + re.escape(domain) + r"(?=\s|;|$)", authentication, re.I))
     candidates, strong = [], []
     for app in applications:
