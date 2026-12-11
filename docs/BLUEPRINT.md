@@ -86,6 +86,7 @@ Testing and security are part of every milestone, not deferred to the end.
 | M10.4 | Security and privacy hardening |
 | M10.5 | Reliability, performance and recovery |
 | M10.6 | Personal deployment readiness and consolidated onboarding |
+| M10.7 | Functional acceptance across M0–M10 |
 | M11 | Advanced agentic capabilities where justified |
 | M11.5 | Premium UI/UX redesign, pending approval of visual mockups |
 | M12 | Benchmarks, documentation, and final demonstration |
@@ -278,6 +279,10 @@ Warm local models within bounded resource limits. Separate readiness failures fr
 ### M10.6 personal deployment readiness and consolidated onboarding
 
 Rehearse the authenticated Workers and D1 dashboard using synthetic state. Keep the private backend, vault, Google grants, inference and execution on the owner host. Consolidate account, integration and device approvals in the [deployment checklist](./DEPLOYMENT.md). Require a current dependency review before exposing the Python backend and explicit owner approval before activating hosted services or migrating private data.
+
+### M10.7 functional acceptance
+
+Run the integrated local workflows, real Ollama and isolated LaTeX rendering, controlled application portals and the hybrid deployment rehearsal. Record which capabilities passed, which used simulated services and which still need authorized live validation in the [acceptance matrix](./ACCEPTANCE.md).
 
 ## Operational limitations
 

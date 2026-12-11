@@ -65,7 +65,25 @@ def test_browser_inspects_real_dom_and_preserves_application(tmp_path, monkeypat
     async def exercise():
         app, _, _ = make_app(tmp_path)
         service = app.state.browser_sessions
-        monkeypatch.setattr(browser, "fetch_application", lambda url, permit: FORM)
+        fetches = []
+        attempts = []
+        recognize = browser.recognize
+
+        def fetch(url, permit):
+            permit()
+            fetches.append(url)
+            return FORM
+
+        async def recognize_after_disconnect(page, url, source):
+            if not attempts:
+                attempts.append(page)
+                raise browser.PlaywrightError("Synthetic local browser startup failure")
+            assert attempts[0].is_closed()
+            attempts.append(page)
+            return await recognize(page, url, source)
+
+        monkeypatch.setattr(browser, "fetch_application", fetch)
+        monkeypatch.setattr(browser, "recognize", recognize_after_disconnect)
         base = "https://jobs.lever.co/synthetic/123/apply"
         async with app.router.lifespan_context(app):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
@@ -85,6 +103,7 @@ def test_browser_inspects_real_dom_and_preserves_application(tmp_path, monkeypat
                         break
                     await asyncio.sleep(.1)
                 assert view["status"] == "preview", view
+                assert len(attempts) == 2 and fetches == [base]
                 assert view["report"]["platform"] == "lever" and view["report"]["multi_step"]
                 fields = {field["label"]: field for field in view["report"]["fields"]}
                 assert len(fields) == 7

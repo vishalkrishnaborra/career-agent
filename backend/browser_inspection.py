@@ -8,6 +8,7 @@ import re
 import shutil
 import socket
 import ssl
+from contextlib import suppress
 from datetime import UTC, datetime
 from hashlib import sha256
 from threading import Timer
@@ -357,6 +358,35 @@ async def recognize(page, url, source, *, reveal_steps=False):
     return {"platform": platform, "multi_step": steps, "fields": fields, "step_count": step_count}
 
 
+async def open_offline_preview(runtime, url, source, permit):
+    for attempt in range(2):
+        permit()
+        browser = None
+        ready = False
+        try:
+            browser = await runtime.chromium.launch(
+                executable_path=shutil.which("chromium"), headless=False, chromium_sandbox=True, timeout=7000,
+                args=["--proxy-server=http://127.0.0.1:1", "--proxy-bypass-list=<-loopback>"],
+            )
+            context = await browser.new_context(offline=True, service_workers="block",
+                                                java_script_enabled=False, accept_downloads=False)
+            await context.route("**/*", lambda route: route.abort())
+            page = await context.new_page()
+            report = await recognize(page, url, source)
+            await page.locator("body").evaluate("body => { body.inert = true }")
+            ready = True
+            return browser, page, report
+        except PlaywrightError:
+            if attempt:
+                raise
+        finally:
+            if browser and not ready:
+                with suppress(PlaywrightError):
+                    await browser.close()
+        # The source is already fetched. Retry only sandboxed, offline preview setup.
+        await asyncio.sleep(.15)
+
+
 class BrowserSessions:
     def __init__(self, applications, supervisor):
         self.applications = applications
@@ -514,24 +544,13 @@ class BrowserSessions:
                     self._check_target(application, version, url)
 
                 source = await render_public_form(url, permit) if dynamic else await asyncio.to_thread(fetch_application, url, permit)
-                self.permitted()
                 async with async_playwright() as runtime:
-                    executable = shutil.which("chromium")
-                    browser = await runtime.chromium.launch(
-                        executable_path=executable, headless=False, chromium_sandbox=True, timeout=10000,
-                        args=["--proxy-server=http://127.0.0.1:1", "--proxy-bypass-list=<-loopback>"],
-                    )
+                    browser, page, report = await open_offline_preview(runtime, url, source, permit)
                     try:
-                        context = await browser.new_context(offline=True, service_workers="block",
-                                                            java_script_enabled=False, accept_downloads=False)
-                        await context.route("**/*", lambda route: route.abort())
-                        page = await context.new_page()
-                        report = await recognize(page, url, source)
                         for field in report["fields"]:
                             field["mapping"], field["standard"] = map_field(field)
                         await asyncio.to_thread(self.applications.map_browser_fields, application, version, report["fields"])
-                        await page.locator("body").evaluate("body => { body.inert = true }")
-                        self.permitted()
+                        permit()
                         self.report = self._public_report(report)
                         self.preview = (application, version, url, page, source)
                         self.rendered_source = dynamic

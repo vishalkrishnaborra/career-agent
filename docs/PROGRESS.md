@@ -61,6 +61,7 @@
 | M10.4 — Security and privacy hardening | Access, input and replay controls tightened. Upstream dependency risk remains |
 | M10.5 — Reliability, performance and recovery | Local warm-up, polling and restore fencing implemented |
 | M10.6 — Live deployment and consolidated onboarding | Local deployment rehearsal complete. Hosted activation awaits owner approval |
+| M10.7 — Final functional acceptance testing | Acceptance matrix records local results and hosted blockers |
 
 ## M0.5 verified results
 
@@ -499,3 +500,10 @@ This file records milestone status only; it does not define requirements for pen
 - All five migrations applied in local Wrangler and the deployment dry run passed. Chrome verified the mobile layout, session refresh and revocation, standalone manifest, offline fallback and reconnect. Eleven Worker and PWA tests, both frontend builds, TypeScript, two opt-in live Ollama tests, the frontend dependency audit and `pip check` passed.
 - The full backend rerun with real LaTeX passed 273 tests with two opt-in Ollama cases validated separately. The initial run had one intermittent Chromium preview failure. The focused browser compatibility tests and the full rerun passed.
 - The OSV scan of 57 installed Python distributions found four outstanding advisories in `orjson 3.13.0`. The JavaScript deployment excludes the affected dependency. Public Python exposure remains blocked. Hosted activation, hosted cron and quota behavior, Google grants, real-device installation and any private migration await owner review.
+
+## M10.7 final functional acceptance
+
+- Verified `5cd1ca5` and recorded local, simulated, blocked and unverified capabilities in the [acceptance matrix](./ACCEPTANCE.md).
+- A transient Chromium error during offline preview setup now gets one retry on the already fetched snapshot. The regression injects the error and checks browser cleanup and a single fetch. Both focused browser reruns passed. The original intermittent Chromium failure’s root cause remains unconfirmed.
+- The final backend run passed all 275 tests with real Ollama and real LaTeX enabled. Eleven Worker and PWA checks, TypeScript, local and cloud production builds, all five local D1 migrations, the Wrangler dry run, the frontend audit and `pip check` passed.
+- Chrome exercised all nine local workspaces and a saved conversation. In local Wrangler, Chrome queued a job and the existing bridge processed and synchronized it once without duplicates. The PWA offline view recovered when connectivity returned. OSV still reports four `orjson` advisories. Hosted and owner-account validation remain deferred.
