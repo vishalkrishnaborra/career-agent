@@ -62,9 +62,9 @@ async function recover(signal?: AbortSignal) {
     if (result?.mode === "local") session("local");
     else if (result) session("active", sessionToken(result));
     else if (response.status === 401) session("signed_out");
-    else if (state !== "active") session("unavailable");
+    else if (state !== "active" && state !== "local") session("unavailable");
   } catch {
-    if (!signal?.aborted && started === revision && state !== "active") session("unavailable");
+    if (!signal?.aborted && started === revision && state !== "active" && state !== "local") session("unavailable");
   }
 }
 

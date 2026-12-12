@@ -18,14 +18,16 @@ The local app supports encrypted profile details, document review, a professiona
 
 ## Install on a device
 
-- Windows Chrome or Edge can install FRIDAY from the browser menu or the app's Install control when the browser offers it.
-- Android Chrome offers installation or a home-screen shortcut through its menu. On iPhone or iPad, open FRIDAY in Safari and choose Share → Add to Home Screen. Menu wording and install behavior depend on the browser and OS.
-- Use the production frontend build. Loopback works for local desktop tests. A phone needs to reach the workspace over a trusted HTTPS origin with the backend's existing dashboard origin configured to match. This milestone does not deploy or expose the server.
-- An offline launch displays a retry page. Authentication and private actions require connectivity. The service worker stores no dashboard, API, credential, or document data and has no offline action queue. A previously open screen can still contain data already displayed in memory.
+- Open **Settings → Appearance → Install app** on the local workspace. In Chrome or Edge on Windows, use the browser's install icon or menu. FRIDAY can also open the browser prompt when available. [Chrome installation](https://support.google.com/chrome/answer/9658361?hl=en-EN) · [Microsoft Edge installation](https://learn.microsoft.com/en-us/microsoft-edge/progressive-web-apps/ux)
+- On Android Chrome, open the browser menu and choose the installation or home-screen option. On iPhone or iPad, open FRIDAY in Safari, use Share → Add to Home Screen, and enable Open as Web App when the option is shown. [Android Chrome installation](https://support.google.com/chrome/answer/9658361?co=GENIE.Platform%3DAndroid&hl=en-2) · [Safari installation](https://support.apple.com/en-az/guide/iphone/iphea86e5236/26/ios/26)
+- Use the production frontend build. Loopback works for desktop tests on the host. A phone needs the workspace's trusted HTTPS address. Configure the existing dashboard origin to match for private hosting, or use the authenticated cloud workspace for its supported public-data workflows.
+- An offline launch shows a generic retry screen in the device's system colors. An open workspace shows offline and reconnecting status and can retain data already displayed in memory. Authentication and private actions require connectivity. The service worker stores no dashboard, API, credential or document data and keeps no offline action queue. The cloud workspace separately reports whether the local worker has contacted it recently.
 
 The installation identity has build-time overrides `NEXT_PUBLIC_FRIDAY_APP_NAME`, `NEXT_PUBLIC_FRIDAY_APP_SHORT_NAME`, and `NEXT_PUBLIC_FRIDAY_APP_DESCRIPTION`. Replace the PNGs under `frontend/public/icons` to customize the launcher assets. Keep them aligned with the dashboard branding in `config/branding.yaml`. Theme choice is local to the browser.
 
 The dashboard defaults to Obsidian dark and also offers warm Light and System themes. Theme tokens live in `frontend/app/globals.css`. Set `NEXT_PUBLIC_FRIDAY_MASCOT=0`, `NEXT_PUBLIC_FRIDAY_ANIMATION=0`, or `NEXT_PUBLIC_FRIDAY_STARTUP=0` at build time to disable each presentation feature independently. Reduced-motion preferences turn off the visual motion while retaining state cues. Startup follows dashboard session readiness and dismisses within three seconds.
+
+On small screens, the application board wraps its existing status lanes. PDF comparison shows one document at a time with a separate viewer link. The inline preview depends on the browser's PDF viewer. Desktop comparison keeps both documents side by side. Viewing a PDF and approving its exact render remain separate actions.
 
 ## Local development (Windows PowerShell)
 

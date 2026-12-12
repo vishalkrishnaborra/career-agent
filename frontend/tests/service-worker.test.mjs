@@ -38,7 +38,10 @@ test("only the same-origin root document can receive the offline fallback", asyn
   const fallback = await navigate(origin + "/");
   assert.equal(fallback.status, 503);
   assert.equal(fallback.headers.get("Cache-Control"), "no-store");
-  assert.match(await fallback.text(), /Workspace offline/);
+  assert.match(fallback.headers.get("Content-Security-Policy"), /default-src 'none'/);
+  const document = await fallback.text();
+  assert.match(document, /Workspace offline/);
+  assert.doesNotMatch(document, /<script|<iframe|<form|\/api\//i);
 });
 
 test("an online launch always fetches a fresh document and preserves HTTP errors", async () => {

@@ -13,7 +13,14 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   colorScheme: "dark light",
   themeColor: webBrand.dark,
+  viewportFit: "cover",
+  interactiveWidget: "resizes-content",
 };
+
+const restoreTheme = `try {
+  const theme = localStorage.getItem("friday-appearance");
+  if (theme === "dark" || theme === "light" || theme === "system") document.documentElement.dataset.theme = theme;
+} catch {}`;
 
 export default function RootLayout({
   children,
@@ -21,7 +28,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
+      <head><script dangerouslySetInnerHTML={{ __html: restoreTheme }} /></head>
       <body data-motion={presentation.animation ? "on" : "off"}>{children}</body>
     </html>
   );

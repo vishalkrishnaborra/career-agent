@@ -40,10 +40,11 @@ export function ApplicationBoard({ cards, busy, selected, setSelected, open }: {
         {lanes.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
       </select></label>
     </div>
-    <div className="application-board" role="region" aria-label="Application status columns" tabIndex={0}>
+    {filter === "all" && !cards.length && <p className="supporting-text application-board-empty">No applications on this page.</p>}
+    <div className="application-board" role="region" aria-label="Application statuses" hidden={filter === "all" && !cards.length}>
       {lanes.filter(([key]) => filter === "all" || key === filter).map(([key, name]) => {
         const entries = cards.filter((item) => item.lane === key);
-        return <section className="application-lane" key={key} aria-label={name}>
+        return <section className="application-lane" key={key} aria-label={name} data-empty={filter === "all" && entries.length === 0}>
           <h4 className="font-semibold">{name} <span className="supporting-text">({entries.length})</span></h4>
           {entries.length === 0 && <p className="supporting-text">No records on this page.</p>}
           {entries.map((item) => <article key={item.id} className="application-card">

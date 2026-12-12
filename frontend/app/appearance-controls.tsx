@@ -19,7 +19,7 @@ export default function AppearanceControls({ target }: { target?: HTMLElement | 
       if (saved === "dark" || saved === "light" || saved === "system") setTheme(saved);
     } catch { /* Browser preferences are optional. */ }
     const display = window.matchMedia("(display-mode: standalone)");
-    const installed = () => {
+    const updateDisplayMode = () => {
       setStandalone(display.matches || (navigator as Navigator & { standalone?: boolean }).standalone === true);
     };
     const offer = (event: Event) => {
@@ -27,8 +27,8 @@ export default function AppearanceControls({ target }: { target?: HTMLElement | 
       setInstall(event as InstallEvent);
     };
     const confirmed = () => { setInstall(null); setNotice("App installed."); };
-    installed();
-    display.addEventListener("change", installed);
+    updateDisplayMode();
+    display.addEventListener("change", updateDisplayMode);
     window.addEventListener("beforeinstallprompt", offer);
     window.addEventListener("appinstalled", confirmed);
     if (process.env.NODE_ENV === "production" && window.isSecureContext && "serviceWorker" in navigator) {
@@ -37,7 +37,7 @@ export default function AppearanceControls({ target }: { target?: HTMLElement | 
       });
     }
     return () => {
-      display.removeEventListener("change", installed);
+      display.removeEventListener("change", updateDisplayMode);
       window.removeEventListener("beforeinstallprompt", offer);
       window.removeEventListener("appinstalled", confirmed);
     };
@@ -77,12 +77,18 @@ export default function AppearanceControls({ target }: { target?: HTMLElement | 
         <option value="system">System</option><option value="dark">Dark</option><option value="light">Light</option>
       </select>
     </div>
-    {!standalone && (install
-      ? <button className="retry-button appearance-install" type="button" onClick={() => void prompt()}>Install app</button>
-      : <details className="install-help"><summary>Install app</summary>
-        <p>Use Install in Chrome or Edge. On iPhone or iPad, use Safari’s Share menu and choose Add to Home Screen.</p>
-      </details>)}
-    {notice && <span className="sr-only" role="status">{notice}</span>}
+    {standalone ? <p className="supporting-text">Running as an installed app</p> : <>
+      {install && <button className="retry-button appearance-install" type="button" onClick={() => void prompt()}>Install app</button>}
+      <details className="install-help"><summary>{install ? "Installation options" : "Install app"}</summary>
+        <div className="install-steps"><ul>
+          <li><strong>Windows</strong> · Use the install icon in Chrome or Edge, or install from the browser menu.</li>
+          <li><strong>Android</strong> · In Chrome, open the menu and choose Add to Home screen, then Install if available.</li>
+          <li><strong>iPhone and iPad</strong> · In Safari, use Share, choose Add to Home Screen and turn on Open as Web App if offered.</li>
+        </ul>
+        <p>Use your secure workspace address on the device you want to install it on.</p></div>
+      </details>
+    </>}
+    {notice && <span className="appearance-notice supporting-text" role="status">{notice}</span>}
   </div>;
   return target === undefined ? controls : target && createPortal(controls, target);
 }

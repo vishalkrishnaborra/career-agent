@@ -1,5 +1,7 @@
 "use client";
 
+import PdfPreview, { ResumePdfComparison } from "./pdf-preview";
+
 import { apiFetch } from "./session";
 
 import { useEffect, useRef, useState } from "react";
@@ -499,7 +501,7 @@ export default function ResumeTailoringSection() {
             ? " for " + rendered.checks.missing_text_slots.join(", ") : ""} before approval.</p>}
           <div className="flex flex-wrap gap-2">
             <button className={button} type="button" disabled={busy || dirty}
-              onClick={() => void act(comparePdfs)}>Compare PDFs side by side</button>
+              onClick={() => void act(comparePdfs)}>Compare PDFs</button>
             {!historical && <button className={button} type="button" disabled={busy || dirty || stale}
               onClick={() => void act(() => change(draftPath + "/render", "POST", { expected_version: detail.version }))}>Compile PDF</button>}
             {rendered && <>
@@ -525,14 +527,9 @@ export default function ResumeTailoringSection() {
                 }))}>Open application for this job</a>}
             </>}
           </div>
-          {pdfPreview && <div className="pdf-pair">
-            {priorPdf && <div className="space-y-2"><h5>{detail.against === null ? "Original template" : "Version " + detail.against}</h5>
-              <a className="underline text-sm" href={priorPdf} target="_blank" rel="noreferrer">Open baseline PDF separately</a>
-              <iframe title="Baseline resume PDF" src={priorPdf} className="pdf-frame rounded-lg border" /></div>}
-            <div className="space-y-2">{priorPdf && <h5>Tailored version {detail.version}</h5>}
-              <a className="underline text-sm" href={pdfPreview} target="_blank" rel="noreferrer">Open tailored PDF separately</a>
-              <iframe title="Rendered resume PDF" src={pdfPreview} className="pdf-frame rounded-lg border" /></div>
-          </div>}
+          {pdfPreview && <ResumePdfComparison key={pdfPreview} baseline={priorPdf}
+            baselineLabel={detail.against === null ? "Original template" : "Version " + detail.against}
+            tailored={pdfPreview} version={detail.version} />}
         </div>
         {!historical && <div className="flex flex-wrap gap-2 border-t pt-3">
           <button className={button} type="button" disabled={busy || dirty || blocked}
@@ -607,10 +604,7 @@ export default function ResumeTailoringSection() {
                 </button>
               </>}
             </div>
-            {letterPdf && <div className="space-y-2">
-              <a className="underline text-sm" href={letterPdf} target="_blank" rel="noreferrer">Open cover letter PDF separately</a>
-              <iframe title="Cover letter PDF" src={letterPdf} className="pdf-frame rounded-lg border" />
-            </div>}
+            {letterPdf && <PdfPreview key={letterPdf} url={letterPdf} title="Cover letter PDF" link="Open cover letter PDF separately" />}
           </>}
         </section>}
       </article>}

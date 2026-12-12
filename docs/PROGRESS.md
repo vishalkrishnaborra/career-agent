@@ -70,6 +70,7 @@
 | M11.5.2 — Homepage and conversational experience | Focused homepage, composer and conversation history |
 | M11.5.3 — Dedicated workspaces and navigation | Grouped sidebar and mobile drawer |
 | M11.5.4 — Live agent visualization | Supervisor network and execution timeline |
+| M11.5.5 — Mobile and PWA experience | Responsive reviews and installable workspace |
 
 ## M0.5 verified results
 
@@ -579,3 +580,10 @@ This file records milestone status only; it does not define requirements for pen
 - Workflows, History and Diagnostics have separate tabs. Existing approval, resume, cancellation and emergency controls use their existing paths. The network respects reduced motion, and `NEXT_PUBLIC_FRIDAY_AGENT_ANIMATION=0` independently disables its animation.
 - All 293 backend tests passed with real LaTeX and Ollama. Three activity model tests, 12 Worker and PWA checks, the frontend production build and type checking, npm audit and `pip check` passed. The scoped history regression checks authentication, no-store responses and isolation from other workflow records.
 - Headless Chrome verified the idle and approval views, real pause and resume, a delayed local tool call, an independent specialist failure, saved task dependencies, unavailable-feed recovery, both themes and reduced motion. A cross-origin request to scoped history returned HTTP 403. Screenshots use isolated synthetic workflows.
+
+## M11.5.5 mobile and PWA experience
+
+- Verified `a9528ff`. The mobile drawer respects safe areas and keeps its close control reachable while scrolling. The composer lets the layout resize for the keyboard and adjusts for visual viewport changes where needed. Application lanes wrap, and narrow PDF comparisons show one document at a time with the existing exact-document controls and a separate viewer link.
+- The chosen theme applies before startup, and Appearance includes platform installation steps. An open workspace shows offline and reconnecting states. The cloud workspace reports local worker contact separately. The service worker still serves only a generic offline launch page, with no private caching or queued actions.
+- Headless Chrome verified layouts at 320, 390, 768, 844 and 1440 pixels wide, a keyboard-sized viewport, mobile drawer focus, both themes, startup timing, and an exact approved one-page LaTeX PDF in desktop and mobile previews. Chromium reported no installability errors. The standalone manifest, launcher and Apple touch icons, offline recovery and empty Cache Storage were checked. Physical device installation remains unverified.
+- Local Wrangler verified signed-in mobile cloud status, unavailable and connected worker states using an actual local heartbeat, reconnect, CSRF rejection and sign-out. All five local D1 migrations and Wrangler dry run passed. The 293 backend tests with real LaTeX and Ollama, 15 Worker and frontend tests, both production builds, TypeScript, npm audit and `pip check` passed.

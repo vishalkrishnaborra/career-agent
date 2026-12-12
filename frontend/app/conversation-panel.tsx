@@ -151,6 +151,7 @@ export default function ConversationPanel({ activeWorkspace, home }: { activeWor
   const [attachmentNote, setAttachmentNote] = useState("");
   const picker = useRef<HTMLInputElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
+  const composerForm = useRef<HTMLFormElement>(null);
   const pending = useRef<{ thread: string; key: string; id: string; home: boolean } | null>(null);
 
   useEffect(() => {
@@ -164,6 +165,33 @@ export default function ConversationPanel({ activeWorkspace, home }: { activeWor
   }, []);
 
   const welcome = home || !turns.length;
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!activeWorkspace || !viewport) return;
+    let frame = 0;
+    function keepComposerVisible() {
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(() => {
+        const form = composerForm.current;
+        const field = composer.current;
+        if (!form || !field || document.activeElement !== field || !viewport ||
+            viewport.scale !== 1 || !window.matchMedia("(max-width: 52rem)").matches) return;
+        const bottom = viewport.offsetTop + viewport.height;
+        const send = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+        if (!send) return;
+        const input = field.getBoundingClientRect();
+        const needed = send.getBoundingClientRect().bottom - bottom + 12;
+        const available = input.top - viewport.offsetTop - 12;
+        const offset = Math.min(needed, available);
+        if (needed > 0 && offset > 0) window.scrollBy(0, offset);
+      });
+    }
+    viewport.addEventListener("resize", keepComposerVisible);
+    return () => {
+      viewport.removeEventListener("resize", keepComposerVisible);
+      window.cancelAnimationFrame(frame);
+    };
+  }, [activeWorkspace]);
   useEffect(() => {
     if (!activeWorkspace || !home) return;
     const controller = new AbortController();
@@ -316,7 +344,7 @@ export default function ConversationPanel({ activeWorkspace, home }: { activeWor
           onClick={() => { if (job) requested("friday:prepare-application", job); }}>Open Applications</a>}
       </li>)}
     </ol>
-    <form onSubmit={(event) => void send(event)} className="conversation-composer" aria-busy={busy}>
+    <form ref={composerForm} onSubmit={(event) => void send(event)} className="conversation-composer" aria-busy={busy}>
       {!clearJob && (job || (!home && turns.at(-1)?.selected_job)) && <p>Selected job · {job?.title ?? "Previous job selection"} <button type="button" className="underline"
         onClick={() => { setJob(undefined); setClearJob(true); }}>Clear</button></p>}
       <label className="sr-only" htmlFor="conversation-input">Ask FRIDAY</label>

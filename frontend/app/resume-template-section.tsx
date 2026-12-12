@@ -1,5 +1,7 @@
 "use client";
 
+import PdfPreview from "./pdf-preview";
+
 import { apiFetch } from "./session";
 
 import { useEffect, useRef, useState } from "react";
@@ -431,8 +433,7 @@ export default function ResumeTemplateSection() {
           })}>Preview saved PDF</button>
         </div>
         {previewPdf && <div className="space-y-2">
-          <a className="underline text-sm" href={previewPdf} target="_blank" rel="noreferrer">Open template PDF separately</a>
-          <iframe title="Saved template PDF" src={previewPdf} className="pdf-frame rounded border" />
+          <PdfPreview key={previewPdf} url={previewPdf} title="Saved template PDF" link="Open template PDF separately" />
           <button className={button} type="button" onClick={() => setPreviewPdf(null)}>Close PDF preview</button>
         </div>}
         {previewSource !== null && <div className="space-y-2">
