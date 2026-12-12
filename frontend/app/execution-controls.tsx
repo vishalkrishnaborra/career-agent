@@ -201,7 +201,8 @@ function ApprovalPreview({ approval, busy, decide, reviewScope }: {
   );
 }
 
-export default function ExecutionControls({ control, approvals, events, busy, save, setStop, decide, reviewScope }: {
+export default function ExecutionControls({ view, control, approvals, events, busy, save, setStop, decide, reviewScope }: {
+  view: string;
   control: Controls;
   approvals: Approval[];
   events: Audit[];
@@ -227,14 +228,16 @@ export default function ExecutionControls({ control, approvals, events, busy, sa
   }
 
   return (
-    <div className="space-y-5 border-t pt-4">
+    <div className="space-y-5 border-t pt-4" hidden={!["security", "agent-history", "agent-workflows", "live-activity"].includes(view)}>
+      <div hidden={view !== "security" && view !== "live-activity"}>
       <div className="flex flex-wrap items-center gap-3">
         <p role="status">Emergency stop {control.emergency_stop ? "engaged" : "ready"}</p>
         <button className={button} type="button" disabled={busy && control.emergency_stop} onClick={() => setStop(!control.emergency_stop)}>
           {control.emergency_stop ? "Release emergency stop" : "Engage emergency stop"}
         </button>
       </div>
-      <details id="workflow-permissions">
+      </div>
+      <details id="workflow-permissions" hidden={view !== "security"} open={view === "security" || undefined}>
         <summary className="font-medium">Autonomy and permissions</summary>
         <form key={JSON.stringify(policy)} className="mt-3 space-y-2" onSubmit={savePolicy}>
           <fieldset className="space-y-2" disabled={busy}>
@@ -253,12 +256,12 @@ export default function ExecutionControls({ control, approvals, events, busy, sa
           </fieldset>
         </form>
       </details>
-      <div id="workflow-approvals" className="space-y-2">
+      <div id="workflow-approvals" hidden={view !== "agent-workflows"} className="space-y-2">
         <h3 className="font-medium">Approvals</h3>
         {approvals.length === 0 && <p className="supporting-text">No approval requests yet.</p>}
         {approvals.slice(0, 12).map((approval) => <ApprovalPreview key={`${approval.workflow_id}:${approval.revision}`} approval={approval} busy={busy || control.emergency_stop} decide={decide} reviewScope={reviewScope} />)}
       </div>
-      <details id="workflow-history">
+      <details id="workflow-history" hidden={view !== "agent-history"} open={view === "agent-history" || undefined}>
         <summary className="font-medium">Execution history</summary>
         {events.length === 0 && <p className="supporting-text">No execution events yet.</p>}
         <ul className="supporting-text mt-2 space-y-2">

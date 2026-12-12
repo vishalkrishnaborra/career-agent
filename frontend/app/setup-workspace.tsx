@@ -14,11 +14,12 @@ async function read<T>(path: string, signal?: AbortSignal): Promise<T> {
   return response.json();
 }
 
-function useRead<T>(key: string, load: (signal: AbortSignal) => Promise<T>) {
+function useRead<T>(active: boolean, load: (signal: AbortSignal) => Promise<T>) {
   const [data, setData] = useState<T | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState(false);
   useEffect(() => {
+    if (!active) return;
     const controller = new AbortController();
     load(controller.signal).then((result) => {
       if (!controller.signal.aborted) { setData(result); setError(false); }
@@ -26,7 +27,7 @@ function useRead<T>(key: string, load: (signal: AbortSignal) => Promise<T>) {
       if (!controller.signal.aborted) setError(true);
     });
     return () => controller.abort();
-  }, [key, refresh]);
+  }, [active, refresh]);
   return { data, error, reload: () => setRefresh((value) => value + 1) };
 }
 
@@ -39,8 +40,8 @@ const integrations = [
   ["Google Calendar", "communications/calendar", "interviews-and-deadlines"],
 ] as const;
 
-export function SettingsDirectory() {
-  const { data, error, reload } = useRead("settings", async (signal) => {
+export function SettingsDirectory({ active, integrationsOnly }: { active: boolean; integrationsOnly: boolean }) {
+  const { data, error, reload } = useRead(active, async (signal) => {
     const all = await Promise.allSettled([
       read<{ onboarding_complete: boolean }>("onboarding/state", signal),
       read<{ can_complete: boolean }>("onboarding/review", signal),
@@ -74,18 +75,15 @@ export function SettingsDirectory() {
   ] as const;
   return <section id="settings-directory" className="info-panel space-y-4 rounded-2xl border p-6">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <h2 className="text-2xl font-medium">Settings</h2>
       <button className={button} type="button" onClick={reload}>Refresh readiness</button>
     </div>
-    <nav aria-label="Configuration sections" className="flex flex-wrap gap-3">
-      {[["onboarding", "Guided onboarding"], ["career-profile-settings", "Career profiles"], ["ai-settings", "AI providers"],
-        ["workflow-permissions", "Autonomy"], ["scheduler", "Scheduling"], ["agent-memory", "Memory"],
-        ["adaptive-learning", "Learning"], ["integration-readiness", "Integrations"], ["briefing-preferences", "Notifications"]].map(([id, name]) =>
+    <nav hidden={integrationsOnly} aria-label="General configuration">
+      {[["onboarding", "Guided onboarding"], ["career-profile-settings", "Career profiles"], ["briefing-preferences", "Notifications"]].map(([id, name]) =>
         <a className={link} key={id} href={`#${id}`}>{name}</a>)}
     </nav>
     {error && <p role="status">Some readiness information could not be refreshed.</p>}
     {!data && !error && <p role="status">Checking configuration…</p>}
-    <section id="integration-readiness" className={card}>
+    <section id="integration-readiness" hidden={!integrationsOnly} className={card}>
       <h3 className="font-medium">Integration readiness</h3>
       <ul className="space-y-2">{integrations.map(([name, , anchor], index) => <li key={anchor}>
         <a href={`#${anchor}`} className={link}>{name}</a> · {connectionStatus(value(connections?.[index]))}
@@ -102,7 +100,7 @@ export function SettingsDirectory() {
         {" · "}<a className={link} href="#ai-settings">Review provider settings</a>
       </li>)}</ul>}
     </section>
-    <section id="activation-checklist" className={card}>
+    <section id="activation-checklist" hidden={integrationsOnly} className={card}>
       <h3 className="font-medium">Background activation checklist</h3>
       <ul className="space-y-2">{checklist.map(([name, status, anchor]) => <li key={anchor}>
         <a href={`#${anchor}`} className={link}>{name}</a> · {status}
@@ -118,8 +116,8 @@ type Appointment = { id: string; version: number; status: string; event: { title
 type Outreach = { pending: { id: string; application_id: string; status: string }[] };
 type Batch = { pending_reviews: { id: string; count: number }[] };
 
-export function ApprovalCenter() {
-  const { data, error, reload } = useRead("approvals", (signal) => Promise.allSettled([
+export function ApprovalCenter({ active, resumeOnly }: { active: boolean; resumeOnly: boolean }) {
+  const { data, error, reload } = useRead(active, (signal) => Promise.allSettled([
     read<Approval[]>("workflows/approvals", signal), read<{ drafts: Draft[]; more_drafts: boolean }>("tailoring", signal),
     read<Batch>("applications/batches", signal), read<Outreach>("communications/outreach", signal),
     read<{ items: Appointment[] }>("communications/interviews", signal),
@@ -129,7 +127,8 @@ export function ApprovalCenter() {
     window.dispatchEvent(new CustomEvent(event, { detail }));
   }
   function section(key: string, title: string, anchor: string, consequence: string, content?: React.ReactNode) {
-    if (category !== "all" && category !== key) return null;
+    const selected = resumeOnly ? "resumes" : category;
+    if (selected !== "all" && selected !== key) return null;
     return <section className={card} key={key}>
       <h3 className="font-medium">{title}</h3>
       <p>{consequence}</p>
@@ -138,9 +137,8 @@ export function ApprovalCenter() {
     </section>;
   }
   return <section id="approval-center" className="info-panel space-y-4 rounded-2xl border p-6">
-    <h2 className="text-2xl font-medium">Approval center</h2>
     <div className="flex flex-wrap items-end gap-3">
-      <label>Category <select className="profile-input rounded border p-2" value={category} onChange={(event) => setCategory(event.target.value)}>
+      <label hidden={resumeOnly}>Category <select className="profile-input rounded border p-2" value={category} onChange={(event) => setCategory(event.target.value)}>
         {Object.entries({ all: "All approvals", workflow: "Supervisor workflows", resumes: "Resumes and letters",
           applications: "Applications", outreach: "Communications", calendar: "Calendar changes", learning: "Learned preferences" }).map(([id, name]) =>
           <option key={id} value={id}>{name}</option>)}
@@ -149,7 +147,7 @@ export function ApprovalCenter() {
     </div>
     {(!data || error || data.some((result) => result.status === "rejected")) &&
       <p role="status">{!data && !error ? "Loading review queues…" : "Some queues are unavailable. Open their review panels or refresh to retry."}</p>}
-    <div className="approval-grid">
+    <div className="space-y-3">
     {section("workflow", "Supervisor workflows", "workflow-approvals", "Check the exact scope and destination before authorizing a workflow.",
       data?.[0].status === "fulfilled" && <ul>{data[0].value.filter((item) => item.status === "pending").map((item) => <li key={item.workflow_id}>
         <a className={link} href="#workflow-approvals" onClick={() => handoff("friday:open-workflow", item.workflow_id)}>

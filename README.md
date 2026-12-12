@@ -95,7 +95,9 @@ The browser receives a Secure, HttpOnly, host-only cookie with SameSite Strict. 
 
 ### Dashboard workspaces
 
-Start in **Conversation** to see your local-time greeting, today's recorded activity and links to pending actions. Open **Overview** for full briefings and notifications. Use the workspace navigation for opportunities, resumes, applications, workflows and insights, approvals, profile and evidence, and settings. Each workspace keeps its open view while you switch sections. Direct links and browser Back and Forward select the linked workspace. Jobs can hand a selection to document or application preparation for review.
+Start in **Home** for your local-time greeting, today's recorded activity and links to pending actions. Open **Conversations** to resume a thread or start another. Use **Career** for opportunities, resumes, applications, communications and career intelligence. Use **System** for agent activity, knowledge and settings. The **Approval center** remains directly accessible. Open **Menu** on a narrow screen. Direct links and browser Back and Forward select the corresponding view, and open views retain their state when you switch workspaces.
+
+Open **Settings → Appearance** for theme and app installation, **Settings → Security** for session and permission controls, and **Agent Activity → Diagnostics** to check the backend connection. Open **Briefings** from Home for the full notification inbox.
 
 ### Conversation
 

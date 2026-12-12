@@ -44,7 +44,7 @@ function Sources({ examples, evidence }: { examples?: Example[]; evidence: Evide
   </details>;
 }
 
-export default function CareerGuidancePanel() {
+export default function CareerGuidancePanel({ roadmap }: { roadmap: boolean }) {
   const [careers, setCareers] = useState<Career[]>();
   const [career, setCareer] = useState("");
   const [filters, setFilters] = useState({ role: "", region: "", industry: "" });
@@ -96,7 +96,7 @@ export default function CareerGuidancePanel() {
   }
 
   return <section id="career-guidance" className="space-y-4 rounded-lg border p-4">
-    <h3 className="text-lg font-semibold">Skill gaps and career recommendations</h3>
+    <h3 className="text-lg font-semibold">{roadmap ? "Learning goals" : "Skill gaps and career recommendations"}</h3>
     {!careers && <button className={button} type="button" disabled={busy} onClick={() => void act(async () => {
       setCareers(await request<Career[]>("/careers"));
     })}>Open career guidance</button>}
@@ -131,7 +131,7 @@ export default function CareerGuidancePanel() {
       </>}
     </form>}
     {notice && <p role="status">{notice}</p>}
-    {report && <>
+    {report && <div hidden={roadmap} className="space-y-4">
       {report.roles.length ? <p>Target roles · {report.roles.join(", ")}</p> : <p>Save target roles in the career profile or enter a role filter.</p>}
       <p>{report.sample} relevant listings · {report.with_skills} with supported skill lists · {report.lookback_days}-day lookback.
         These counts describe FRIDAY’s discovered listings. {report.truncated && "Analysis uses the most recently observed subset."}</p>
@@ -168,9 +168,9 @@ export default function CareerGuidancePanel() {
           <Sources evidence={item.evidence} />
         </div>) : <p>No resume improvement recommendation supported by the current sample and drafts.</p>}
       </div>
-    </>}
-    {career && goals && <div className="space-y-3">
-      <h4 className="font-semibold">Learning goals</h4>
+    </div>}
+    {!roadmap && <a className="underline" href="#learning-roadmap">Open learning roadmap</a>}
+    {career && goals && <div hidden={!roadmap} className="space-y-3">
       <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
         event.preventDefault();
         void act(async () => { await track(name, category); setName(""); });

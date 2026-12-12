@@ -18,7 +18,8 @@ const button = "retry-button rounded-lg border px-3 py-2";
 const input = "profile-input block w-full rounded-lg border p-2";
 const name = (app?: App | null) => app ? [app.title, app.company].filter(Boolean).join(" · ") : "Application";
 
-export default function OutreachPanel({ applications, selected, requested }: {
+export default function OutreachPanel({ applications, selected, requested, followUps }: {
+  followUps: boolean;
   applications: App[]; selected: App | null; requested?: { id: string; application?: string } | null;
 }) {
   const [sender, setSender] = useState<Sender | null>(null);
@@ -88,13 +89,13 @@ export default function OutreachPanel({ applications, selected, requested }: {
     .map((app) => [app.id, app])).values()];
 
   return <section id="recruiter-outreach" aria-label="Recruiter outreach" className="space-y-3 rounded-lg border p-4">
-    <h3 className="font-medium">Recruiter outreach and follow-ups</h3>
+    <h3 className="font-medium">{followUps ? "Follow-up reminders" : "Recruiter outreach"}</h3>
     <button className={button} type="button" disabled={busy}
       onClick={() => void act(() => !appId && selected ? open(selected.id) : refresh())}>
-      {queue ? "Refresh outreach" : "Open outreach"}
+      {queue ? "Refresh " + (followUps ? "follow-ups" : "outreach") : "Open " + (followUps ? "follow-ups" : "outreach")}
     </button>
     {notice && <p role="status">{notice}</p>}
-    {sender && <details className="space-y-2">
+    {sender && <details hidden={followUps} className="space-y-2">
       <summary>Separate Gmail send permission {sender.sender ? ` · ${sender.sender}` : ""}</summary>
       <p className="text-sm">Connect read-only Gmail first. Sending uses a distinct Google OAuth client and the same mailbox.</p>
       {!sender.granted && <form className="space-y-2" onSubmit={(event) => {
@@ -127,7 +128,7 @@ export default function OutreachPanel({ applications, selected, requested }: {
       <div className="flex flex-wrap gap-2">
         {queue.reminders.map((app) => <button type="button" className={button} key={app.id} disabled={busy}
           onClick={() => void act(() => open(app.id))}>Follow-up due · {name(app)}</button>)}
-        {queue.pending.map((item) => <button type="button" className={button} key={item.id} disabled={busy}
+        {!followUps && queue.pending.map((item) => <button type="button" className={button} key={item.id} disabled={busy}
           onClick={() => void act(() => open(item.application_id, item.id))}>
           {item.status === "approved" ? "Approved draft" : "Review draft"} · {name(scopes.find((app) => app.id === item.application_id))}
         </button>)}
@@ -164,7 +165,7 @@ export default function OutreachPanel({ applications, selected, requested }: {
           <button className={button} type="submit" disabled={busy}>Save follow-up settings</button>
         </form>
       </details>
-      {!history.conversation.reason && <form className="space-y-2" key={appId} onSubmit={(event) => {
+      {!history.conversation.reason && <form hidden={followUps} className="space-y-2" key={appId} onSubmit={(event) => {
         event.preventDefault();
         const fields = new FormData(event.currentTarget);
         void act(async () => {
@@ -190,7 +191,7 @@ export default function OutreachPanel({ applications, selected, requested }: {
         </button></p>)}
       </details>
     </>}
-    {draft && <section className="space-y-2 border-t pt-3" aria-label="Outreach message preview">
+    {draft && <section hidden={followUps} className="space-y-2 border-t pt-3" aria-label="Outreach message preview">
       <h4 className="font-medium">Message revision {draft.version} · {draft.status.replaceAll("_", " ")}</h4>
       <p className="break-words">Recipient · {draft.recipient}</p>
       {draft.channel === "gmail" && sender?.sender && <p>Gmail sender · {sender.sender}</p>}

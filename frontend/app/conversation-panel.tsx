@@ -127,7 +127,7 @@ function RunCard({ run, turn, busy, control, choose }: {
   </div>;
 }
 
-export default function ConversationPanel({ activeWorkspace }: { activeWorkspace: boolean }) {
+export default function ConversationPanel({ activeWorkspace, home }: { activeWorkspace: boolean; home: boolean }) {
   const [threads, setThreads] = useState<Thread[]>([]);
   const [thread, setThread] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -151,7 +151,7 @@ export default function ConversationPanel({ activeWorkspace }: { activeWorkspace
   const [attachmentNote, setAttachmentNote] = useState("");
   const picker = useRef<HTMLInputElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
-  const pending = useRef<{ thread: string; key: string; id: string } | null>(null);
+  const pending = useRef<{ thread: string; key: string; id: string; home: boolean } | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -163,9 +163,9 @@ export default function ConversationPanel({ activeWorkspace }: { activeWorkspace
     return () => { controller.abort(); window.removeEventListener("friday:discuss-job", handler); };
   }, []);
 
-  const welcome = !turns.length;
+  const welcome = home || !turns.length;
   useEffect(() => {
-    if (!activeWorkspace || !welcome) return;
+    if (!activeWorkspace || !home) return;
     const controller = new AbortController();
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
     void apiFetch("/api/briefings/home?" + new URLSearchParams({ timezone }), { signal: controller.signal })
@@ -183,7 +183,7 @@ export default function ConversationPanel({ activeWorkspace }: { activeWorkspace
         }
       });
     return () => controller.abort();
-  }, [activeWorkspace, welcome]);
+  }, [activeWorkspace, home]);
 
   const selected = turns.find((item) => item.id === active);
   const expectedWorkflow = selected?.workflow_id ?? turns.find((item) => item.id === selected?.target_turn)?.workflow_id;
@@ -241,17 +241,18 @@ export default function ConversationPanel({ activeWorkspace }: { activeWorkspace
   async function send(event: FormEvent) {
     event.preventDefault();
     await act(async () => {
-      const id = thread || await create();
+      const id = home ? (pending.current?.home ? pending.current.thread : await create()) : thread || await create();
       const scope = { text: text.trim(), job_id: job?.id ?? null, career_id: career || null,
         application_id: application || null, source_ids: sources, clear_job: clearJob };
       const key = JSON.stringify(scope);
       if (pending.current?.thread !== id || pending.current.key !== key) {
-        pending.current = { thread: id, key, id: crypto.randomUUID() };
+        pending.current = { thread: id, key, id: crypto.randomUUID(), home };
       }
       const item = await request<Turn>(`/${id}/messages`, "POST", { ...scope, request_id: pending.current.id });
       pending.current = null;
       setText(""); setSources([]); setClearJob(false);
       updateTurn(item);
+      if (home) window.location.hash = "conversations";
     });
   }
 
@@ -279,7 +280,7 @@ export default function ConversationPanel({ activeWorkspace }: { activeWorkspace
   const approvals = (brief?.workflow_approvals ?? 0) + (brief?.document_reviews ?? 0) + (brief?.batch_reviews ?? 0);
 
   return <div className="conversation-workspace" data-welcome={welcome}>
-    <details className="conversation-toolbar">
+    <details className="conversation-toolbar" hidden={home}>
       <summary>Conversations</summary>
       <div className="flex flex-wrap items-end gap-3 pt-2">
       {!!threads.length && <label>Conversation history<select className={input} value={thread} disabled={busy} onChange={(event) => {
@@ -295,9 +296,9 @@ export default function ConversationPanel({ activeWorkspace }: { activeWorkspace
     </details>
     {welcome && <div className="conversation-empty">
       <Mascot state={busy ? "working" : "idle"} />
-      <h2>{brief?.greeting ?? "Welcome to FRIDAY"}</h2>
+      <h2>{home ? brief?.greeting ?? "Welcome to FRIDAY" : "Welcome to FRIDAY"}</h2>
     </div>}
-    <ol className="space-y-3" aria-label="Conversation history">
+    <ol className="space-y-3" aria-label="Conversation history" hidden={home}>
       {turns.map((item) => <li key={item.id} className="conversation-turn space-y-3">
         <p className="break-words font-medium">{item.text}</p>
         {item.note && <p>{item.note}</p>}
@@ -316,7 +317,7 @@ export default function ConversationPanel({ activeWorkspace }: { activeWorkspace
       </li>)}
     </ol>
     <form onSubmit={(event) => void send(event)} className="conversation-composer" aria-busy={busy}>
-      {!clearJob && (job || turns.at(-1)?.selected_job) && <p>Selected job · {job?.title ?? "Previous job selection"} <button type="button" className="underline"
+      {!clearJob && (job || (!home && turns.at(-1)?.selected_job)) && <p>Selected job · {job?.title ?? "Previous job selection"} <button type="button" className="underline"
         onClick={() => { setJob(undefined); setClearJob(true); }}>Clear</button></p>}
       <label className="sr-only" htmlFor="conversation-input">Ask FRIDAY</label>
       <textarea id="conversation-input" ref={composer} className={input + " w-full"} rows={3} required minLength={2}
@@ -366,7 +367,7 @@ export default function ConversationPanel({ activeWorkspace }: { activeWorkspace
         {examples.map((example) => <button type="button" key={example}
           onClick={() => { setText(example); composer.current?.focus(); }}>{example}</button>)}
       </div>
-      <section className="conversation-brief" aria-labelledby="today-brief">
+      {home && <section className="conversation-brief" aria-labelledby="today-brief">
         <h3 id="today-brief">Today’s briefing</h3>
         {brief ? <p>{brief.discovered} new listings · {brief.applications_created} application records · {brief.recorded_submissions} recorded submissions</p>
           : <p>{briefUnavailable ? "Briefing unavailable." : "Loading today’s activity…"}</p>}
@@ -377,7 +378,7 @@ export default function ConversationPanel({ activeWorkspace }: { activeWorkspace
           {!!brief?.upcoming_actions && <a href="#interviews-and-deadlines">{brief.upcoming_actions} upcoming reminders</a>}
           <a href="#briefings">Open briefings</a>
         </div>
-      </section>
+      </section>}
     </>}
   </div>;
 }

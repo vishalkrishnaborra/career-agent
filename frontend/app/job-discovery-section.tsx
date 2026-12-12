@@ -104,7 +104,7 @@ function Listing({ job, sources }: { job: Posting; sources: Record<string, strin
   );
 }
 
-export default function JobDiscoverySection() {
+export default function JobDiscoverySection({ view }: { view: string }) {
   const [selectedListing, setSelectedListing] = useState("");
   useEffect(() => {
     function select(event: Event) {
@@ -268,18 +268,18 @@ export default function JobDiscoverySection() {
 
   return (
     <section id="job-discovery" aria-labelledby="job-discovery-title" className="info-panel mt-5 rounded-2xl border p-6 md:p-8">
-      <h2 id="job-discovery-title" className="text-2xl font-medium">Job discovery</h2>
+      <h2 id="job-discovery-title" className="sr-only">Job discovery</h2>
       {sources === null ? (
         <form className="mt-4 space-y-3" onSubmit={(event) => { event.preventDefault(); void run(refresh); }}>
           <button data-open-workspace className={button} disabled={busy} type="submit">Open job discovery</button>
         </form>
       ) : (
         <div className="mt-4 space-y-5">
-          <OpportunitiesPanel<Posting> request={request} workflow={workflow} startReview={startReview}
+          <OpportunitiesPanel<Posting> view={view} request={request} workflow={workflow} startReview={startReview}
             sources={sources} revision={revision} imported={imported} reloadSources={reloadSources} selectedListing={selectedListing}
             loadCareers={loadCareers}
             renderJob={(job, names) => <Listing job={job} sources={names} />} />
-          <details className="space-y-4">
+          <details hidden={view === "saved-opportunities"} className="space-y-4">
             <summary className="font-medium">Employers, sources, and manual import</summary>
           <details>
             <summary className="font-medium">Employer directory ({employers.length})</summary>

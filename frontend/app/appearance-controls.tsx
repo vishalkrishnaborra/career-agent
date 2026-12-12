@@ -1,12 +1,13 @@
 ﻿"use client";
 
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { presentation, webBrand } from "./web-brand";
 
 type Theme = "system" | "dark" | "light";
 type InstallEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: "accepted" | "dismissed" }> };
 
-export default function AppearanceControls() {
+export default function AppearanceControls({ target }: { target?: HTMLElement | null }) {
   const [theme, setTheme] = useState<Theme>(presentation.defaultTheme);
   const [install, setInstall] = useState<InstallEvent | null>(null);
   const [standalone, setStandalone] = useState(false);
@@ -65,7 +66,7 @@ export default function AppearanceControls() {
     } catch { setNotice("Use your browser menu to install this workspace."); }
   }
 
-  return <div className="appearance-controls">
+  const controls = <div className="appearance-controls">
     <div className="appearance-theme">
       <label htmlFor="appearance-theme">Theme</label>
       <select id="appearance-theme" className="profile-input" value={theme} onChange={(event) => {
@@ -83,4 +84,5 @@ export default function AppearanceControls() {
       </details>)}
     {notice && <span className="sr-only" role="status">{notice}</span>}
   </div>;
+  return target === undefined ? controls : target && createPortal(controls, target);
 }

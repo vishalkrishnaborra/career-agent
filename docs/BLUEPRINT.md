@@ -95,6 +95,7 @@ Testing and security are part of every milestone, not deferred to the end.
 | M11.5 | Premium UI/UX redesign |
 | M11.5.1 | Approved visual identity, mascot and design system |
 | M11.5.2 | Minimal homepage and conversational workflows |
+| M11.5.3 | Dedicated workspaces and grouped navigation |
 | M12 | Benchmarks, documentation, and final demonstration |
 
 The roadmap gives direction only; milestone-specific instructions and architect approval define implementation scope.
@@ -108,6 +109,7 @@ The roadmap gives direction only; milestone-specific instructions and architect 
 - Keep branding assets and identity settings configurable independently of theme tokens, layouts and application logic.
 - Apply the approved identity and mascot in M11.5.1. Obtain explicit approval of visual mockups before implementing further workspace redesigns.
 - M11.5.2 uses a protected, read-only daily briefing on the conversational homepage. Keep detailed records in dedicated workspaces, disclose execution and exact approvals in context, and route evidence attachments through the existing local document review flow.
+- M11.5.3 groups the local dashboard under Main, Career and System. Preserve old links, browser history, open workspace state and access to the Approval center. Place theme and installation controls in Settings, connection checks in Agent Activity, and authenticated session controls in Security. Use a modal navigation drawer on narrow screens.
 
 ### M5.2 application form inspection
 

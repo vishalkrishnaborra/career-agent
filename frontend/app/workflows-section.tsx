@@ -212,7 +212,9 @@ async function workflowSnapshot(signal?: AbortSignal) {
   return { runs: runs as Workflow[], control: control as Controls, approvals: approvals as Approval[], history: history as Audit[] };
 }
 
-export default function WorkflowsSection() {
+export default function WorkflowsSection({ view }: { view: string }) {
+  const workflow = view === "agent-workflows";
+  const live = view === "live-activity";
   const [memoryScope, setMemoryScope] = useState<{ career_id: string | null; thread_id: string | null }>({ career_id: null, thread_id: null });
   const [runs, setRuns] = useState<Workflow[] | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -349,24 +351,25 @@ export default function WorkflowsSection() {
   }
 
   return (
-    <section id="workflows" aria-labelledby="workflows-title" className="info-panel mt-5 rounded-2xl border p-6 md:p-8">
-      <h2 id="workflows-title" className="text-2xl font-medium">Workflows</h2>
-      <p className="supporting-text mt-2">Review local evidence and see which specialists and tools the supervisor uses.</p>
+    <section id="workflows" aria-labelledby="destination-heading" className="info-panel mt-5 rounded-2xl border p-6 md:p-8">
       {runs === null ? (
         <form className="mt-4 space-y-3" onSubmit={(event) => { event.preventDefault(); void run(refresh); }}>
           <button data-open-workspace className={button} disabled={busy} type="submit">Open workflows</button>
         </form>
       ) : (
         <div className="mt-4 space-y-5">
-          <SchedulerPanel />
-          <MemoryPanel context={memoryScope} onScope={setMemoryScope} />
-          <LearningPanel />
-          <AnalyticsPanel />
-          <CareerGuidancePanel />
+          <div hidden={view !== "automation-settings"}><SchedulerPanel /></div>
+          <div hidden={view !== "knowledge-memory"}><MemoryPanel context={memoryScope} onScope={setMemoryScope} /></div>
+          <div hidden={view !== "learning-roadmap"}><LearningPanel /></div>
+          <div hidden={view !== "performance"}><AnalyticsPanel /></div>
+          <div hidden={view !== "skill-gaps" && view !== "learning-roadmap"}><CareerGuidancePanel roadmap={view === "learning-roadmap"} /></div>
+          <div hidden={view !== "career-overview"}>
           <CareerWorkflowsPanel runs={runs} memory={memoryScope} onStarted={async (id) => {
             setSelectedId(id);
             await refresh();
           }} />
+          </div>
+          <div hidden={!workflow} className="space-y-5">
           <form id="prepare-documents" className="space-y-3 border-b pb-4" onSubmit={(event) => { event.preventDefault(); void run(submitPreparation); }}>
             <label className="profile-field block max-w-xl">Preparation command
               <input className="profile-input mt-1 w-full rounded-lg border p-2" value={command} maxLength={200}
@@ -447,6 +450,9 @@ export default function WorkflowsSection() {
             </label>}
             <button className="profile-save rounded-lg border px-4 py-2" disabled={busy || running || control?.emergency_stop} type="submit">Start workflow</button>
           </form>
+          </div>
+          {live && !selected && <p className="supporting-text">No workflow executions yet. <a className="underline" href="#agent-workflows">Open Workflows</a></p>}
+          <div hidden={!workflow && !live && view !== "career-overview"}>
           {selected && (
             <div id="workflow-executions" className="space-y-3 border-t pt-4">
               <label className="profile-field">
@@ -540,7 +546,8 @@ export default function WorkflowsSection() {
               </div>
             </div>
           )}
-          {control && <ExecutionControls control={control} approvals={approvals} events={history} busy={busy}
+          </div>
+          {control && <ExecutionControls view={view} control={control} approvals={approvals} events={history} busy={busy}
             reviewScope={async (jobId, digest, resume) => {
               const path = resume
                 ? `/api/tailoring/drafts/${resume.draft_id}/rewrite-input?version=${resume.version}&digest=${digest}`
@@ -569,7 +576,7 @@ export default function WorkflowsSection() {
           />}
           <div className="flex flex-wrap gap-2">
             <button className={button} disabled={busy} onClick={() => void run(refresh)} type="button">Refresh workflows</button>
-            <button className={button} disabled={busy} onClick={lock} type="button">Close workflows</button>
+            <button hidden={!workflow} className={button} disabled={busy} onClick={lock} type="button">Close workflows</button>
           </div>
         </div>
       )}

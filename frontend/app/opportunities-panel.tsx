@@ -38,8 +38,9 @@ const workflowIssues: Record<string, string> = {
 };
 
 export default function OpportunitiesPanel<T>({
-  request, workflow, startReview, sources, revision, imported, reloadSources, renderJob, selectedListing, loadCareers,
+  view, request, workflow, startReview, sources, revision, imported, reloadSources, renderJob, selectedListing, loadCareers,
 }: {
+  view: string;
   request: Request; workflow: Request; startReview: (id: string, requestId: string) => Promise<string>;
   sources: Source[]; revision: number; imported: string | null; reloadSources: () => Promise<void>; selectedListing: string;
   loadCareers: () => Promise<{ id: string; name: string }[]>;
@@ -51,7 +52,12 @@ export default function OpportunitiesPanel<T>({
   const [savedName, setSavedName] = useState("");
   const [natural, setNatural] = useState("");
   const [page, setPage] = useState<Page>({ items: [], total: 0 });
-  const [offset, setOffset] = useState(0);
+  const [exploreOffset, setExploreOffset] = useState(0);
+  const [savedOffset, setSavedOffset] = useState(0);
+  const savedView = view === "saved-opportunities";
+  const preferencesView = view === "search-preferences";
+  const offset = savedView ? savedOffset : exploreOffset;
+  const setOffset = savedView ? setSavedOffset : setExploreOffset;
   const [learningCareer, setLearningCareer] = useState("");
   const [careers, setCareers] = useState<{ id: string; name: string }[]>([]);
   const [refresh, setRefresh] = useState(0);
@@ -72,7 +78,7 @@ export default function OpportunitiesPanel<T>({
     if (savedCareer) setLearningCareer(savedCareer);
     const choose = (event: Event) => {
       const career = (event as CustomEvent<string>).detail;
-      if (typeof career === "string") { setLearningCareer(career); setOffset(0); }
+      if (typeof career === "string") { setLearningCareer(career); setExploreOffset(0); setSavedOffset(0); }
     };
     window.addEventListener("friday:ranking-career", choose);
     return () => window.removeEventListener("friday:ranking-career", choose);
@@ -100,16 +106,20 @@ export default function OpportunitiesPanel<T>({
   }, [request, workflow, profileQuery]);
 
   useEffect(() => {
-    if (!search) return;
+    if (!search || preferencesView) return;
     let current = true;
+    const criteria: Search = savedView ? {
+      ...search, view: "shortlisted", query: "", company: "", location: "", employment_type: "",
+      workplace: null, status: null, source_id: null, eligibility: null, show_filtered: true,
+    } : search;
     setLoading(true);
     setChecked([]);
-    request<Page>(`/opportunities/search?limit=${PAGE}&offset=${offset}${learningCareer ? "&career_id=" + encodeURIComponent(learningCareer) : ""}`, "POST", search)
+    request<Page>(`/opportunities/search?limit=${PAGE}&offset=${offset}${learningCareer ? "&career_id=" + encodeURIComponent(learningCareer) : ""}`, "POST", criteria)
       .then((result) => { if (current) setPage(result); })
       .catch((error: Error) => { if (current) setMessage(error.message); })
       .finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
-  }, [search, offset, refresh, revision, request, learningCareer]);
+  }, [search, offset, refresh, revision, request, learningCareer, savedView, preferencesView]);
 
   useEffect(() => {
     if (!imported) return;
@@ -208,8 +218,7 @@ export default function OpportunitiesPanel<T>({
   if (!draft || !search) return <p role="status">{message || "Loading discovery preferences…"}</p>;
 
   return <div id="ranked-matches" className="space-y-4 border-t pt-4">
-    <h3 className="text-xl font-medium">Opportunities</h3>
-    <details>
+    <details hidden={savedView}>
       <summary>Search in your own words</summary>
     <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
       event.preventDefault();
@@ -225,16 +234,19 @@ export default function OpportunitiesPanel<T>({
       <button className={button} disabled={busy} type="submit">Interpret request</button>
     </form>
     </details>
-    <div className="flex flex-wrap gap-2" aria-label="Opportunity views">
-      {Object.entries({ active: "Opportunities", shortlisted: "Preparation queue", dismissed: "Dismissed", all: "All listings" }).map(([key, name]) =>
+    <div hidden={savedView || preferencesView} className="flex flex-wrap gap-2" aria-label="Opportunity views">
+      {Object.entries({ active: "Active listings", dismissed: "Dismissed", all: "All listings" }).map(([key, name]) =>
         <button className={button} disabled={busy} key={key} type="button" aria-pressed={search.view === key}
           onClick={() => apply({ ...search, view: key as Search["view"], ...(key === "shortlisted" || key === "dismissed" ? {
             query: "", company: "", location: "", employment_type: "", workplace: null, status: null,
             source_id: null, eligibility: null, show_filtered: true,
           } : {}) })}>{name}</button>)}
     </div>
-    {search.view === "shortlisted" && <p className="supporting-text">Shortlisted listings are queued for future preparation. Open one to review its requirements and source links.</p>}
-    <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); apply(draft); }}>
+    {savedView && <p className="supporting-text">Shortlisted listings are queued for preparation.</p>}
+    <form hidden={savedView} className="space-y-2" onSubmit={(event) => {
+      event.preventDefault(); apply(draft);
+      if (preferencesView) window.location.hash = "explore";
+    }}>
       <fieldset className="grid gap-2 grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))]" disabled={busy}>
         <legend className="font-medium">Search and sort</legend>
         {careers.length > 0 && <label>Career profile<select className={input} value={learningCareer}
@@ -276,7 +288,7 @@ export default function OpportunitiesPanel<T>({
         setMessage(learningCareer ? "Career search strategy saved." : "Default view saved.");
       })}>{learningCareer ? "Save career search strategy" : "Save as default view"}</button>
     </form>
-    <details className="space-y-2">
+    <details hidden={!savedView && !preferencesView} className="space-y-2">
       <summary>Saved searches and matching preferences</summary>
       <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
         event.preventDefault();
@@ -289,7 +301,9 @@ export default function OpportunitiesPanel<T>({
         <button className={button} disabled={busy} type="submit">Save search</button>
       </form>
       <ul>{saved.map((item) => <li key={item.id} className="flex gap-2">
-        <button className="underline" disabled={busy} type="button" onClick={() => apply(item.search)}>{item.name}</button>
+        <button className="underline" disabled={busy} type="button" onClick={() => {
+          apply(item.search); window.location.hash = "explore";
+        }}>{item.name}</button>
         <button className={button} disabled={busy} type="button" aria-label={`Remove saved search ${item.name}`} onClick={() => void act(async () => {
           await request(`/opportunities/saved/${item.id}`, "DELETE");
           setSaved((current) => current.filter((entry) => entry.id !== item.id));
@@ -297,7 +311,7 @@ export default function OpportunitiesPanel<T>({
       </li>)}</ul>
       <JobMatchingPanel request={request} updated={async () => { setDetail(null); setRefresh((value) => value + 1); }} />
     </details>
-    <details className="space-y-2" open={run ? true : undefined}>
+    <details hidden={savedView || preferencesView} className="space-y-2" open={run ? true : undefined}>
       <summary>Discovery run{status && ` · ${partial ? "Completed with source issues" : label(status)}`}</summary>
       <p className="supporting-text">Choose up to four enabled sources to refresh. With no source selected, the agents rank the local catalogue.</p>
       <fieldset className="grid gap-2 md:grid-cols-2" disabled={busy || active}>
@@ -349,6 +363,7 @@ export default function OpportunitiesPanel<T>({
         </div>
       </div>}
     </details>
+    <div hidden={preferencesView} className="space-y-4">
     <div className="flex flex-wrap gap-2">
       <label className="profile-check"><input type="checkbox" disabled={busy || loading || !page.items.length} checked={allChecked}
         onChange={(event) => setChecked(event.target.checked ? page.items.map((item) => item.id) : [])} />Select this page</label>
@@ -402,6 +417,7 @@ export default function OpportunitiesPanel<T>({
       {renderJob(detail.job, detail.sources)}
       <MatchDetails job={detail.match} request={request} startReview={startReview} />
     </article>}
+    </div>
     <p className="profile-message" role="status">{message}</p>
   </div>;
 }

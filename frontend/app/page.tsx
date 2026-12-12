@@ -16,10 +16,13 @@ type Branding = {
 
 type ConnectionState = "checking" | "connected" | "disconnected";
 const statusLabel = { checking: "Connecting", connected: "Connected", disconnected: "Disconnected" };
+const cloud = process.env.NEXT_PUBLIC_FRIDAY_CLOUD === "1";
 
 export default function Home() {
   const [branding, setBranding] = useState<Branding | null>(null);
   const [connection, setConnection] = useState<ConnectionState>("checking");
+  const [appearanceTarget, setAppearanceTarget] = useState<HTMLDivElement | null>(null);
+  const [sessionTarget, setSessionTarget] = useState<HTMLDivElement | null>(null);
 
   const refreshConnection = useCallback(async () => {
     setConnection("checking");
@@ -43,6 +46,15 @@ export default function Home() {
     void refreshConnection();
   }, [refreshConnection]);
 
+  const diagnostics = <div className="dashboard-connection">
+    <div className="connection-indicator" role="status">
+      <span className={`status-dot status-${connection}`} aria-hidden="true" />
+      <span>Backend {statusLabel[connection]}</span>
+    </div>
+    <button type="button" className="retry-button rounded-lg border px-3 py-2" disabled={connection === "checking"}
+      onClick={() => void refreshConnection()}>Check connection</button>
+  </div>;
+
   return (
     <main className="dashboard-shell">
       <Startup />
@@ -60,10 +72,10 @@ export default function Home() {
             : <img className="brand-mark" src={webBrand.icons.small} width={44} height={44} alt="" />}
           <div>
             <h1>{branding?.display_name ?? webBrand.name}</h1>
-            {branding && <p>{branding.description}</p>}
+            {cloud && branding && <p>{branding.description}</p>}
           </div>
         </div>
-        <div className="dashboard-connection">
+        {cloud && <div className="dashboard-connection">
           <div className="connection-indicator" role="status">
             <span className={`status-dot status-${connection}`} aria-hidden="true" />
             <span>Backend {statusLabel[connection]}</span>
@@ -73,10 +85,17 @@ export default function Home() {
               onClick={() => void refreshConnection()}>Retry connection</button>
           )}
           <AppearanceControls />
-        </div>
+        </div>}
+        {!cloud && connection === "disconnected" && <details>
+          <summary>Connection unavailable</summary>
+          {diagnostics}
+        </details>}
       </header>
+      {!cloud && <AppearanceControls target={appearanceTarget} />}
       <div id="workspace" tabIndex={-1}>
-        <SessionGate>{process.env.NEXT_PUBLIC_FRIDAY_CLOUD === "1" ? <CloudWorkspace /> : <Dashboard />}</SessionGate>
+        <SessionGate sessionTarget={cloud ? undefined : sessionTarget}>{cloud ? <CloudWorkspace /> :
+          <Dashboard appearance={<div ref={setAppearanceTarget} />} diagnostics={diagnostics} session={<div ref={setSessionTarget} />} />}
+        </SessionGate>
       </div>
     </main>
   );

@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 
 type SessionState = "checking" | "active" | "local" | "signed_out" | "unavailable";
 const csrfHeader = "X-Friday-CSRF";
@@ -74,7 +75,7 @@ export function useDashboardSession() {
   return useSyncExternalStore(subscribe, () => state, () => "checking");
 }
 
-export default function SessionGate({ children }: { children: ReactNode }) {
+export default function SessionGate({ children, sessionTarget }: { children: ReactNode; sessionTarget?: HTMLElement | null }) {
   const status = useDashboardSession();
   const codeInput = useRef<HTMLInputElement>(null);
   const channel = useRef<BroadcastChannel | null>(null);
@@ -152,8 +153,7 @@ export default function SessionGate({ children }: { children: ReactNode }) {
 
   if (status === "local") return <>{children}</>;
 
-  return <>
-    <section id="dashboard-session" aria-label="Dashboard session" data-state={status} className="info-panel mt-5 space-y-3 rounded-2xl border p-6">
+  const controls = <section id="dashboard-session" aria-label="Dashboard session" data-state={status} className="info-panel mt-5 space-y-3 rounded-2xl border p-6">
       {status === "checking" && <p role="status">Checking your dashboard session…</p>}
       {status === "unavailable" && <>
         <p role="status">The session service is unavailable.</p>
@@ -181,7 +181,9 @@ export default function SessionGate({ children }: { children: ReactNode }) {
         </details>}
       </div>}
       {notice && <p role="status">{notice}</p>}
-    </section>
+    </section>;
+  return <>
+    {status === "active" && sessionTarget !== undefined ? sessionTarget && createPortal(controls, sessionTarget) : controls}
     {status === "active" && children}
   </>;
 }

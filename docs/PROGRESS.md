@@ -68,6 +68,7 @@
 | M11.4 — Outcome-driven intelligence and agent evaluation | Career-scoped comparisons, approved strategies and reproducible evaluation fixtures |
 | M11.5.1 — Visual identity, mascot and design system | Approved identity applied across the shared shell |
 | M11.5.2 — Homepage and conversational experience | Focused homepage, composer and conversation history |
+| M11.5.3 — Dedicated workspaces and navigation | Grouped sidebar and mobile drawer |
 
 ## M0.5 verified results
 
@@ -561,3 +562,11 @@ This file records milestone status only; it does not define requirements for pen
 - Conversation history, advanced scope selection, execution updates and exact-scope approvals expand on demand. Workspace links retain access to detailed results. The attachment control uses the existing local document upload and evidence review flow. It requires a separate upload action and keeps attachments out of conversation messages and model prompts.
 - Headless Chrome verified both themes at desktop and mobile widths, the startup wink, dismissal on readiness and the three-second cap, local evidence upload, advanced controls, encrypted conversation history reopening, and explicit approval followed by resumption of a real local multi-step workflow. The new briefing test covers authorization, no-store responses, local-day counts, Chromium's legacy timezone alias and an unchanged visit cursor. Local cross-origin access was rejected. Existing tests were retained.
 - The full backend regression passed 293 tests with real LaTeX and Ollama enabled. The focused briefing suite passed all four tests after the timezone alias fix. All 12 Worker and PWA checks, frontend TypeScript, the production build, npm audit and `pip check` passed.
+
+## M11.5.3 dedicated workspaces and navigation
+
+- Verified `a13f048`. Main separates Home from Conversations. Career contains Opportunities, Resume Studio, Applications, Communications and Career Intelligence. System contains Agent Activity, Knowledge and Settings. The Approval center has a direct link from every workspace.
+- Existing panels retain their state while users navigate. Legacy links and new destinations share the same workspace routing and browser history. Opening a destination can load a read-only view through its existing entry point. Exact approval and execution still use the existing controls.
+- Appearance and PWA installation moved to Settings, connection checks to Diagnostics, and signed-in session controls to Security. The narrow layout uses a modal drawer with keyboard dismissal, focus restoration and reduced motion. The hosted cloud workspace retains its existing navigation and shared theme behavior.
+- All 293 backend tests passed with real LaTeX and Ollama, along with 12 Worker and PWA checks, both production builds, frontend type checking, npm audit and `pip check`. Tests were retained. An authenticated headless browser run verified a protected deep link before and after sign-in, the session cookie, CSRF rejection, refresh persistence and sign-out revocation.
+- Headless Chrome verified the desktop sidebar and mobile drawer in both themes, legacy fragment focus, Back and Forward, reopening a conversation with its pending approval, and separation of application, communication and agent views. An explicit cross-origin briefing request returned HTTP 403. Screenshots use an isolated local preview with synthetic records.

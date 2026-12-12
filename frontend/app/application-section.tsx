@@ -115,7 +115,10 @@ function answerText(value: unknown): string {
   return String(value);
 }
 
-export default function ApplicationSection() {
+export default function ApplicationSection({ view }: { view: string }) {
+  const tracker = view === "tracker";
+  const reviewing = view === "application-review";
+  const showingHistory = view === "application-history";
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [offset, setOffset] = useState(0);
   const [selectedJob, setSelectedJob] = useState<Job | null>(null);
@@ -248,6 +251,7 @@ export default function ApplicationSection() {
   function reviewRecord(identifier: string) {
     void act(async () => {
       await open(identifier);
+      if (view === "needs-attention") window.location.hash = "application-record";
       requestAnimationFrame(() => document.getElementById("application-record")?.scrollIntoView({ block: "start" }));
     });
   }
@@ -392,11 +396,11 @@ export default function ApplicationSection() {
   const answerScope = (scope: Scope) => [scope.country, scope.employer, scope.role,
     workspace?.careers.find((career) => career.id === scope.career_id)?.name].filter(Boolean).join(" · ") || "Any context";
 
-  return <section id="applications" className="info-panel mt-5 rounded-2xl border p-6 md:p-8">
-    <h2 className="text-2xl font-medium">Applications</h2>
+  return <section id="applications" className={tracker ? "info-panel mt-5 rounded-2xl border p-6 md:p-8" : "mt-5"}>
     {!workspace ? <form className="mt-3 space-y-2" onSubmit={(event) => { event.preventDefault(); void act(() => refresh(0)); }}>
       <button data-open-workspace className={button} type="submit" disabled={busy}>Open applications</button>
     </form> : <div className="mt-4 space-y-5">
+      <div hidden={!tracker} className="space-y-5">
       <ApplicationBoard cards={workspace.applications} busy={busy || dispatching} selected={selectedRecords}
         setSelected={setSelectedRecords} open={reviewRecord} />
       <div className="flex flex-wrap items-center gap-3">
@@ -449,6 +453,16 @@ export default function ApplicationSection() {
         </label>
         <button className={button} type="submit" disabled={busy || dispatching}>Open or create application</button>
       </form>
+      </div>
+      <div hidden={!showingHistory} className="space-y-4">
+      <h3 className="font-medium">Recorded submissions and outcomes</h3>
+      {!workspace.applications.some((item) => ["submitted", "interview", "outcome"].includes(item.lane) || item.recruitment) &&
+        <p className="supporting-text">No submissions or recruitment outcomes on this page.</p>}
+      <ul className="space-y-2">{workspace.applications.filter((item) =>
+        ["submitted", "interview", "outcome"].includes(item.lane) || item.recruitment).map((item) => <li key={item.id}>
+        <button type="button" className="underline" disabled={busy || dispatching} onClick={() => reviewRecord(item.id)}>{title(item)}</button>
+        <span className="supporting-text"> · {label(item.recruitment?.kind ?? item.execution_status ?? item.lane)}</span>
+      </li>)}</ul>
       <details id="external-applications">
         <summary>Record a manually submitted application</summary>
         <form className="grid gap-3 pt-3 sm:grid-cols-2" onSubmit={(event) => {
@@ -495,6 +509,8 @@ export default function ApplicationSection() {
           <button type="submit" className={button} disabled={busy || dispatching}>Record submission</button>
         </form>
       </details>
+      </div>
+      <div hidden={!tracker && !showingHistory} className="space-y-4">
       <label className="block max-w-xl">Application record
         <select className={input} value={detail?.id ?? ""} disabled={busy || dispatching} onChange={(event) => {
           const id = event.target.value;
@@ -798,10 +814,16 @@ export default function ApplicationSection() {
           </form>
         </div>
       </article>}
+      </div>
+      <div hidden={!reviewing} className="space-y-4">
       <ApplicationBatchPanel request={request} selected={detail} reviewId={liveReview?.review_id}
         requested={reviewTarget?.kind === "batch" ? reviewTarget : null}
-        openApplication={open} download={downloadApproved} answerText={answerText} />
-      <div id="application-intervention" className="space-y-2 border-t pt-3">
+        openApplication={async (identifier) => {
+          await open(identifier);
+          window.location.hash = "application-record";
+        }} download={downloadApproved} answerText={answerText} />
+      </div>
+      <div id="application-intervention" hidden={view !== "needs-attention"} className="space-y-2">
         <h3 className="font-medium">Application review and intervention queue</h3>
         <button className={button} type="button" disabled={busy} onClick={() => void act(() => loadQueue(0))}>Refresh review queue</button>
         {queue && <>
@@ -824,14 +846,18 @@ export default function ApplicationSection() {
           {queue.more && <button className={button} type="button" disabled={busy} onClick={() => void act(() => loadQueue(queueOffset + 20))}>Next review page</button>}
         </>}
       </div>
-      <details><summary>Recruitment communications and interviews</summary>
+      <div hidden={view !== "inbox"}>
         <RecruitmentPanel applications={workspace.applications}
           onReview={async () => { if (detail) await open(detail.id); }} />
+      </div>
+      <div hidden={view !== "outreach" && view !== "follow-ups"}>
         <OutreachPanel applications={workspace.applications} selected={detail}
-          requested={reviewTarget?.kind === "outreach" ? reviewTarget : null} />
+          followUps={view === "follow-ups"} requested={reviewTarget?.kind === "outreach" ? reviewTarget : null} />
+      </div>
+      <div hidden={view !== "interviews"}>
         <InterviewPanel applications={workspace.applications} requested={reviewTarget?.kind === "interview" ? reviewTarget : null} />
-      </details>
-      <div id="application-answer-bank" className="space-y-3 border-t pt-3">
+      </div>
+      <div id="application-answer-bank" hidden={!reviewing} className="space-y-3 border-t pt-3">
         <h3 className="font-medium">Answer bank</h3>
         <form className="space-y-2" onSubmit={submitAnswer}>
           <label className="block">Reusable question<input className={input} required maxLength={500} value={editor.question}
@@ -883,7 +909,7 @@ export default function ApplicationSection() {
           </div>)}
         </div>}
       </div>
-      <button className={button} type="button" disabled={busy || dispatching} onClick={() => void act(async () => {
+      <button hidden={!tracker} className={button} type="button" disabled={busy || dispatching} onClick={() => void act(async () => {
         await closeInspection();
         setWorkspace(null); setDetail(null); setQueue(null); setAnswers(null);
         setEditor(blank); setHistory(null); setQuestion(null); setMessage(""); setWorkflowId("");
