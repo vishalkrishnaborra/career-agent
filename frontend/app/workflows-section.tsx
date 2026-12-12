@@ -8,6 +8,8 @@ import LearningPanel from "./learning-panel";
 import AnalyticsPanel from "./analytics-panel";
 import CareerGuidancePanel from "./career-guidance-panel";
 import CareerWorkflowsPanel from "./career-workflows-panel";
+import AgentActivityView from "./agent-activity";
+import { agentLabels, type Agent } from "./activity-model";
 
 import { useEffect, useRef, useState } from "react";
 import ExecutionControls, { GoalPlan } from "./execution-controls";
@@ -47,15 +49,6 @@ const errorLabels: Record<string, string> = {
   delivery_uncertain: "A model request may have been sent. This workflow will not resend it.",
 };
 
-const agentLabels = {
-  job_discovery: "Job Discovery Agent",
-  job_evaluation: "Job Evaluation Agent",
-  resume_tailoring: "Resume Tailoring Agent",
-  application: "Application Agent",
-  communication: "Communication Agent",
-  career_intelligence: "Career Intelligence Agent",
-};
-type Agent = keyof typeof agentLabels;
 const objectiveLabels = { career_review: "Career review", ...agentLabels, sum: "Sum", maximum: "Maximum", job_semantics: "Job skill review", discover_opportunities: "Opportunity discovery", resume_rewrite: "Resume wording review", prepare_documents: "Document preparation", prepare_application: "Application preparation", adaptive_goal: "Multi-step goal" };
 const deferredLabels = {
   job_search: "Finding live job listings",
@@ -79,6 +72,7 @@ const toolLabels = {
   prepare_job_documents: "Prepare and validate documents",
   prepare_application_record: "Prepare application record",
   coordinate_career_review: "Coordinate career review",
+  review_job_evidence: "Review job evidence",
 };
 const toolStatuses = {
   succeeded: "Completed",
@@ -203,16 +197,17 @@ async function workflowRequest(
   return response.status === 204 ? null : response.json();
 }
 
-async function workflowSnapshot(signal?: AbortSignal) {
+async function workflowSnapshot(signal?: AbortSignal, includeHistory = true) {
   const [runs, control, approvals, history] = await Promise.all(
-    ["", "/control", "/approvals", "/history"].map(
-      (path) => workflowRequest(path, "GET", undefined, signal),
-    ),
+    [
+      ...["", "/control", "/approvals"].map((path) => workflowRequest(path, "GET", undefined, signal)),
+      includeHistory ? workflowRequest("/history", "GET", undefined, signal) : Promise.resolve(null),
+    ],
   );
-  return { runs: runs as Workflow[], control: control as Controls, approvals: approvals as Approval[], history: history as Audit[] };
+  return { runs: runs as Workflow[], control: control as Controls, approvals: approvals as Approval[], history: history as Audit[] | null };
 }
 
-export default function WorkflowsSection({ view }: { view: string }) {
+export default function WorkflowsSection({ view, active }: { view: string; active: boolean }) {
   const workflow = view === "agent-workflows";
   const live = view === "live-activity";
   const [memoryScope, setMemoryScope] = useState<{ career_id: string | null; thread_id: string | null }>({ career_id: null, thread_id: null });
@@ -226,6 +221,8 @@ export default function WorkflowsSection({ view }: { view: string }) {
   const [control, setControl] = useState<Controls | null>(null);
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [history, setHistory] = useState<Audit[]>([]);
+  const [activity, setActivity] = useState<{ id: string | null; events: Audit[] } | null>(null);
+  const [activityStale, setActivityStale] = useState(false);
   const [modelProvider, setModelProvider] = useState("");
   const [command, setCommand] = useState("Prepare resumes for shortlisted jobs");
   const [options, setOptions] = useState<PreparationOptions | null>(null);
@@ -270,11 +267,11 @@ export default function WorkflowsSection({ view }: { view: string }) {
     setRuns(snapshot.runs);
     setControl(snapshot.control);
     setApprovals(snapshot.approvals);
-    setHistory(snapshot.history);
+    if (snapshot.history) setHistory(snapshot.history);
   }
 
   useEffect(() => {
-    if (!running || busy) return;
+    if (live || !running || busy) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
@@ -291,7 +288,44 @@ export default function WorkflowsSection({ view }: { view: string }) {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [running, busy]);
+  }, [running, busy, live]);
+
+  useEffect(() => {
+    if (!active || !live || busy) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      let delay = 4000;
+      try {
+        if (!document.hidden) {
+          const snapshot = await workflowSnapshot(controller.signal, false);
+          const current = snapshot.runs.find((item) => item.id === selectedId) ?? snapshot.runs[0];
+          const events: Audit[] = current ? await workflowRequest(
+            "/history?" + new URLSearchParams({ workflow_id: current.id }), "GET", undefined, controller.signal,
+          ) : [];
+          if (controller.signal.aborted) return;
+          applySnapshot(snapshot);
+          setActivity({ id: current?.id ?? null, events: events.filter((event) => event.workflow_id === current?.id) });
+          setActivityStale(false);
+          if (snapshot.runs.some((item) => item.status === "running")) delay = 1000;
+        }
+      } catch {
+        if (!controller.signal.aborted) setActivityStale(true);
+      }
+      if (!controller.signal.aborted) timer = setTimeout(poll, delay);
+    }
+    void poll();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [active, live, busy, selectedId]);
+
+  useEffect(() => {
+    if (!active || view !== "agent-history") return;
+    const controller = new AbortController();
+    void workflowRequest("/history", "GET", undefined, controller.signal)
+      .then((events) => { if (!controller.signal.aborted) setHistory(events); })
+      .catch(() => { if (!controller.signal.aborted) setMessage("Execution history is unavailable. Refresh to try again."); });
+    return () => controller.abort();
+  }, [active, view]);
 
   async function refresh() {
     applySnapshot(await workflowSnapshot());
@@ -340,6 +374,8 @@ export default function WorkflowsSection({ view }: { view: string }) {
     setControl(null);
     setApprovals([]);
     setHistory([]);
+    setActivity(null);
+    setActivityStale(false);
     setModelProvider("");
     setOptions(null);
     setReport(null);
@@ -352,7 +388,22 @@ export default function WorkflowsSection({ view }: { view: string }) {
 
   return (
     <section id="workflows" aria-labelledby="destination-heading" className="info-panel mt-5 rounded-2xl border p-6 md:p-8">
-      {runs === null ? (
+      {live && <div id="workflow-executions" className="space-y-4">
+        {selected && <label className="agent-run-picker">
+          Workflow
+          <select className="profile-input rounded-lg border p-2" value={selected.id} onChange={(event) => setSelectedId(event.target.value)}>
+            {runs?.map((item) => <option key={item.id} value={item.id}>{objectiveLabels[item.objective]} · {statusLabels[item.status]} · {item.id.slice(0, 8)}</option>)}
+          </select>
+        </label>}
+        <AgentActivityView run={selected} events={activity?.id === selected?.id ? activity?.events ?? [] : []}
+          loaded={activity !== null && activity.id === (selected?.id ?? null)}
+          pendingApproval={selected?.status === "awaiting_approval" && approvals.some((item) =>
+            item.workflow_id === selected.id && item.status === "pending" && Date.parse(item.expires_at) > Date.now())}
+          stale={activityStale}
+          describeTool={(id) => toolLabels[id as keyof typeof toolLabels] ?? id.replaceAll("_", " ")}
+          describeIssue={(id) => errorLabels[id] ?? "Execution issue."} />
+      </div>}
+      {runs === null ? !live && (
         <form className="mt-4 space-y-3" onSubmit={(event) => { event.preventDefault(); void run(refresh); }}>
           <button data-open-workspace className={button} disabled={busy} type="submit">Open workflows</button>
         </form>
@@ -451,18 +502,17 @@ export default function WorkflowsSection({ view }: { view: string }) {
             <button className="profile-save rounded-lg border px-4 py-2" disabled={busy || running || control?.emergency_stop} type="submit">Start workflow</button>
           </form>
           </div>
-          {live && !selected && <p className="supporting-text">No workflow executions yet. <a className="underline" href="#agent-workflows">Open Workflows</a></p>}
           <div hidden={!workflow && !live && view !== "career-overview"}>
           {selected && (
-            <div id="workflow-executions" className="space-y-3 border-t pt-4">
-              <label className="profile-field">
+            <div className="space-y-3 border-t pt-4">
+              <label className="profile-field" hidden={live}>
                 Recent workflows
                 <select className="profile-input ml-2 max-w-full rounded-lg border p-2" value={selected.id} onChange={(event) => setSelectedId(event.target.value)}>
                   {runs.map((item) => <option key={item.id} value={item.id}>{objectiveLabels[item.objective]} · {statusLabels[item.status]} · {item.id.slice(0, 8)}</option>)}
                 </select>
               </label>
-              <p role="status">Status <strong>{statusLabels[selected.status]}</strong></p>
-              <ol className="supporting-text list-decimal pl-5">
+              <p role="status" hidden={live}>Status <strong>{statusLabels[selected.status]}</strong></p>
+              <ol hidden={live} className="supporting-text list-decimal pl-5">
                 {stages.map((stage) => <li key={stage}>{stageLabels[stage]}{selected.completed_stages.includes(stage) ? " ✓" : selected.stage === stage ? " · Current stage" : ""}</li>)}
               </ol>
               {selected.plan?.delegates.length ? (
@@ -476,7 +526,7 @@ export default function WorkflowsSection({ view }: { view: string }) {
                 ? `Skill review for job ${selected.job_id.slice(0, 8)}`
                 : `Plan ${objectiveLabels[selected.plan.operation]} over ${selected.plan.item_count} values`}</p>}
               <p className="supporting-text">Execution attempts {selected.attempts}</p>
-              <GoalPlan steps={selected.plan?.goal_steps} progress={selected.goal_progress} status={selected.status} />
+              {!live && <GoalPlan steps={selected.plan?.goal_steps} progress={selected.goal_progress} status={selected.status} />}
               {selected.application && <p>Application {selected.application.application_id.slice(0, 8)} · v{selected.application.version} ·{" "}
                 <a className="underline" href="#applications">Open application workspace</a></p>}
               {!!selected.application_batch?.length && <p>{selected.application_batch.length} application records ·{" "}

@@ -99,6 +99,8 @@ Start in **Home** for your local-time greeting, today's recorded activity and li
 
 Open **Settings → Appearance** for theme and app installation, **Settings → Security** for session and permission controls, and **Agent Activity → Diagnostics** to check the backend connection. Open **Briefings** from Home for the full notification inbox.
 
+Open **Agent Activity → Live Activity** to inspect a recent workflow, select a specialist and follow the execution timeline. Connections animate while a specialist has a recorded tool call in progress. The timeline shows recent redacted events and the dependencies of workflows that saved a task plan. Use **Workflows** for approvals and controls, and **History** for the shared execution log. Set `NEXT_PUBLIC_FRIDAY_AGENT_ANIMATION=0` before building to disable motion in the agent network independently of the rest of the interface.
+
 ### Conversation
 
 Ask FRIDAY to find jobs, evaluate a selected listing or the previous results, prepare resumes for shortlisted jobs, prepare an existing application, or review your career strategy. Open **Advanced** to choose a career profile, an existing application, or configured sources to refresh. Discovery uses the saved catalogue by default. **Discuss job** carries a listing from Opportunities into Conversation.

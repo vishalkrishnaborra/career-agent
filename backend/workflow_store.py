@@ -354,12 +354,15 @@ class WorkflowStore:
                 ORDER BY (status = 'pending') DESC, expires DESC LIMIT 50
             """).fetchall()]
 
-    def history(self) -> list[AuditEvent]:
+    def history(self, workflow_id: str | None = None) -> list[AuditEvent]:
         self.recover()
         with self._connection() as db:
-            return [AuditEvent.model_validate_json(row["data"]) for row in db.execute(
-                "SELECT data FROM execution_events ORDER BY sequence DESC LIMIT 100"
-            ).fetchall()]
+            if workflow_id is None:
+                rows = db.execute("SELECT data FROM execution_events ORDER BY sequence DESC LIMIT 100")
+            else:
+                rows = db.execute("""SELECT data FROM execution_events
+                    WHERE json_extract(data, '$.workflow_id') = ? ORDER BY sequence DESC LIMIT 100""", (workflow_id,))
+            return [AuditEvent.model_validate_json(row["data"]) for row in rows]
 
     @staticmethod
     def _check_policy(policy: ExecutionPolicy, state: WorkflowState) -> None:

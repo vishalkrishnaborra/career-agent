@@ -69,6 +69,7 @@
 | M11.5.1 — Visual identity, mascot and design system | Approved identity applied across the shared shell |
 | M11.5.2 — Homepage and conversational experience | Focused homepage, composer and conversation history |
 | M11.5.3 — Dedicated workspaces and navigation | Grouped sidebar and mobile drawer |
+| M11.5.4 — Live agent visualization | Supervisor network and execution timeline |
 
 ## M0.5 verified results
 
@@ -570,3 +571,11 @@ This file records milestone status only; it does not define requirements for pen
 - Appearance and PWA installation moved to Settings, connection checks to Diagnostics, and signed-in session controls to Security. The narrow layout uses a modal drawer with keyboard dismissal, focus restoration and reduced motion. The hosted cloud workspace retains its existing navigation and shared theme behavior.
 - All 293 backend tests passed with real LaTeX and Ollama, along with 12 Worker and PWA checks, both production builds, frontend type checking, npm audit and `pip check`. Tests were retained. An authenticated headless browser run verified a protected deep link before and after sign-in, the session cookie, CSRF rejection, refresh persistence and sign-out revocation.
 - Headless Chrome verified the desktop sidebar and mobile drawer in both themes, legacy fragment focus, Back and Forward, reopening a conversation with its pending approval, and separation of application, communication and agent views. An explicit cross-origin briefing request returned HTTP 403. Screenshots use an isolated local preview with synthetic records.
+
+## M11.5.4 live agent visualization
+
+- Verified `3770ed8`. Live Activity shows the supervisor and six specialists for the selected workflow. Status and animation use recorded tool starts and outcomes, workflow checkpoints, and pending approvals. Prior attempts stop producing running signals after pause or recovery. An unavailable feed preserves the last snapshot and turns off animation.
+- The timeline shows execution stages, saved task dependencies and recent redacted history. The existing history API accepts a protected workflow filter and returns up to 100 matching events from the retained journal. Task dependencies appear for workflows that persisted a goal plan. Activity outside the supervisor journal is outside the visualization.
+- Workflows, History and Diagnostics have separate tabs. Existing approval, resume, cancellation and emergency controls use their existing paths. The network respects reduced motion, and `NEXT_PUBLIC_FRIDAY_AGENT_ANIMATION=0` independently disables its animation.
+- All 293 backend tests passed with real LaTeX and Ollama. Three activity model tests, 12 Worker and PWA checks, the frontend production build and type checking, npm audit and `pip check` passed. The scoped history regression checks authentication, no-store responses and isolation from other workflow records.
+- Headless Chrome verified the idle and approval views, real pause and resume, a delayed local tool call, an independent specialist failure, saved task dependencies, unavailable-feed recovery, both themes and reduced motion. A cross-origin request to scoped history returned HTTP 403. Screenshots use isolated synthetic workflows.

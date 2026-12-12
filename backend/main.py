@@ -1208,8 +1208,8 @@ def create_app(
         return workflows.store.approvals()
 
     @workflow.get("/history")
-    def execution_history() -> list[AuditEvent]:
-        return workflows.store.history()
+    def execution_history(workflow_id: UUID | None = None) -> list[AuditEvent]:
+        return workflows.store.history(str(workflow_id) if workflow_id else None)
 
     @workflow.get("")
     async def list_workflows() -> list[WorkflowState]:

@@ -60,7 +60,7 @@ const groups: { label: string; workspaces: { label: string; pages: Destination[]
   ] },
   { label: "System", workspaces: [
     { label: "Agent Activity", pages: [
-      { id: "live-activity", label: "Live Activity", owner: "workflows", anchors: ["workflow-executions"], opener: "workflows" },
+      { id: "live-activity", label: "Live Activity", owner: "workflows", anchors: ["workflow-executions"] },
       { id: "agent-workflows", label: "Workflows", owner: "workflows", anchors: ["automation", "workflows", "prepare-documents", "workflow-approvals"], opener: "workflows" },
       { id: "agent-history", label: "History", owner: "workflows", anchors: ["workflow-history"], opener: "workflows" },
       { id: "diagnostics", label: "Diagnostics", owner: "diagnostics" },
@@ -83,6 +83,7 @@ const groups: { label: string; workspaces: { label: string; pages: Destination[]
 ];
 
 const pages = groups.flatMap((group) => group.workspaces.flatMap((workspace) => workspace.pages));
+const activityPages = groups.flatMap((group) => group.workspaces).find((workspace) => workspace.label === "Agent Activity")!.pages;
 const workspaceNames = new Map(groups.flatMap((group) => group.workspaces.flatMap((workspace) =>
   workspace.pages.length > 1 ? workspace.pages.map((page) => [page.id, workspace.label] as const) : [])));
 const approvals: Destination = { id: "approval-center", label: "Approval center", owner: "approvals", anchors: ["reviews"] };
@@ -199,6 +200,9 @@ export default function Dashboard({ appearance, diagnostics, session }: { appear
     <div className="dashboard-content" ref={content}>
       {workspaceNames.has(active.id) && <p className="destination-workspace">{workspaceNames.get(active.id)}</p>}
       <h2 tabIndex={-1} id="destination-heading" className={active.owner === "conversation" ? "sr-only" : "workspace-title"}>{active.label}</h2>
+      {activityPages.includes(active) && <nav className="activity-tabs" aria-label="Agent Activity views">
+        {activityPages.map((page) => <a key={page.id} href={"#" + page.id} aria-current={active.id === page.id ? "page" : undefined}>{page.label}</a>)}
+      </nav>}
       <div hidden={active.owner !== "conversation"}>
         <ConversationPanel activeWorkspace={active.owner === "conversation"} home={active.id === "home"} />
       </div>
@@ -209,7 +213,7 @@ export default function Dashboard({ appearance, diagnostics, session }: { appear
       <div hidden={active.owner !== "applications"}><ApplicationSection view={views.applications ?? "tracker"} /></div>
       <div hidden={active.owner !== "workflows"}>
         <div hidden={active.id !== "security"}>{session}</div>
-        <WorkflowsSection view={views.workflows ?? "agent-workflows"} />
+        <WorkflowsSection view={views.workflows ?? "agent-workflows"} active={active.owner === "workflows"} />
       </div>
       <div hidden={active.owner !== "approvals"}>
         <ApprovalCenter active={active.owner === "approvals"} resumeOnly={active.id === "resume-review"} />

@@ -120,6 +120,15 @@ def test_manual_preview_revise_approve_and_deduplicate_after_restart(tmp_path):
             history = (await http.get(f"{PREFIX}/history")).json()
             assert {item["approval"] for item in history} >= {"pending", "modified", "approved", "used"}
             assert sum(item["event"] == "started" for item in history) == 1
+            other = await submit(http)
+            scoped = await http.get(f"{PREFIX}/history", params={"workflow_id": workflow_id})
+            assert scoped.status_code == 200 and scoped.headers["cache-control"] == "no-store"
+            assert scoped.json() == [event for event in history if event["workflow_id"] == workflow_id]
+            assert all(event["workflow_id"] == other for event in
+                       (await http.get(f"{PREFIX}/history", params={"workflow_id": other})).json())
+            assert (await http.get(f"{PREFIX}/history", params={"workflow_id": "invalid"})).status_code == 422
+            assert (await http.get(f"{PREFIX}/history", params={"workflow_id": workflow_id},
+                                   headers={"Authorization": ""})).status_code == 401
         await app.state.workflows.close()
 
     asyncio.run(exercise())

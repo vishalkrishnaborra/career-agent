@@ -11,5 +11,6 @@ export const presentation = {
   defaultTheme: "dark",
   mascot: process.env.NEXT_PUBLIC_FRIDAY_MASCOT !== "0",
   animation: process.env.NEXT_PUBLIC_FRIDAY_ANIMATION !== "0",
+  agentAnimation: process.env.NEXT_PUBLIC_FRIDAY_AGENT_ANIMATION !== "0",
   startup: process.env.NEXT_PUBLIC_FRIDAY_STARTUP !== "0",
 } as const;

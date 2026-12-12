@@ -649,3 +649,81 @@ body:has(.workspace-drawer[open]) { overflow: hidden; }
   .dashboard-content [id] { scroll-margin-top: 4rem; }
   .workspace-drawer :is(a, summary) { min-block-size: 2.75rem; }
 }
+
+.activity-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .2rem 1rem;
+  border-bottom: 1px solid var(--border);
+  margin-block-start: 1rem;
+}
+.activity-tabs a { color: var(--muted); padding-block: .65rem; border-bottom: 2px solid transparent; }
+.activity-tabs a:hover, .activity-tabs a[aria-current="page"] { color: var(--accent); }
+.activity-tabs a[aria-current="page"] { border-bottom-color: var(--accent); font-weight: 650; }
+.agent-run-picker { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.agent-activity, .agent-timeline { display: grid; gap: 1rem; }
+.agent-activity-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(12rem, 19rem); gap: 1rem; }
+.agent-network {
+  position: relative;
+  min-inline-size: 0;
+  min-block-size: 20rem;
+  aspect-ratio: 1.65;
+  border: 1px solid var(--border);
+  border-radius: .75rem;
+  background: var(--background);
+}
+.agent-connections { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.agent-connections line { stroke: var(--control-border); stroke-width: 1; opacity: .65; }
+.agent-connections line:is([data-state="running"], [data-state="approval"]) { stroke: var(--accent); opacity: 1; }
+.agent-connections line[data-state="running"] { stroke-width: 1.5; stroke-dasharray: 4 5; }
+[data-motion="on"] [data-agent-motion="on"] .agent-connections line[data-state="running"] { animation: agent-signal 1.5s linear infinite; }
+[data-motion] [data-agent-motion="off"] .mascot .mascot-eye { animation: none; }
+[data-agent-motion="off"] .mascot { transition: none; }
+@keyframes agent-signal { to { stroke-dashoffset: -18; } }
+.agent-node {
+  position: absolute;
+  left: var(--agent-x);
+  top: var(--agent-y);
+  transform: translate(-50%, -50%);
+  display: grid;
+  gap: .15rem;
+  justify-items: center;
+  max-inline-size: 31%;
+  min-block-size: 2.75rem;
+  padding: .4rem .6rem;
+  border: 1px solid var(--control-border);
+  border-radius: .55rem;
+  background: var(--surface);
+  color: var(--foreground);
+  font-size: .85rem;
+  line-height: 1.2;
+  text-align: center;
+}
+.agent-node > span:not(.mascot) { color: var(--muted); font-size: .75rem; }
+.agent-node:is(:hover, [aria-pressed="true"], [data-state="running"], [data-state="approval"]) { border-color: var(--accent); }
+.agent-node:is([data-state="running"], [data-state="approval"]) > span:not(.mascot) { color: var(--accent); }
+.agent-node[aria-pressed="true"] { box-shadow: inset 0 -2px var(--accent); }
+.agent-supervisor { --agent-x: 50%; --agent-y: 50%; background: var(--surface-raised); }
+.agent-supervisor .mascot { font-size: clamp(2.1rem, 6cqi, 3.5rem); }
+.agent-selection { padding: .25rem 0 .25rem 1rem; border-inline-start: 1px solid var(--border); overflow-wrap: anywhere; }
+.agent-selection > *, .agent-tool-list li + li { margin-block-end: .55rem; }
+.agent-selection h3, .agent-timeline h3 { font-weight: 650; font-size: 1.05rem; }
+.agent-tool-list { list-style: none; }
+.agent-stale { color: var(--accent); }
+.agent-timeline { padding-block-start: 1rem; border-block-start: 1px solid var(--border); }
+.agent-stages { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: .35rem; }
+.agent-stages li { display: grid; padding: .35rem .5rem; border-block-start: 1px solid var(--border); text-transform: capitalize; }
+.agent-stages li[aria-current="step"] { border-color: var(--accent); }
+.agent-stages span, .agent-event-list time { color: var(--muted); font-size: .85rem; }
+.agent-event-list { display: grid; gap: .55rem; }
+.agent-event-list li { display: grid; grid-template-columns: minmax(5rem, max-content) 1fr; gap: .65rem; padding: .35rem 0; }
+@container (max-width: 42rem) {
+  .agent-activity-layout { grid-template-columns: minmax(0, 1fr); }
+  .agent-selection { border-inline-start: none; padding-inline-start: 0; }
+}
+@container (max-width: 28rem) {
+  .agent-network { min-block-size: 18rem; aspect-ratio: 1.15; }
+  .agent-node { font-size: .77rem; padding-inline: .3rem; }
+  .agent-node > span:not(.mascot) { font-size: .68rem; }
+  .agent-stages { grid-template-columns: repeat(2, minmax(0,1fr)); }
+}

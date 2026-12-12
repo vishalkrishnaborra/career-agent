@@ -94,6 +94,7 @@ export type Audit = {
   event: string;
   workflow_id: string | null;
   at: string;
+  agents?: string[];
   status: string | null;
   stage: string | null;
   tool: string | null;
