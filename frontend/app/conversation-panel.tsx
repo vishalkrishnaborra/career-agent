@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { GoalPlan, type Approval, type GoalStep, type GoalProgress } from "./execution-controls";
 import { apiFetch } from "./session";
 import Mascot from "./mascot";
+import { uploadEvidence, documentAccept, documentCategories } from "./documents-section";
 
 type Thread = { id: string; updated?: string };
 type Job = { id: string; title: string | null; company: string | null; score?: number; eligibility?: string };
@@ -23,7 +24,9 @@ type Run = { id: string; status: string; stage: string; agents: string[]; comple
 
 const button = "retry-button rounded-lg border px-3 py-2";
 const input = "profile-input block rounded-lg border p-2";
-const examples = ["Find internships", "Find jobs and review my evidence", "Evaluate this job", "Prepare resumes for shortlisted jobs", "Prepare this application", "How can I improve my career strategy?", "Show workflow status"];
+type HomeBrief = { greeting: string; discovered: number; applications_created: number; recorded_submissions: number;
+  workflow_approvals: number; document_reviews: number; batch_reviews: number; outreach_drafts: number;
+  upcoming_actions: number; interventions: number };
 const words = (value: string) => value.replaceAll("_", " ");
 const date = (value?: string) => value ? new Date(value).toLocaleString() : "New conversation";
 const requested = (type: string, detail: string | Job) => window.dispatchEvent(new CustomEvent(type, { detail }));
@@ -44,8 +47,12 @@ function RunCard({ run, turn, busy, control, choose }: {
   const approval = run.approval;
   const running = run.status === "running";
   const interrupted = run.status === "interrupted";
-  return <div className="space-y-3 rounded-lg border border-[var(--border)] p-3">
-    <p role="status" className="capitalize">{words(run.status)} · {words(run.stage)} · {run.tool_calls} tool calls</p>
+  return <div className="conversation-run space-y-3">
+    <p role="status" className="capitalize">{words(run.status)}</p>
+    <details>
+    <summary>Execution details</summary>
+    <div className="space-y-3 pt-2">
+    <p className="supporting-text">{words(run.stage)} · {run.tool_calls} tool calls</p>
     {running && <progress aria-label="Workflow stages completed" value={run.completed_stages.length} max={4} className="w-full" />}
     {!!run.agents.length && <p className="supporting-text">Agents · {run.agents.map(words).join(", ")}</p>}
     {!!run.issues.length && <p className="supporting-text">Workflow issues · {run.issues.map(words).join(", ")}</p>}
@@ -54,8 +61,10 @@ function RunCard({ run, turn, busy, control, choose }: {
     {!!run.activity.length && <details><summary>Agent activity</summary><ul className="list-disc pl-5">
       {run.activity.map((item, index) => <li key={index}>{words(item.tool)} · {item.tool_status ? words(item.tool_status) : "started"}</li>)}
     </ul></details>}
-    {approval?.status === "pending" && <div className="space-y-2 border-l-2 border-[var(--warning)] pl-3">
-      <h4 className="font-medium">Review required</h4>
+    </div></details>
+    {approval?.status === "pending" && <details className="conversation-approval">
+      <summary>Review required</summary>
+      <div className="space-y-2 pt-2">
       <p>{words(approval.preview.kind)} · {approval.preview.tools.map(words).join(", ")}</p>
       <p>Revision {approval.revision} · Expires {date(approval.expires_at)}</p>
       <details open><summary>Exact approval scope</summary>
@@ -65,7 +74,7 @@ function RunCard({ run, turn, busy, control, choose }: {
         <button type="button" className={button} disabled={busy} onClick={() => control("approve", approval.revision)}>Approve this scope</button>
         <button type="button" className={button} disabled={busy} onClick={() => control("reject", approval.revision)}>Reject</button>
       </div>
-    </div>}
+    </div></details>}
     <div className="flex flex-wrap items-center gap-2">
       {running && <button type="button" className={button} disabled={busy} onClick={() => control("pause")}>Pause</button>}
       {interrupted && <button type="button" className={button} disabled={busy} onClick={() => control("resume")}>Resume</button>}
@@ -76,9 +85,10 @@ function RunCard({ run, turn, busy, control, choose }: {
     </div>
     {!!run.sources.length && <ul className="list-disc pl-5">{run.sources.map((source) =>
       <li key={source.source_id}>Source {source.source_id.slice(0, 8)} · {words(source.status)} · {source.added} added</li>)}</ul>}
-    {run.discovery && <div className="space-y-2">
-      <p>{run.discovery.total} matching listings · Estimated local fit</p>
-      {run.discovery.matches.map((item) => <article className="space-y-1 rounded-lg border p-2" key={item.id}>
+    {run.discovery && <details>
+      <summary>{run.discovery.total} matching listings · Estimated local fit</summary>
+      <p><a className="underline" href="#ranked-matches">Open Opportunities</a></p>
+      {run.discovery.matches.map((item) => <article className="conversation-result space-y-1" key={item.id}>
         <p className="font-medium">{item.title ?? "Untitled listing"} · {item.company ?? "Unknown employer"}</p>
         <p className="supporting-text">Fit {item.score}/100 · Eligibility {item.eligibility}</p>
         <div className="flex flex-wrap items-center gap-3">
@@ -86,8 +96,8 @@ function RunCard({ run, turn, busy, control, choose }: {
           <a href="#listing-details" className="underline" onClick={() => requested("friday:open-listing", item.id)}>Open job details</a>
         </div>
       </article>)}
-    </div>}
-    {run.documents?.map((item) => <article className="space-y-1 rounded-lg border p-2" key={item.job_id}>
+    </details>}
+    {run.documents?.map((item) => <article className="conversation-result space-y-1" key={item.job_id}>
       <p className="font-medium">{item.title ?? "Selected job"}</p>
       {item.issues.length > 0 && <p>Needs review · {item.issues.map(words).join(", ")}</p>}
       {item.resume && <p>Resume version {item.resume.version} · {words(item.resume.status)}</p>}
@@ -117,7 +127,7 @@ function RunCard({ run, turn, busy, control, choose }: {
   </div>;
 }
 
-export default function ConversationPanel() {
+export default function ConversationPanel({ activeWorkspace }: { activeWorkspace: boolean }) {
   const [threads, setThreads] = useState<Thread[]>([]);
   const [thread, setThread] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -134,6 +144,12 @@ export default function ConversationPanel() {
   const [pollError, setPollError] = useState("");
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
+  const [brief, setBrief] = useState<HomeBrief>();
+  const [briefUnavailable, setBriefUnavailable] = useState(false);
+  const [file, setFile] = useState<File | null>(null);
+  const [category, setCategory] = useState("resume");
+  const [attachmentNote, setAttachmentNote] = useState("");
+  const picker = useRef<HTMLInputElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const pending = useRef<{ thread: string; key: string; id: string } | null>(null);
 
@@ -146,6 +162,28 @@ export default function ConversationPanel() {
     window.addEventListener("friday:discuss-job", handler);
     return () => { controller.abort(); window.removeEventListener("friday:discuss-job", handler); };
   }, []);
+
+  const welcome = !turns.length;
+  useEffect(() => {
+    if (!activeWorkspace || !welcome) return;
+    const controller = new AbortController();
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    void apiFetch("/api/briefings/home?" + new URLSearchParams({ timezone }), { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error();
+        const summary: HomeBrief = await response.json();
+        if (!controller.signal.aborted) {
+          setBrief(summary);
+          setBriefUnavailable(false);
+        }
+      }).catch(() => {
+        if (!controller.signal.aborted) {
+          setBrief(undefined);
+          setBriefUnavailable(true);
+        }
+      });
+    return () => controller.abort();
+  }, [activeWorkspace, welcome]);
 
   const selected = turns.find((item) => item.id === active);
   const expectedWorkflow = selected?.workflow_id ?? turns.find((item) => item.id === selected?.target_turn)?.workflow_id;
@@ -225,8 +263,25 @@ export default function ConversationPanel() {
     });
   }
 
-  return <div className="conversation-workspace mt-4 space-y-4">
-    <div className="conversation-toolbar flex flex-wrap items-end gap-3">
+  function saveAttachment() {
+    if (!file) return;
+    void act(async () => {
+      await uploadEvidence(file, category);
+      setFile(null);
+      setAttachmentNote("Saved to your evidence library.");
+      if (picker.current) picker.current.value = "";
+    });
+  }
+
+  const examples = job
+    ? ["Evaluate this job", "Prepare a resume for this job", "How can I improve my career strategy?"]
+    : ["Find internships", "Find jobs and review my evidence", "How can I improve my career strategy?"];
+  const approvals = (brief?.workflow_approvals ?? 0) + (brief?.document_reviews ?? 0) + (brief?.batch_reviews ?? 0);
+
+  return <div className="conversation-workspace" data-welcome={welcome}>
+    <details className="conversation-toolbar">
+      <summary>Conversations</summary>
+      <div className="flex flex-wrap items-end gap-3 pt-2">
       {!!threads.length && <label>Conversation history<select className={input} value={thread} disabled={busy} onChange={(event) => {
         if (event.target.value) void act(() => open(event.target.value));
       }}>
@@ -236,18 +291,14 @@ export default function ConversationPanel() {
       <button className={button} type="button" disabled={busy} onClick={() => void act(async () => {
         await create(); setJob(undefined); setClearJob(false); setCareer(""); setApplication(""); setSources([]); setText(""); pending.current = null;
       })}>New conversation</button>
-    </div>
-    {!turns.length && <div className="conversation-empty">
-      <Mascot />
-      <p>Ask FRIDAY to find roles, prepare a resume, or review an application.</p>
-      <div className="flex flex-wrap gap-2" aria-label="Example commands">
-      <a className={button} href="#onboarding">Set up FRIDAY</a>
-      {examples.map((example) => <button className={button} type="button" key={example}
-        onClick={() => { setText(example); composer.current?.focus(); }}>{example}</button>)}
       </div>
+    </details>
+    {welcome && <div className="conversation-empty">
+      <Mascot state={busy ? "working" : "idle"} />
+      <h2>{brief?.greeting ?? "Welcome to FRIDAY"}</h2>
     </div>}
     <ol className="space-y-3" aria-label="Conversation history">
-      {turns.map((item) => <li key={item.id} className="conversation-turn info-panel space-y-3 rounded-xl border p-4">
+      {turns.map((item) => <li key={item.id} className="conversation-turn space-y-3">
         <p className="break-words font-medium">{item.text}</p>
         {item.note && <p>{item.note}</p>}
         {item.intent === "onboarding" && <a href="#onboarding" className="underline">Continue guided onboarding</a>}
@@ -264,11 +315,19 @@ export default function ConversationPanel() {
           onClick={() => { if (job) requested("friday:prepare-application", job); }}>Open Applications</a>}
       </li>)}
     </ol>
-    <form onSubmit={(event) => void send(event)} className="conversation-composer info-panel space-y-3 rounded-xl border p-4" aria-busy={busy}>
+    <form onSubmit={(event) => void send(event)} className="conversation-composer" aria-busy={busy}>
       {!clearJob && (job || turns.at(-1)?.selected_job) && <p>Selected job · {job?.title ?? "Previous job selection"} <button type="button" className="underline"
         onClick={() => { setJob(undefined); setClearJob(true); }}>Clear</button></p>}
-      <details>
-        <summary>Career profile, application, and discovery sources</summary>
+      <label className="sr-only" htmlFor="conversation-input">Ask FRIDAY</label>
+      <textarea id="conversation-input" ref={composer} className={input + " w-full"} rows={3} required minLength={2}
+        placeholder="Ask FRIDAY anything about your career" maxLength={400} value={text} onChange={(event) => setText(event.target.value)} />
+      <div className="conversation-composer-tools">
+      <input type="file" hidden ref={picker} accept={documentAccept} onChange={(event) => {
+        setFile(event.target.files?.[0] ?? null); setAttachmentNote("");
+      }} />
+      <button className="conversation-tool" type="button" disabled={busy} onClick={() => picker.current?.click()}>Attach evidence</button>
+      <details className="conversation-advanced">
+        <summary>Advanced</summary>
         {!options ? <button className={button} type="button" disabled={busy} onClick={() => void act(async () =>
           setOptions(await request<Options>("/options")))}>Load workspace choices</button> : <div className="space-y-2">
           <label>Career profile<select className={input} value={career} onChange={(event) => setCareer(event.target.value)}>
@@ -287,10 +346,38 @@ export default function ConversationPanel() {
             </label>)}</fieldset>}
         </div>}
       </details>
-      <label className="block">Ask FRIDAY<textarea ref={composer} className={input + " w-full"} rows={3} required minLength={2}
-        maxLength={400} value={text} onChange={(event) => setText(event.target.value)} /></label>
       <button className="profile-save rounded-lg border px-4 py-2" type="submit" disabled={busy}>{busy ? "Working…" : "Send message"}</button>
+      </div>
+      {file && <div className="conversation-attachment">
+        <p>{file.name} will be saved to your local evidence library for review.</p>
+        <label>Category<select className={input} value={category} onChange={(event) => setCategory(event.target.value)}>
+          {Object.entries(documentCategories).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select></label>
+        <button className={button} type="button" disabled={busy} onClick={saveAttachment}>Save attachment</button>
+        <button className="conversation-tool" type="button" disabled={busy} onClick={() => {
+          setFile(null); if (picker.current) picker.current.value = "";
+        }}>Remove</button>
+      </div>}
+      {attachmentNote && <p role="status">{attachmentNote} <a className="underline" href="#documents">Open Documents</a></p>}
     </form>
     {error && <p role="alert">{error}</p>}
+    {welcome && <>
+      <div className="conversation-suggestions" aria-label="Suggested messages">
+        {examples.map((example) => <button type="button" key={example}
+          onClick={() => { setText(example); composer.current?.focus(); }}>{example}</button>)}
+      </div>
+      <section className="conversation-brief" aria-labelledby="today-brief">
+        <h3 id="today-brief">Today’s briefing</h3>
+        {brief ? <p>{brief.discovered} new listings · {brief.applications_created} application records · {brief.recorded_submissions} recorded submissions</p>
+          : <p>{briefUnavailable ? "Briefing unavailable." : "Loading today’s activity…"}</p>}
+        <div className="conversation-brief-actions">
+          {!!brief?.interventions && <a href="#application-intervention">{brief.interventions} need attention</a>}
+          {!!approvals && <a href="#approval-center">{approvals} pending reviews</a>}
+          {!!brief?.outreach_drafts && <a href="#recruiter-outreach">{brief.outreach_drafts} outreach drafts</a>}
+          {!!brief?.upcoming_actions && <a href="#interviews-and-deadlines">{brief.upcoming_actions} upcoming reminders</a>}
+          <a href="#briefings">Open briefings</a>
+        </div>
+      </section>
+    </>}
   </div>;
 }

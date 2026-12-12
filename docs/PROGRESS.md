@@ -67,6 +67,7 @@
 | M11.3 — Intelligent model routing and context optimization | Adaptive routing, compact evidence context and redacted decision metrics |
 | M11.4 — Outcome-driven intelligence and agent evaluation | Career-scoped comparisons, approved strategies and reproducible evaluation fixtures |
 | M11.5.1 — Visual identity, mascot and design system | Approved identity applied across the shared shell |
+| M11.5.2 — Homepage and conversational experience | Focused homepage, composer and conversation history |
 
 ## M0.5 verified results
 
@@ -553,3 +554,10 @@ This file records milestone status only; it does not define requirements for pen
 - The robot mascot and matching launcher assets use a rounded ivory head, dark face, terracotta eyes, ear pads and an angled antenna. Idle and starting states blink, a successful connection winks, and the disconnected state has a static expression. Motion, mascot visibility and startup can each be disabled independently of branding and workflow behavior.
 - Startup follows session readiness and uses a three-second dismissal limit. The dashboard’s existing session and connection states handle continued loading or errors. The roadmap now prioritizes dedicated workspaces and progressive disclosure.
 - Headless Chrome verified dark default, light and system switching, theme persistence, desktop and mobile rendering, all mascot states, reduced motion, immediate startup dismissal on readiness and the timeout under a delayed session. Sampled text and accent color pairs ranged from 5.52:1 to 14.71:1. Both frontend builds, TypeScript, 12 Worker and PWA checks, npm audit and `pip check` passed. The headless backend suite passed 289 tests with real LaTeX. All three opt-in Ollama tests passed separately.
+
+## M11.5.2 homepage and conversational experience
+
+- Verified `a1ddfc0`. Conversation now opens with a local-time greeting, an animated mascot, a composer, up to three contextual prompts and a compact briefing from stored records. The briefing is read-only and leaves the opening visit cursor intact. It uses confirmed profile names when available.
+- Conversation history, advanced scope selection, execution updates and exact-scope approvals expand on demand. Workspace links retain access to detailed results. The attachment control uses the existing local document upload and evidence review flow. It requires a separate upload action and keeps attachments out of conversation messages and model prompts.
+- Headless Chrome verified both themes at desktop and mobile widths, the startup wink, dismissal on readiness and the three-second cap, local evidence upload, advanced controls, encrypted conversation history reopening, and explicit approval followed by resumption of a real local multi-step workflow. The new briefing test covers authorization, no-store responses, local-day counts, Chromium's legacy timezone alias and an unchanged visit cursor. Local cross-origin access was rejected. Existing tests were retained.
+- The full backend regression passed 293 tests with real LaTeX and Ollama enabled. The focused briefing suite passed all four tests after the timezone alias fix. All 12 Worker and PWA checks, frontend TypeScript, the production build, npm audit and `pip check` passed.

@@ -18,7 +18,7 @@ import { ApprovalCenter, SettingsDirectory } from "./setup-workspace";
 
 const workspaces = [
   { id: "conversation", label: "Conversation", links: [["conversation", "Conversation"]],
-    content: <ConversationPanel /> },
+    content: null },
   { id: "overview", label: "Overview", links: [["briefings", "Briefings and notifications"]],
     content: <BriefingSection /> },
   { id: "opportunities", label: "Opportunities", links: [["job-discovery", "Job discovery"], ["ranked-matches", "Ranked matches"]],
@@ -41,13 +41,6 @@ const workspaces = [
     content: <><ProfileSection /><DocumentsSection /><KnowledgeSection /></> },
   { id: "settings", label: "Settings", links: [["settings-directory", "Settings"], ["onboarding", "Guided onboarding"], ["ai-settings", "AI provider settings"]],
     content: <><OnboardingSection /><AISettingsSection /></> },
-] as const;
-
-const overviewActions = [
-  ["ranked-matches", "Review job matches", "Filter listings and add suitable roles to your shortlist."],
-  ["resume-tailoring", "Prepare a resume", "Tailor documents for a shortlisted job and review the exact version."],
-  ["applications", "Review applications", "Open your records, unresolved questions, and submission status."],
-  ["approval-center", "Review approvals", "Inspect the exact scope of pending actions."],
 ] as const;
 
 const workspaceIcons: Record<string, string> = {
@@ -187,7 +180,7 @@ export default function Dashboard() {
 function WorkspacePanel({ workspace, active, fragment }: { workspace: Workspace; active: boolean; fragment: string }) {
   return (
     <section id={workspace.id} hidden={!active} className="dashboard-workspace" aria-labelledby={`${workspace.id}-heading`}>
-      <h2 id={`${workspace.id}-heading`} className={workspace.id === "reviews" || workspace.id === "settings" ? "sr-only" : "workspace-title"}>
+      <h2 id={`${workspace.id}-heading`} className={["conversation", "overview", "reviews", "settings"].includes(workspace.id) ? "sr-only" : "workspace-title"}>
         {workspace.label}
       </h2>
       {workspace.links.length > 1 && (
@@ -198,16 +191,7 @@ function WorkspacePanel({ workspace, active, fragment }: { workspace: Workspace;
           ))}
         </nav>
       )}
-      {workspace.id === "overview" && (
-        <ul className="dashboard-actions" aria-label="Common tasks">
-          {overviewActions.map(([target, label, description]) => (
-            <li key={target}><a href={`#${target}`}>
-              <span>{label}</span>
-              <p>{description}</p>
-            </a></li>
-          ))}
-        </ul>
-      )}
+      {workspace.id === "conversation" && <ConversationPanel activeWorkspace={active} />}
       {workspace.id === "settings" && active && <SettingsDirectory />}
       {workspace.id === "reviews" && active && <ApprovalCenter />}
       {workspace.content}

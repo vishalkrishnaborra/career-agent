@@ -95,13 +95,15 @@ The browser receives a Secure, HttpOnly, host-only cookie with SameSite Strict. 
 
 ### Dashboard workspaces
 
-Start in **Conversation**, or open **Overview** for briefings and links to common tasks. Use the workspace navigation for opportunities, resumes, applications, workflows and insights, approvals, profile and evidence, and settings. Each workspace keeps its open view while you switch sections. Direct links and browser Back and Forward select the linked workspace. Jobs can hand a selection to document or application preparation for review. Follow the existing action and approval controls to proceed.
+Start in **Conversation** to see your local-time greeting, today's recorded activity and links to pending actions. Open **Overview** for full briefings and notifications. Use the workspace navigation for opportunities, resumes, applications, workflows and insights, approvals, profile and evidence, and settings. Each workspace keeps its open view while you switch sections. Direct links and browser Back and Forward select the linked workspace. Jobs can hand a selection to document or application preparation for review.
 
 ### Conversation
 
-Ask FRIDAY to find jobs, evaluate a selected listing or the previous results, prepare resumes for shortlisted jobs, prepare an existing application, or review your career strategy. Discovery searches the saved catalogue unless you select configured sources to refresh. Use the scope controls to choose a career profile or an existing application. **Discuss job** carries a listing from Opportunities into Conversation.
+Ask FRIDAY to find jobs, evaluate a selected listing or the previous results, prepare resumes for shortlisted jobs, prepare an existing application, or review your career strategy. Open **Advanced** to choose a career profile, an existing application, or configured sources to refresh. Discovery uses the saved catalogue by default. **Discuss job** carries a listing from Opportunities into Conversation.
 
-Conversation history is stored encrypted locally. Follow-up commands can reuse the thread’s selected job, career profile, application, and previous search. Career reviews use the same scoped memory as the Career Intelligence Agent. Supported commands run locally without a model provider. When a command is unclear, the interface asks for the missing selection or offers supported examples.
+Use **Attach evidence** and **Save attachment** to upload a supported file to the local evidence library. Open **Documents** to review extracted evidence. Sending the conversation message only sends the typed command to FRIDAY's supervisor.
+
+Open **Conversations** to start a new thread or reopen encrypted local history. Follow-up commands can reuse the thread’s selected job, career profile, application, and previous search. Career reviews use the same scoped memory as the Career Intelligence Agent. Supported commands run locally without a model provider. When a command is unclear, the interface asks for the missing selection or offers supported examples.
 
 The conversation shows live workflow stages, activity, results, and the exact approval preview. Approval and execution are separate actions. To manage a run, ask for its status, pause, resume, or cancellation, then use the controls for the attached workflow. If a launch fails, retrying the same message retains its original scope and workflow identity. Job results, PDF previews, application questions, and further manual work link to the existing authenticated workspaces. Document and submission approvals stay in those workspaces.
 

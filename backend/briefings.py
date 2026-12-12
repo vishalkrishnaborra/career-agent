@@ -59,14 +59,18 @@ class Change(Preferences):
     revision: int = Field(strict=True, ge=0)
 
 
-class Visit(TemplateModel):
-    id: UUID
+class BriefingZone(TemplateModel):
     timezone: str = Field(max_length=80)
 
     @field_validator("timezone")
     @classmethod
     def valid_zone(cls, value):
-        return Settings.valid_zone(value)
+        # Chromium still reports this alias, which slim tzdata builds may omit.
+        return Settings.valid_zone("Asia/Kolkata" if value == "Asia/Calcutta" else value)
+
+
+class Visit(BriefingZone):
+    id: UUID
 
 
 class Update(TemplateModel):
@@ -133,12 +137,33 @@ class Briefings:
                 db.execute("""DELETE FROM notification_visits WHERE rowid NOT IN
                               (SELECT rowid FROM notification_visits ORDER BY visited DESC,rowid DESC LIMIT 50)""")
         page = self._job_matches(since if since is not None else at - 86400, at, prefs, at)
-        local = datetime.fromtimestamp(self.scheduler.now(), ZoneInfo(prefs.timezone or command.timezone))
+        local, greeting = self._greeting(prefs.timezone or command.timezone)
+        return {"greeting": greeting, "now": local.isoformat(),
+                "since": iso(since), "through": iso(at), "total": page.total, "jobs": page.items[:5]}
+
+    def _greeting(self, timezone, at=None):
+        local = datetime.fromtimestamp(self.scheduler.now() if at is None else at, ZoneInfo(timezone))
         period = "morning" if local.hour < 12 else "afternoon" if local.hour < 18 else "evening"
         names = self.apps.profiles.confirmed_application_values(("personal.preferred_name", "personal.full_name"), authorized=True)
         name = names.get("personal.preferred_name") or names.get("personal.full_name")
-        return {"greeting": f"Good {period}" + (f", {name}" if name else ""), "now": local.isoformat(),
-                "since": iso(since), "through": iso(at), "total": page.total, "jobs": page.items[:5]}
+        return local, f"Good {period}" + (f", {name}" if name else "")
+
+    def home(self, command):
+        self._guard()
+        at = self.scheduler.now()
+        with self.scheduler._db() as db:
+            _, prefs = self._preferences(db)
+            upcoming = dict(db.execute("""SELECT a.kind, count(*) FROM alerts a JOIN current_alerts c ON a.id=c.id
+                WHERE a.due>=? AND a.due<=? AND a.seen=0 GROUP BY a.kind""", (at, at + 3 * 86400)))
+        with self.apps._db() as db:
+            interventions = len(self._interventions(db))
+        local, greeting = self._greeting(prefs.timezone or command.timezone, at)
+        start = datetime.combine(local.date(), time.min, local.tzinfo).timestamp()
+        summary = self._reports(start, at, at, upcoming, interventions)
+        return {"greeting": greeting, **{key: summary[key] for key in (
+            "discovered", "applications_created", "recorded_submissions", "workflow_approvals", "document_reviews",
+            "batch_reviews", "outreach_drafts", "upcoming_actions", "interventions",
+        )}}
 
     @staticmethod
     def _interventions(db):
@@ -347,6 +372,14 @@ def briefing_router(service, authorize):
     @router.post("/open")
     def opening(command: Visit):
         return service.opening(command)
+
+    @router.get("/home")
+    def homepage(timezone: str = "UTC"):
+        try:
+            command = BriefingZone(timezone=timezone)
+        except ValueError:
+            raise TemplateError(422, "Choose a valid time zone.") from None
+        return service.home(command)
 
     @router.post("/refresh")
     async def refresh():

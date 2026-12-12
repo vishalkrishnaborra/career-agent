@@ -119,6 +119,12 @@ function statusLabel(status: DocumentStatus): string {
   }
 }
 
+export const documentAccept = ".pdf,.docx,.txt,.md,.markdown,.tex,.latex";
+export const documentCategories = {
+  resume: "Resume", certificate: "Certificate", transcript: "Transcript",
+  project_report: "Project report", experience_letter: "Experience letter", other: "Other",
+} as const;
+
 export async function uploadEvidence(file: File, category: string) {
   const response = await apiFetch("/api/documents", {
     method: "POST",
@@ -366,7 +372,7 @@ export default function DocumentsSection() {
           <input
             key={fileInputKey}
             className="profile-input mt-2 w-full rounded-lg border p-3"
-            accept=".pdf,.docx,.txt,.md,.markdown,.tex,.latex"
+            accept={documentAccept}
             type="file"
             onChange={(event) => setSelectedFile(event.target.files?.[0] ?? null)}
           />
@@ -378,12 +384,7 @@ export default function DocumentsSection() {
             value={category}
             onChange={(event) => setCategory(event.target.value as DocumentCategory)}
           >
-            <option value="resume">Resume</option>
-            <option value="certificate">Certificate</option>
-            <option value="transcript">Transcript</option>
-            <option value="project_report">Project report</option>
-            <option value="experience_letter">Experience letter</option>
-            <option value="other">Other</option>
+            {Object.entries(documentCategories).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </label>
         <div className="flex items-end">

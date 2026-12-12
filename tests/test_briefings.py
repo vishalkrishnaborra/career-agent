@@ -75,6 +75,27 @@ def test_opening_briefing_persists_cursor_and_uses_confirmed_local_name(tmp_path
     asyncio.run(exercise())
 
 
+def test_home_briefing_is_protected_and_does_not_advance_visit(tmp_path):
+    async def exercise():
+        app = seed(tmp_path)
+        await discover(app)
+        app.state.scheduler.now = lambda: ts("2027-03-14T23:00:00+00:00")
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://local") as client:
+            assert (await client.get(BASE + "/home")).status_code == 401
+            client.headers["Authorization"] = "Bearer " + TOKEN
+            reply = await client.get(BASE + "/home", params={"timezone": "America/New_York"})
+            assert reply.headers["cache-control"] == "no-store"
+            assert reply.json()["discovered"] == 1
+            assert reply.json()["greeting"] == "Good evening"
+            tomorrow = await client.get(BASE + "/home", params={"timezone": "Asia/Kolkata"})
+            assert tomorrow.json()["discovered"] == 0
+            alias = await client.get(BASE + "/home", params={"timezone": "Asia/Calcutta"})
+            assert alias.json() == tomorrow.json()
+            opening = await client.post(BASE + "/open", json={"id": str(uuid4()), "timezone": "Asia/Kolkata"})
+            assert opening.json()["since"] is None
+    asyncio.run(exercise())
+
+
 def test_notifications_reports_dedup_and_persistence(tmp_path):
     async def exercise():
         app = seed(tmp_path)

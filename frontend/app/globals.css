@@ -272,35 +272,8 @@ footer {
   border-bottom: 1px solid var(--border);
 }
 
-.dashboard-actions {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
-  gap: 0.75rem;
-  margin-top: 1rem;
-}
-
-.dashboard-actions li a {
-  display: block;
-  height: 100%;
-  padding: 1rem;
-  border: 1px solid var(--border);
-  border-radius: 0.75rem;
-  background: var(--surface);
-}
-
-.dashboard-actions span {
-  font-weight: 600;
-}
-
-.dashboard-actions p {
-  margin-top: 0.3rem;
-  color: var(--muted);
-  font-size: 0.875rem;
-}
-
 .dashboard-nav a:hover,
-.dashboard-section-nav a:hover,
-.dashboard-actions a:hover {
+.dashboard-section-nav a:hover {
   border-color: var(--accent);
   color: var(--accent);
 }
@@ -437,6 +410,9 @@ footer {
 .dashboard-shell:focus-within .startup { visibility: hidden; }
 .startup-content { display: grid; place-items: center; gap: .85rem; width: min(100%, 15rem); }
 .startup .mascot { font-size: 7rem; }
+[data-motion="on"] .startup .mascot[data-mascot-state="working"] .mascot-eye:last-child {
+  animation: mascot-wink .55s ease-in-out 1;
+}
 .startup-wordmark { font-size: 1.75rem; letter-spacing: .18em; font-weight: 650; }
 .startup-label { font-size: .82rem; color: var(--muted); }
 .startup-track { width: min(70%, 9rem); height: 3px; overflow: hidden; background: var(--border); }
@@ -551,19 +527,53 @@ body {
 :where(.retry-button, .profile-link, .profile-save) { min-block-size: 2.5rem; }
 .profile-save:disabled, .retry-button:disabled { opacity: 0.58; cursor: default; }
 
-.conversation-workspace { max-inline-size: 61rem; }
-.conversation-toolbar select { min-inline-size: min(16rem, 100%); }
-.conversation-empty { padding: clamp(1.15rem, 3vw, 2rem); border: 1px solid var(--border); border-radius: 0.85rem; }
-.conversation-empty > .mascot { margin-bottom: 0.65rem; }
-.conversation-empty > p { color: var(--muted); margin-bottom: 0.75rem; }
+.conversation-workspace { max-inline-size: 49rem; margin: 0 auto; display: grid; align-content: start; gap: 1.25rem; }
+.conversation-toolbar { justify-self: end; max-inline-size: 100%; font-size: .875rem; color: var(--muted); }
+.conversation-toolbar select { max-inline-size: 100%; }
+.conversation-empty { display: grid; justify-items: center; text-align: center; gap: .55rem; padding-top: clamp(1rem, 6vh, 4rem); }
+.conversation-empty > .mascot { font-size: clamp(4rem, 8vw, 5.5rem); }
+.conversation-empty h2 { font-size: clamp(1.85rem, 4vw, 3rem); font-weight: 600; line-height: 1.15; letter-spacing: -.04em; }
+.conversation-workspace ol:empty { display: none; }
+.conversation-turn { padding-block: .5rem 1rem; overflow-wrap: anywhere; }
 .conversation-turn > p:first-child {
-  border-inline-start: 2px solid var(--accent);
-  border-radius: 0.3rem;
-  background: var(--accent-soft);
-  padding: 0.65rem 0.85rem;
+  width: fit-content; max-inline-size: min(90%, 40rem); margin-inline-start: auto;
+  border-radius: 1rem 1rem .25rem 1rem; background: var(--accent-soft); padding: .65rem .9rem;
 }
-.conversation-composer { box-shadow: 0 0.5rem 1.5rem #0001; }
-.conversation-composer textarea { margin-top: 0.35rem; }
+.conversation-run { border-inline-start: 1px solid var(--border); padding-inline-start: .9rem; }
+.conversation-run summary, .conversation-tool, .conversation-advanced > summary { color: var(--muted); }
+.conversation-approval > summary { color: var(--warning); }
+.conversation-result { padding-block: .55rem; border-bottom: 1px solid var(--border); }
+.conversation-composer { border: 1px solid var(--control-border); border-radius: 1rem; padding: .65rem; background: var(--surface); }
+.conversation-composer:focus-within { border-color: var(--accent); }
+.conversation-composer textarea {
+  display: block; width: 100%; resize: vertical; min-block-size: 4.5rem; border: 0;
+  background: transparent; padding: .6rem .65rem; font-size: 1rem;
+}
+.conversation-composer textarea:focus-visible { outline-offset: -2px; }
+.conversation-composer textarea::placeholder { color: var(--muted); }
+.conversation-composer-tools { display: flex; align-items: flex-start; flex-wrap: wrap; gap: .35rem .6rem; }
+.conversation-composer-tools .profile-save { margin-inline-start: auto; }
+.conversation-tool, .conversation-advanced > summary { padding: .5rem .55rem; min-block-size: 2.5rem; font-size: .875rem; }
+.conversation-tool:hover:not(:disabled), .conversation-advanced > summary:hover { color: var(--accent); }
+.conversation-advanced[open] { flex: 1 1 100%; order: 1; border-top: 1px solid var(--border); padding-block: .25rem; }
+.conversation-attachment { display: flex; flex-wrap: wrap; align-items: end; gap: .7rem; padding: .7rem .55rem; border-top: 1px solid var(--border); }
+.conversation-attachment p { flex-basis: 100%; overflow-wrap: anywhere; }
+.conversation-suggestions { display: flex; flex-wrap: wrap; justify-content: center; gap: .45rem; }
+.conversation-suggestions button {
+  border: 1px solid var(--border); border-radius: 2rem; color: var(--muted);
+  min-block-size: 2.5rem; padding: .4rem .75rem; font-size: .8rem;
+}
+.conversation-suggestions button:hover { color: var(--accent); border-color: var(--accent); }
+.conversation-brief { border-top: 1px solid var(--border); padding-top: 1rem; color: var(--muted); font-size: .875rem; }
+.conversation-brief h3 { color: var(--foreground); font-weight: 600; margin-bottom: .35rem; }
+.conversation-brief-actions { display: flex; flex-wrap: wrap; gap: .15rem 1rem; }
+.conversation-brief-actions a { color: var(--accent); text-underline-offset: .23em; padding-block: .5rem; }
+@media (max-width: 36rem) {
+  .conversation-workspace { gap: 1rem; }
+  .conversation-toolbar { justify-self: start; }
+  .conversation-composer-tools .profile-save { padding-inline: .65rem; }
+  .conversation-suggestions { justify-content: flex-start; }
+}
 .job-feed { display: grid; gap: 0.6rem; }
 .job-feed > li {
   align-items: start;
@@ -624,7 +634,6 @@ body {
   inset: 100% 0 auto auto;
   white-space: nowrap;
 }
-.conversation-composer label > textarea { display: block; }
 
 @media (max-width: 51.99rem) {
   .dashboard-nav { display: none; }
