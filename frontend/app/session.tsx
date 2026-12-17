@@ -3,7 +3,7 @@
 import { FormEvent, ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 
-type SessionState = "checking" | "active" | "local" | "signed_out" | "unavailable";
+type SessionState = "checking" | "active" | "local" | "public" | "signed_out" | "unavailable";
 const csrfHeader = "X-Friday-CSRF";
 const channelName = "friday-dashboard-session";
 
@@ -60,6 +60,7 @@ async function recover(signal?: AbortSignal) {
     const result = response.ok ? await response.json() : null;
     if (signal?.aborted || started !== revision) return;
     if (result?.mode === "local") session("local");
+    else if (cloud && result?.mode === "public") session("public");
     else if (result) session("active", sessionToken(result));
     else if (response.status === 401) session("signed_out");
     else if (state !== "active" && state !== "local") session("unavailable");
@@ -170,7 +171,7 @@ export default function SessionGate({ children, sessionTarget }: { children: Rea
     }
   }
 
-  if (status === "local") return <>{children}</>;
+  if (status === "local" || status === "public") return <>{children}</>;
 
   const controls = <section id="dashboard-session" aria-label="Dashboard session" data-state={status} className="info-panel mt-5 space-y-3 rounded-2xl border p-6">
       {status === "checking" && <p role="status">Checking your dashboard session…</p>}

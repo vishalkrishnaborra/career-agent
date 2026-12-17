@@ -102,14 +102,15 @@ Testing and security are part of every milestone, not deferred to the end.
 | M12 | Benchmarks, documentation, and final demonstration |
 | M12.1 | Personal deployment readiness, security review, and recovery rehearsal |
 | M12.2 | Free-tier Cloudflare deployment and outbound worker connectivity |
-| M12.3 | Personal production onboarding, secure hosted sign-in, and live verification |
+| M12.3 | Personal production onboarding, public development access, and live verification |
 
 ### M12.3 personal production onboarding
 
 - Choose the shortest clean Workers Free hostname available, preferring `friday.ai.workers.dev`. Keep the existing D1 database, scheduled discovery and queued work through the cutover.
-- Use Google sign-in restricted to the authorized owner, with persistent, revocable sessions. Keep recovery credentials out of the routine interface.
+- During development, open the hosted dashboard directly in public read-only mode. Limit anonymous requests to published job listings and public workspace metadata.
+- Preserve configurable owner sign-in and revocable sessions for later activation. Keep worker access and protected operations separate, and keep recovery credentials out of the interface in public mode.
 - Derive OAuth callbacks and PWA paths from the deployed origin. Update the existing Debian worker endpoint without exposing the loopback-only Python backend.
-- Verify hosted sign-in, session recovery, PWA installation readiness and the worker's synchronization on the final origin. Keep deployment on free services without buying a domain.
+- Verify direct hosted access from a fresh browser, rejection of anonymous privileged requests, PWA installation readiness and worker synchronization. Keep deployment on free services without buying a domain.
 
 The roadmap gives direction only; milestone-specific instructions and architect approval define implementation scope.
 

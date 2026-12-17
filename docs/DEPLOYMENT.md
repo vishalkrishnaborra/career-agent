@@ -2,6 +2,12 @@
 
 ## Deployment and onboarding checklist
 
+### Hosted public development mode
+
+Set `CLOUD_SIGN_IN = "public"` in the ignored owner Wrangler configuration and redeploy the cloud export. The hosted dashboard opens directly and shows the public listings, keyword ranking and appearance settings. Its anonymous read endpoint returns listing titles, locations, public URLs and keyword scores. Background refresh in this view happens on demand to conserve the Free quota.
+
+Protected cloud APIs and actions are unavailable in this mode, including queue management, worker revocation, recruitment status and owner sign-in. Worker endpoints still require their existing credentials. The mode does not alter D1, the scheduler, or the local Python backend. To restore owner mode, remove the setting for the existing access-key flow or select `google` after configuring the Google OAuth client as described below.
+
 ### Hosted Google sign-in and hostname changes
 
 Use a dedicated Google Web application OAuth client. Register the exact HTTPS Worker origin plus `/api/session/google/callback` as its redirect URI. If Google keeps the client in Testing, add the owner as a test user. Request only `openid email`. Keep the sign-in client separate from Gmail and Calendar integrations. [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect)

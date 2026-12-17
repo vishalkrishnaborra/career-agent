@@ -42,6 +42,35 @@ function send(env, path, options = {}) {
   return worker.fetch(new Request(origin + path, options), env);
 }
 
+test("public development mode exposes only public job fields and keeps worker authentication", async () => {
+  const { db, env } = setup();
+  const owner = await send(env, "/api/session", { method: "POST", headers: { Origin: origin },
+    body: JSON.stringify({ code: env.CLOUD_OWNER_TOKEN }) });
+  const oldCookie = owner.headers.get("Set-Cookie").split(";")[0];
+  const { csrf } = await owner.json();
+  env.CLOUD_SIGN_IN = "public";
+  db.prepare("INSERT INTO jobs(board, source_id, title, location, first_seen, last_seen) VALUES(?,?,?,?,?,?)")
+    .run("example", "42", "Synthetic Analyst", "Remote", Date.now(), Date.now());
+  const ready = await send(env, "/api/session");
+  assert.deepEqual(await ready.json(), { mode: "public" });
+  assert.equal(ready.headers.has("Set-Cookie"), false);
+  const feed = await send(env, "/api/public/listings?q=analyst");
+  assert.deepEqual(await feed.json(), { jobs: [{ title: "Synthetic Analyst", location: "Remote",
+    url: "https://job-boards.greenhouse.io/example/jobs/42", score: 1 }] });
+  for (const path of ["/api/cloud", "/api/profile", "/api/session/google", "/api/session/google/callback"]) {
+    assert.equal((await send(env, path, { headers: { Cookie: oldCookie } })).status, 403);
+  }
+  for (const path of ["/api/cloud/queue", "/api/cloud/cancel", "/api/cloud/revoke-worker", "/api/session"]) {
+    const r = await send(env, path, { method: "POST", headers: { Origin: origin, Cookie: oldCookie, "X-Friday-CSRF": csrf },
+      body: JSON.stringify({ code: env.CLOUD_OWNER_TOKEN }) });
+    assert.equal(r.status, 403);
+  }
+  assert.equal((await send(env, "/worker/v1/heartbeat", { method: "POST" })).status, 401);
+  delete env.CLOUD_SIGN_IN;
+  assert.equal((await send(env, "/api/public/listings")).status, 401);
+  assert.equal((await send(env, "/api/cloud", { headers: { Cookie: oldCookie } })).status, 200);
+});
+
 test("Google sign-in binds the callback to the browser and persists only an authorized owner session", async (t) => {
   const { env } = setup();
   Object.assign(env, { CLOUD_SIGN_IN: "google", CLOUD_GOOGLE_CLIENT_ID: "test.apps.googleusercontent.com",

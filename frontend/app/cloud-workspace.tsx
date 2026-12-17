@@ -3,10 +3,10 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import Mascot from "./mascot";
 import WorkspaceShell, { useWorkspaceFragment, WorkspaceNotice } from "./workspace-shell";
-import { apiFetch } from "./session";
+import { apiFetch, useDashboardSession } from "./session";
 
 type Snapshot = {
-  jobs: { seq: number; title: string; location: string; url: string; score: number }[];
+  jobs: { seq?: number; title: string; location: string; url: string; score: number }[];
   status: { name: string; status: string; count: number | null; checked: number | null; due: number }[];
   tasks: { id: string; title: string; state: string; capability: string; reason: string | null }[];
   worker_seen: number | null;
@@ -60,6 +60,12 @@ const groups = [
   ] },
 ];
 
+const publicGroups = [
+  groups[0],
+  { label: "Career", workspaces: [{ label: "Opportunities", pages: [pages.explore] }] },
+  { label: "System", workspaces: [{ label: "Settings", pages: [pages.appearance] }] },
+];
+
 const capabilityLabels = {
   import: "Listing import", documents: "Document preparation", browser: "Browser review", inference: "Local inference review",
 };
@@ -68,7 +74,10 @@ export default function CloudWorkspace({ online, appearance, diagnostics, sessio
   online: boolean; appearance: ReactNode; diagnostics: ReactNode; session: ReactNode;
 }) {
   const fragment = useWorkspaceFragment();
-  const current = Object.values(pages).find((page) => page.id === fragment) ?? pages.home;
+  const publicView = useDashboardSession() === "public";
+  const navigation = publicView ? publicGroups : groups;
+  const current = navigation.flatMap((group) => group.workspaces.flatMap((workspace) => workspace.pages))
+    .find((page) => page.id === fragment) ?? pages.home;
   const home = current === pages.home;
   const readsCloud = current !== pages.appearance && current !== pages.security;
   const content = useRef<HTMLDivElement>(null);
@@ -97,12 +106,16 @@ export default function CloudWorkspace({ online, appearance, diagnostics, sessio
       if (!document.hidden) {
         setRefreshing(true);
         try {
-          const response = await apiFetch("/api/cloud?" + new URLSearchParams({ q: term }), { signal: controller.signal });
+          const path = publicView ? "/api/public/listings" : "/api/cloud";
+          const response = await apiFetch(path + "?" + new URLSearchParams({ q: term }), { signal: controller.signal });
           if (!response.ok) throw new Error(response.status === 429 || response.status === 503
             ? "Cloud work is temporarily unavailable. Retry later or continue in local FRIDAY."
             : "The cloud workspace could not be loaded.");
           const result: Snapshot = await response.json();
-          if (!controller.signal.aborted) { setSnapshot(result); setLoadError(""); }
+          if (!controller.signal.aborted) {
+            setSnapshot(publicView ? { jobs: result.jobs, status: [], tasks: [], worker_seen: null, sync: null } : result);
+            setLoadError("");
+          }
         } catch (reason) {
           if (!controller.signal.aborted) setLoadError(reason instanceof Error && !(reason instanceof TypeError)
             ? reason.message : "Could not reach the cloud workspace.");
@@ -110,11 +123,11 @@ export default function CloudWorkspace({ online, appearance, diagnostics, sessio
           if (!controller.signal.aborted) setRefreshing(false);
         }
       }
-      if (!controller.signal.aborted) timer = setTimeout(refresh, 60_000);
+      if (!controller.signal.aborted && !publicView) timer = setTimeout(refresh, 60_000);
     }
     void refresh();
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [revision, term, online, readsCloud]);
+  }, [revision, term, online, readsCloud, publicView]);
 
   async function act(action: () => Promise<void>) {
     setBusy(true); setActionError(""); setNotice("");
@@ -151,21 +164,21 @@ export default function CloudWorkspace({ online, appearance, diagnostics, sessio
     </div>
   </form>;
 
-  return <WorkspaceShell groups={groups} current={current.id} context={home ? undefined : "Cloud workspace"} title={current.label}
+  return <WorkspaceShell groups={navigation} current={current.id} context={home ? undefined : "Cloud workspace"} title={current.label}
     hideTitle={home} contentRef={content}>
     {home ? <div className="conversation-workspace cloud-home" data-welcome="true">
       <div className="conversation-empty">
         <Mascot state={waiting ? "working" : !online || loadError ? "offline" : "idle"} />
         <h2>Cloud workspace</h2>
-        <p className="supporting-text">Explore public listings and queue work for your local worker.</p>
+        <p className="supporting-text">{publicView ? "Explore public job listings." : "Explore public listings and queue work for your local worker."}</p>
       </div>
       {searchForm}
       <section className="conversation-brief" aria-label="Cloud and local status">
-        {workerSummary}
-        <div className="conversation-brief-actions">
+        {publicView ? <p role="status">{connection}</p> : workerSummary}
+        {!publicView && <div className="conversation-brief-actions">
           <a href="#cloud-notifications">Background notifications</a>
           <a href="#cloud-tasks">Local queue</a>
-        </div>
+        </div>}
       </section>
     </div> : null}
 
@@ -179,20 +192,20 @@ export default function CloudWorkspace({ online, appearance, diagnostics, sessio
         <p className="supporting-text">Scheduled public discovery and preliminary title ranking run in the cloud.</p>
         {searchForm}
         {snapshot?.jobs.length === 0 && <p className="supporting-text">No public listings from the latest discovery runs.</p>}
-        {!!snapshot?.jobs.length && <label className="cloud-handoff">Local handoff
+        {!publicView && !!snapshot?.jobs.length && <label className="cloud-handoff">Local handoff
           <select className="profile-input rounded-lg border p-2" value={capability} onChange={(event) => setCapability(event.target.value)}>
             {Object.entries(capabilityLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
         </label>}
-        <ul className="job-feed">{snapshot?.jobs.map((job) => <li className="space-y-2" key={job.seq}>
+        <ul className="job-feed">{snapshot?.jobs.map((job) => <li className="space-y-2" key={job.seq ?? job.url}>
           <a className="underline" href={job.url} target="_blank" rel="noreferrer">{job.title}</a>
           <p>{job.location}{term && ' · ' + job.score + ' title keyword matches'}</p>
-          <button type="button" className={button} disabled={disabled || Boolean(loadError)} onClick={() => void act(async () => {
+          {!publicView && <button type="button" className={button} disabled={disabled || Boolean(loadError)} onClick={() => void act(async () => {
             const response = await apiFetch("/api/cloud/queue", { method: "POST", headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ job_seq: job.seq, capability }) });
             if (!response.ok) throw new Error(response.status === 409 ? "The listing is unavailable or the queue is full." : "Could not queue local import. Retry later.");
             setNotice("Queued for the local worker.");
-          })}>Queue local handoff</button>
+          })}>Queue local handoff</button>}
         </li>)}</ul>
       </section>}
 

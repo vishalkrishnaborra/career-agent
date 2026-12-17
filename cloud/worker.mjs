@@ -86,20 +86,24 @@ async function list(env, cursor) {
   return { jobs, cursor: jobs.at(-1)?.seq ?? cursor };
 }
 
-async function dashboard(env, url) {
+async function publicListings(env, url) {
   const term = (url.searchParams.get("q") ?? "").trim().toLowerCase().slice(0, 64);
   const terms = term.split(/\s+/).filter(Boolean).slice(0, 6);
+  const { results: recent } = await env.DB.prepare(`SELECT seq,board,source_id,title,location FROM jobs
+    WHERE active=1 AND last_seen>? ORDER BY last_seen DESC,seq DESC LIMIT 100`).bind(Date.now() - 7 * 86_400_000).all();
+  return recent.map((job) => ({
+    ...job, url: listingUrl(job.board, job.source_id), score: terms.filter((word) => job.title.toLowerCase().includes(word)).length,
+  })).sort((a, b) => b.score - a.score).slice(0, 20);
+}
+
+async function dashboard(env, url) {
   const { results: status } = await env.DB.prepare("SELECT name,status,checked,count,due FROM schedule ORDER BY name").all();
   const { results: pending } = await env.DB.prepare(`SELECT CASE WHEN tasks.cancelled THEN 'cancelled' ELSE tasks.state END AS state,
     tasks.id, tasks.capability, tasks.worker_reason AS reason, jobs.title FROM tasks
     JOIN jobs ON jobs.seq=tasks.job_seq WHERE expires>? ORDER BY created DESC LIMIT 20`).bind(Date.now()).all();
-  const { results: recent } = await env.DB.prepare(`SELECT seq,board,source_id,title,location FROM jobs
-    WHERE active=1 AND last_seen>? ORDER BY last_seen DESC,seq DESC LIMIT 100`).bind(Date.now() - 7 * 86_400_000).all();
-  const jobs = recent.map((job) => ({
-    ...job, score: terms.filter((word) => job.title.toLowerCase().includes(word)).length,
-  })).sort((a, b) => b.score - a.score).slice(0, 20);
+  const jobs = await publicListings(env, url);
   const heartbeat = status.find((item) => item.name === "worker");
-  return json({ jobs: jobs.map((job) => ({ ...job, url: listingUrl(job.board, job.source_id) })),
+  return json({ jobs,
     status: status.filter((item) => !["worker", "sync"].includes(item.name)), tasks: pending,
     sync: status.find((item) => item.name === "sync") ?? null,
     worker_seen: heartbeat?.checked ?? null });
@@ -223,6 +227,14 @@ async function handle(request, env) {
     return json({ display_name: env.CLOUD_DISPLAY_NAME || "FRIDAY", description: "Cloud workspace" });
   }
   if (request.method === "GET" && url.pathname === "/api/health") return json({ status: "ok" });
+  if (env.CLOUD_SIGN_IN === "public") {
+    if (request.method === "GET" && url.pathname === "/api/session") return json({ mode: "public" });
+    if (request.method === "GET" && url.pathname === "/api/public/listings") {
+      const jobs = await publicListings(env, url);
+      return json({ jobs: jobs.map(({ title, location, url: href, score }) => ({ title, location, url: href, score })) });
+    }
+    return json({ error: "This operation is unavailable in the public workspace." }, 403);
+  }
   const google = env.CLOUD_SIGN_IN === "google";
   const keySignIn = !env.CLOUD_SIGN_IN || env.CLOUD_SIGN_IN === "key";
   const googleConfigured = google && googleReady(env);
