@@ -42,6 +42,47 @@ function send(env, path, options = {}) {
   return worker.fetch(new Request(origin + path, options), env);
 }
 
+test("Google sign-in binds the callback to the browser and persists only an authorized owner session", async (t) => {
+  const { env } = setup();
+  Object.assign(env, { CLOUD_SIGN_IN: "google", CLOUD_GOOGLE_CLIENT_ID: "test.apps.googleusercontent.com",
+    CLOUD_GOOGLE_CLIENT_SECRET: "synthetic", CLOUD_GOOGLE_OWNER_SUB: "123456789" });
+  let subject = "999999999";
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    calls++;
+    assert.equal(options.redirect, "error");
+    if (url === "https://oauth2.googleapis.com/token") {
+      assert.equal(options.body.get("redirect_uri"), origin + "/api/session/google/callback");
+      assert.match(options.body.get("code_verifier"), /^[a-f0-9]{64}$/);
+      return Response.json({ access_token: "synthetic-token" });
+    }
+    assert.equal(url, "https://openidconnect.googleapis.com/v1/userinfo");
+    return Response.json({ sub: subject, email_verified: true });
+  });
+  const start = await send(env, "/api/session/google");
+  const redirect = new URL(start.headers.get("Location"));
+  assert.equal(redirect.searchParams.get("code_challenge_method"), "S256");
+  const flow = start.headers.get("Set-Cookie").split(";")[0];
+  const callback = (state) => send(env, "/api/session/google/callback?code=synthetic&state=" + state, { headers: { Cookie: flow } });
+  assert.equal((await callback("mismatch")).headers.get("Location"), "/?sign-in=failed");
+  assert.equal(calls, 0);
+  assert.equal((await callback(redirect.searchParams.get("state"))).headers.get("Location"), "/?sign-in=failed");
+  subject = env.CLOUD_GOOGLE_OWNER_SUB;
+  const signedIn = await callback(redirect.searchParams.get("state"));
+  assert.equal(signedIn.headers.get("Location"), "/");
+  const cookie = signedIn.headers.getSetCookie().find((entry) => entry.startsWith("__Host-friday_cloud="));
+  assert.match(cookie, /Max-Age=2592000; Path=\/; Secure; HttpOnly; SameSite=Strict/);
+  assert.equal((await send(env, "/api/session", { headers: { Cookie: cookie.split(";")[0] } })).status, 200);
+  assert.equal((await send(env, "/api/session", { method: "POST", headers: { Origin: origin },
+    body: JSON.stringify({ code: env.CLOUD_OWNER_TOKEN }) })).status, 401);
+  env.CLOUD_GOOGLE_OWNER_SUB = "555555555";
+  assert.equal((await send(env, "/api/session", { headers: { Cookie: cookie.split(";")[0] } })).status, 401);
+  delete env.CLOUD_GOOGLE_CLIENT_SECRET;
+  assert.equal((await (await send(env, "/api/session/method")).json()).method, "unavailable");
+  assert.equal((await send(env, "/api/session", { method: "POST", headers: { Origin: origin },
+    body: JSON.stringify({ code: env.CLOUD_OWNER_TOKEN }) })).status, 401);
+});
+
 test("discovery rotates five boards and keeps listings when a paged snapshot overlaps", async (t) => {
   const { db, env } = setup();
   Object.assign(env, { CLOUD_SCHEDULER: "on", LEVER_BOARDS: "one,two,three,four,five,one,../invalid" });

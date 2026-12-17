@@ -81,6 +81,25 @@ export default function SessionGate({ children, sessionTarget }: { children: Rea
   const channel = useRef<BroadcastChannel | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [cloudMethod, setCloudMethod] = useState<"google" | "key" | "unavailable">();
+
+  useEffect(() => {
+    if (!cloud || status !== "signed_out") return;
+    const controller = new AbortController();
+    void request("/api/session/method", { signal: controller.signal }).then(async (response) => {
+      const result = response.ok ? await response.json() : {};
+      if (!controller.signal.aborted) {
+        setCloudMethod(result.method === "google" || result.method === "key" ? result.method : "unavailable");
+      }
+    }).catch(() => { if (!controller.signal.aborted) setCloudMethod("unavailable"); });
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("sign-in") === "failed") {
+      setNotice("Google sign-in did not complete. Use the authorized account and try again.");
+      url.searchParams.delete("sign-in");
+      window.history.replaceState(window.history.state, "", url);
+    }
+    return () => controller.abort();
+  }, [status]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -159,7 +178,13 @@ export default function SessionGate({ children, sessionTarget }: { children: Rea
         <p role="status">The session service is unavailable.</p>
         <button type="button" className={button} onClick={() => { session("checking"); void recover(); }}>Retry session</button>
       </>}
-      {status === "signed_out" && <form className="space-y-3" onSubmit={(event) => void signIn(event)}>
+      {status === "signed_out" && cloud && cloudMethod !== "key" && <div className="space-y-3">
+        <h2 className="text-xl font-medium">Sign in to FRIDAY</h2>
+        {cloudMethod === "google" && <a className={button} href="/api/session/google">Continue with Google</a>}
+        {cloudMethod === "unavailable" && <p role="status">Cloud sign-in is unavailable. Reload to try again.</p>}
+        {!cloudMethod && <p role="status">Checking available sign-in methods…</p>}
+      </div>}
+      {status === "signed_out" && (!cloud || cloudMethod === "key") && <form className="space-y-3" onSubmit={(event) => void signIn(event)}>
         <h2 className="text-xl font-medium">Sign in to FRIDAY</h2>
         <p>{cloud ? "Enter your cloud owner access key." : "Enter a one-time code from your local terminal or your configured local profile token."}</p>
         <label className="block">{cloud ? "Cloud owner access key" : "Local sign-in code"}

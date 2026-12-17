@@ -194,7 +194,7 @@ def sync_changes(client, store, origin, guard=lambda: True):
     return backlog
 
 
-def import_task(client, store, prepare=None, dispatch=None):
+def import_task(client, store, prepare=None, dispatch=None, *, source_origin=None):
     task = _read(client, "POST", "/worker/v1/claim")["task"]
     if task is None:
         return False
@@ -213,7 +213,7 @@ def import_task(client, store, prepare=None, dispatch=None):
     ):
         raise ValueError("Cloud lease expired.")
     with store._connection(write=True) as db:
-        job_id = _apply_listing(store, db, str(client.base_url).rstrip("/"),
+        job_id = _apply_listing(store, db, source_origin or str(client.base_url).rstrip("/"),
                                 {key: value for key, value in task["listing"].items() if key != "url"}, True)
     if capability == "documents" and prepare:
         prepare(task["id"], job_id)
@@ -250,7 +250,7 @@ def run_worker(client, store, interval, prepare=None, *, origin=None, dispatch=N
                 _read(client, "POST", "/worker/v1/heartbeat")
                 next_sync = 0
             else:
-                import_task(client, store, prepare, dispatch)
+                import_task(client, store, prepare, dispatch, source_origin=origin)
                 if delay > interval:
                     next_sync = 0
             delay = interval
@@ -272,9 +272,10 @@ def main():
     parser.add_argument("--interval", type=int, default=60, choices=range(30, 241), metavar="30..240")
     args = parser.parse_args()
     origin = os.environ.get("FRIDAY_CLOUD_ORIGIN", "")
+    source_origin = os.environ.get("FRIDAY_CLOUD_SOURCE_ORIGIN") or origin
     token = os.environ.get("FRIDAY_CLOUD_WORKER_TOKEN", "")
     enrollment = os.environ.get("FRIDAY_CLOUD_ENROLLMENT_TOKEN", "")
-    if not _ORIGIN.fullmatch(origin) or not _SECRET.fullmatch(token):
+    if not _ORIGIN.fullmatch(origin) or not _ORIGIN.fullmatch(source_origin) or not _SECRET.fullmatch(token):
         parser.error("Set the reviewed workers.dev origin and worker credential in the local environment.")
     if args.command == "register":
         if not _SECRET.fullmatch(enrollment):
@@ -295,9 +296,9 @@ def main():
         with httpx.Client(base_url=origin, headers={"Authorization": f"Bearer {token}"},
                           timeout=10, follow_redirects=False, trust_env=False) as client:
             if args.command == "catalogue":
-                print(f"Imported {sync_catalogue(client, store, origin)} public listings.")
+                print(f"Imported {sync_catalogue(client, store, source_origin)} public listings.")
             elif args.command == "task":
-                print("Local review listing imported." if import_task(client, store) else "No queued local review.")
+                print("Local review listing imported." if import_task(client, store, source_origin=source_origin) else "No queued local review.")
             else:
                 local_token = os.environ.get("FRIDAY_PROFILE_TOKEN", "")
                 with httpx.Client(base_url="http://127.0.0.1:8000", timeout=10, trust_env=False,
@@ -322,7 +323,7 @@ def main():
                             raise ValueError("Invalid local execution status.")
                         return outcome
 
-                    run_worker(client, store, args.interval, prepare if local_token else None, origin=origin,
+                    run_worker(client, store, args.interval, prepare if local_token else None, origin=source_origin,
                                dispatch=dispatch if local_token else None)
     except KeyboardInterrupt:
         return

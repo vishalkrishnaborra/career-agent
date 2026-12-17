@@ -1,7 +1,9 @@
 import { listingUrl, runSchedule } from "./scheduler.mjs";
+import { callbackPath, clearGoogle, googleReady, startGoogle, verifyGoogle } from "./google-sign-in.mjs";
 
 const encoder = new TextEncoder();
 const sessionCookie = "__Host-friday_cloud";
+const googleSessionAge = 30 * 86400;
 const secretPattern = /^[A-Za-z0-9_-]{43,96}$/;
 const headers = {
   "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
@@ -34,7 +36,10 @@ async function equal(candidate, expected) {
 async function signed(env, value) {
   const key = await crypto.subtle.importKey("raw", encoder.encode(env.CLOUD_SESSION_KEY),
     { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
-  return [key, encoder.encode(env.CLOUD_ORIGIN + "\n" + env.CLOUD_OWNER_TOKEN + "\n" + value)];
+  const identity = env.CLOUD_SIGN_IN === "google"
+    ? "google:" + JSON.stringify([env.CLOUD_GOOGLE_CLIENT_ID, env.CLOUD_GOOGLE_OWNER_SUB || env.CLOUD_GOOGLE_OWNER_EMAIL, env.CLOUD_OWNER_TOKEN])
+    : env.CLOUD_OWNER_TOKEN;
+  return [key, encoder.encode(env.CLOUD_ORIGIN + "\n" + identity + "\n" + value)];
 }
 
 async function session(request, env) {
@@ -50,8 +55,7 @@ async function session(request, env) {
   return revoked ? null : value;
 }
 
-async function makeSession(env) {
-  const ttl = 3600;
+async function makeSession(env, ttl = 3600) {
   const value = (Date.now() + ttl * 1000) + "." + crypto.randomUUID();
   const [key, data] = await signed(env, value);
   const signature = [...new Uint8Array(await crypto.subtle.sign("HMAC", key, data))]
@@ -219,16 +223,43 @@ async function handle(request, env) {
     return json({ display_name: env.CLOUD_DISPLAY_NAME || "FRIDAY", description: "Cloud workspace" });
   }
   if (request.method === "GET" && url.pathname === "/api/health") return json({ status: "ok" });
+  const google = env.CLOUD_SIGN_IN === "google";
+  const keySignIn = !env.CLOUD_SIGN_IN || env.CLOUD_SIGN_IN === "key";
+  const googleConfigured = google && googleReady(env);
+  if (request.method === "GET" && url.pathname === "/api/session/method") {
+    return json({ method: googleConfigured ? "google" : keySignIn ? "key" : "unavailable" });
+  }
+  if (googleConfigured && request.method === "GET") {
+    if (url.pathname === "/api/session/google") {
+      const start = await startGoogle(env);
+      return new Response(null, { status: 303, headers: { ...headers, Location: start.location, "Set-Cookie": start.cookie } });
+    }
+    if (url.pathname === callbackPath) {
+      const reply = new Headers({ ...headers, Location: "/?sign-in=failed", "Set-Cookie": clearGoogle() });
+      try {
+        if (await verifyGoogle(request, env, url)) {
+          const value = await makeSession(env, googleSessionAge);
+          reply.set("Location", "/");
+          reply.append("Set-Cookie", cookie(value, googleSessionAge));
+        }
+      } catch {
+        // Keep provider response data and callback parameters out of logs.
+      }
+      return new Response(null, { status: 303, headers: reply });
+    }
+  }
   const write = ["POST", "DELETE"].includes(request.method);
   const sameOrigin = request.headers.get("Origin") === url.origin && request.headers.get("Sec-Fetch-Site") !== "cross-site";
   if (write && !sameOrigin) return json({ error: "Request origin invalid" }, 403);
   if (url.pathname === "/api/session" && request.method === "POST") {
+    if (!keySignIn) return unauthorized();
     const body = JSON.parse(await decode(request));
     if (typeof body?.code !== "string" || !await equal(body.code, env.CLOUD_OWNER_TOKEN)) return unauthorized();
     const value = await makeSession(env);
     return json({ csrf: await csrfFor(value) }, 201, { "Set-Cookie": cookie(value, 3600) });
   }
   if (!url.pathname.startsWith("/api/")) return json({ error: "Not found" }, 404);
+  if (!keySignIn && !googleConfigured) return unauthorized();
   const value = await session(request, env);
   if (!value) return unauthorized();
   if (write && request.headers.get("X-Friday-CSRF") !== await csrfFor(value)) return json({ error: "Invalid request proof" }, 403);

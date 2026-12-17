@@ -2,6 +2,14 @@
 
 ## Deployment and onboarding checklist
 
+### Hosted Google sign-in and hostname changes
+
+Use a dedicated Google Web application OAuth client. Register the exact HTTPS Worker origin plus `/api/session/google/callback` as its redirect URI. If Google keeps the client in Testing, add the owner as a test user. Request only `openid email`. Keep the sign-in client separate from Gmail and Calendar integrations. [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect)
+
+Use Workers Secrets for `CLOUD_GOOGLE_CLIENT_ID`, `CLOUD_GOOGLE_CLIENT_SECRET` and the one allowed owner identity. Prefer `CLOUD_GOOGLE_OWNER_SUB` when the verified Google subject is available. For a personal Gmail account, `CLOUD_GOOGLE_OWNER_EMAIL` accepts its exact lowercase address. Enable `CLOUD_SIGN_IN = "google"` in the ignored owner config only once the required configuration is ready. This disables access-key sign-in and starts 30-day revocable browser sessions. Existing access-key sessions cannot carry over. Keep the recovery key in protected local storage for an operator-controlled rollback.
+
+A Worker rename keeps the existing Worker identity and D1 binding. Check the current trigger, D1 history and queue before switching. Set the exact new `CLOUD_ORIGIN` and Google redirect, and update `FRIDAY_CLOUD_ORIGIN` in the private Debian worker environment. Set `FRIDAY_CLOUD_SOURCE_ORIGIN` to the original origin so the existing local cursor and listing identifiers survive a hostname-only change. Use this setting only when the underlying cloud database stays the same. Restart the worker and verify synchronization. PWA manifests and service workers use same-origin paths. Browsers require the owner to install the PWA again on a new origin. [Cloudflare workers.dev routing](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/)
+
 Keep FRIDAY local until the owner approves Cloudflare authorization and deployment. Use synthetic data in a separate Wrangler state directory and a separate local data directory for the first rehearsal.
 
 1. **Rehearse locally.** Run `python deploy/prepare-cloud-rehearsal.py`. It builds the cloud export, applies all D1 migrations to fresh ignored state, bundles in dry-run mode, and restores a synthetic SQLite snapshot into separate local Wrangler state. It checks the migration ledger, database integrity and the restored listing. Use the printed paths with `wrangler dev --config cloud/wrangler.toml --ip 127.0.0.1 --port 8789 --persist-to <state> --env-file <absolute-env-file>`. Open the generated synthetic variables locally when signing in. Verify `/health`, signed-out access, the manifest and offline launch.

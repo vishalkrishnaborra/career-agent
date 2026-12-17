@@ -95,7 +95,8 @@ def test_worker_import_recovers_from_lost_ack_without_duplicates(tmp_path):
     with httpx.Client(base_url=ORIGIN, transport=httpx.MockTransport(remote)) as client:
         with pytest.raises(httpx.HTTPStatusError):
             import_task(client, store)
-        assert import_task(client, store)
+    with httpx.Client(base_url="https://friday.renamed.workers.dev", transport=httpx.MockTransport(remote)) as client:
+        assert import_task(client, store, source_origin=ORIGIN)
     assert receipts[0] == receipts[1]
     assert b"Synthetic Analyst" not in receipts[0]
     with store._connection() as db:
