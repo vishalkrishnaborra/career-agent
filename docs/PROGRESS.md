@@ -73,6 +73,7 @@
 | M11.5.5 — Mobile and PWA experience | Responsive reviews and installable workspace |
 | M11.5.6 — Final interface polish | Shared local and cloud workspace shell |
 | M12.1 — Final security and deployment readiness | Local production rehearsal and owner activation checklist |
+| M12.2 — Cloud deployment and local worker connectivity | Local preparation verified. Hosted activation awaits Cloudflare OAuth |
 
 ## M0.5 verified results
 
@@ -605,4 +606,14 @@ This file records milestone status only; it does not define requirements for pen
 - The local restore regression reopened encrypted profile data and the locked resume template, kept the supervisor stopped, and recovered the in-flight submission as uncertain. Worker tests verified lease fencing and credential rotation after restore. Hosted Time Travel and version rollback still require an owner-approved rehearsal.
 - The full backend run passed 293 tests with real LaTeX and Ollama. The expanded restore regression passed separately. All 15 Worker and frontend checks and TypeScript passed. The headless local smoke test verified the mobile composer, keyboard drawer focus and light theme.
 - OSV checked 57 installed Python packages and reported four advisories on `orjson 3.13.0`. PyPI lists no newer release. npm audit and `pip check` passed. A targeted scan of tracked files found no matches for common private-key, GitHub token and Google credential formats. The Python public deployment gate stays in effect. The updated deployment checklist covers the owner’s Free-plan activation, secret provisioning, existing local onboarding, worker enrollment and separately approved Google grants.
-- The 293 backend tests with real LaTeX and Ollama, 15 Worker and frontend tests, both production builds, TypeScript, npm audit, `pip check`, local D1 migrations and the Wrangler dry run passed. Hosted rollout and physical-device installation remain unverified. The Python public deployment gate remains in effect.
+
+## M12.2 cloud deployment and local worker connectivity
+
+- Verified `ebf7055`. The owner configuration generator binds the chosen account and D1 database to the exact workers.dev origin. It disables preview URLs and refuses to replace an existing owner config. Six focused tests passed.
+- The local cloud export, Worker dry run, five D1 migrations and synthetic database restore passed. All 15 Worker and frontend checks passed, including owner and worker credential separation, lease recovery, cancellation, redacted synchronization and offline fallback. npm audit and `pip check` passed.
+- Deployed the shared dashboard to Workers Free after the owner authorized Cloudflare OAuth. All five remote D1 migrations applied. Hosted headless Chrome checked sign-in, Secure HttpOnly SameSite=Strict cookies, CSRF rejection, sign-out revocation, the standalone manifest and isolation from the local profile API. Preview URLs are disabled. Hosted mobile Chromium also recovered from the generic offline page with empty Cache Storage.
+- The first cloud cron run exposed a Workers compatibility issue with Fetch's strict redirect mode. The deployment now explicitly enables that mode, preserving refusal to follow redirects from public feeds.
+- Debian's user service uses the existing local data directory and a separate worker credential. The one-time enrollment token was removed from the service configuration. It can run while Debian is online. Public catalogue sync and assisted handoffs are enabled. Automatic protected dispatch still needs a separately configured local supervisor on the bridge's loopback port and its local credential. Private records, exact approvals and the Python backend stay local.
+- All 293 backend tests passed with real LaTeX and Ollama. Cloud production export, TypeScript, npm audit and pip check passed. A hosted D1 Time Travel bookmark and Worker version history were verified. Restore and recovery were rehearsed locally with synthetic data. The production database was left intact.
+- With Debian stopped, hosted cron stored 60 listings from the Duolingo Greenhouse board and the dashboard displayed the scheduled result. The Linear Ashby payload exceeded the bounded feed limit and was left out of the active configuration. Gmail monitoring reports that authorization is missing. The normal twice-hourly cron was restored.
+- A public listing handoff created in hosted Chrome remained queued across refresh while the worker was offline. Restarting the worker recorded contact, completed the handoff and cleared the incremental sync backlog. The hosted dashboard reported synchronization as healthy.
