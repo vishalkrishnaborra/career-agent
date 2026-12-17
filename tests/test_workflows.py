@@ -94,11 +94,20 @@ def test_local_worker_inference_executes_once_after_review(tmp_path, monkeypatch
 def test_restore_requires_reconciliation_and_never_retries_an_inflight_submission(tmp_path, monkeypatch):
     from backend.applications import ApplicationStart
     from backend.job_models import ManualJob
+    from backend.resume_templates import LockChange, Snapshot, TemplateStore
+    from test_resume_tailoring import SOURCE
 
     async def exercise():
         original = tmp_path / "original"
         restored = tmp_path / "restored"
-        first = create_app(profile_store=ProfileStore(original), local_auth_token=TOKEN)
+        templates = TemplateStore(original / "templates")
+        template = templates.create(Snapshot(name="Synthetic recovery template", source=SOURCE, page_limit=1))
+        locked = templates.lock(template.id, LockChange(locked=True, expected_version=1))
+        first = create_app(profile_store=ProfileStore(original), template_store=templates, local_auth_token=TOKEN)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=first), base_url="http://test", headers=AUTH) as http:
+            assert (await http.post("/api/profile", json={})).is_success
+            assert (await http.put("/api/profile/sensitive", json={"personal": {"full_name": PRIVATE_MARKER},
+                "confirmed_fields": ["personal.full_name"]})).is_success
         apps = first.state.application_batches.applications
         job = apps.workspace.jobs.manual(ManualJob(title="Synthetic recovery",
                                                     posting_url="https://employer.example/jobs/recovery"))
@@ -109,7 +118,8 @@ def test_restore_requires_reconciliation_and_never_retries_an_inflight_submissio
         shutil.copytree(original, restored)
         profile = ProfileStore(restored)
         monkeypatch.setenv("FRIDAY_RECOVERY_MODE", "1")
-        restarted = create_app(profile_store=profile, local_auth_token=TOKEN)
+        restored_templates = TemplateStore(restored / "templates")
+        restarted = create_app(profile_store=profile, template_store=restored_templates, local_auth_token=TOKEN)
         async with restarted.router.lifespan_context(restarted), httpx.AsyncClient(
             transport=httpx.ASGITransport(app=restarted), base_url="http://test", headers=AUTH,
         ) as http:
@@ -117,8 +127,13 @@ def test_restore_requires_reconciliation_and_never_retries_an_inflight_submissio
             assert (await http.post(BASE + "/emergency", json={"engaged": False})).status_code == 409
             execution = await http.get(f"/api/applications/{record['id']}/execution")
             assert execution.json()["status"] == "uncertain"
+            assert profile.confirmed_application_values(("personal.full_name",), authorized=True) == {
+                "personal.full_name": PRIVATE_MARKER}
+            saved = (await http.get("/api/templates")).json()
+            assert any(row["id"] == str(template.id) and row["locked"] and row["version"] == locked.version
+                       for row in saved)
         monkeypatch.delenv("FRIDAY_RECOVERY_MODE")
-        reconciled = create_app(profile_store=profile, local_auth_token=TOKEN)
+        reconciled = create_app(profile_store=profile, template_store=restored_templates, local_auth_token=TOKEN)
         assert reconciled.state.workflows.store.policy()[1]  # Explicit release still required.
 
     asyncio.run(exercise())

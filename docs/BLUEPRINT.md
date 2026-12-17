@@ -100,6 +100,7 @@ Testing and security are part of every milestone, not deferred to the end.
 | M11.5.5 | Responsive mobile and installable web app experience |
 | M11.5.6 | Final interface polish and cloud consistency |
 | M12 | Benchmarks, documentation, and final demonstration |
+| M12.1 | Personal deployment readiness, security review, and recovery rehearsal |
 
 The roadmap gives direction only; milestone-specific instructions and architect approval define implementation scope.
 

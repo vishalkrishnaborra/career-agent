@@ -72,6 +72,7 @@
 | M11.5.4 — Live agent visualization | Supervisor network and execution timeline |
 | M11.5.5 — Mobile and PWA experience | Responsive reviews and installable workspace |
 | M11.5.6 — Final interface polish | Shared local and cloud workspace shell |
+| M12.1 — Final security and deployment readiness | Local production rehearsal and owner activation checklist |
 
 ## M0.5 verified results
 
@@ -596,4 +597,12 @@ This file records milestone status only; it does not define requirements for pen
 - In five cold headless mobile runs per build, median initial DOM nodes fell from 531 to 368, JavaScript transfer from 235,871 to 225,010 bytes, and API requests from six to five. Median composer readiness was 459 ms before and 481 ms after in this sample.
 - Headless Chrome completed 74 local and 13 cloud axe scans with zero violations in the configured WCAG A and AA rules. The checks covered desktop and mobile layouts, both themes, keyboard drawer focus and reduced motion. Local Wrangler verified sign-in, ranking, queue and worker status, reconnect, CSRF rejection and sign-out.
 - Both loopback builds returned the generic offline page and recovered through its retry link. Cache Storage stayed empty in both checks.
+
+## M12.1 final security and deployment readiness
+
+- Confirmed `ea66759` was published on `main` and reviewed the redesign validation. The production Worker and local frontend built successfully. The local Worker rehearsal applied all five migrations, built the deployment bundle in dry-run mode, restored a separate D1 emulator snapshot, and verified the migration ledger, integrity and synthetic listing.
+- Headless Chrome exercised the restored Worker using synthetic owner sign-in, public listing ranking, queue and worker heartbeat, reconnect, CSRF enforcement and sign-out. All 13 cloud accessibility scans reported zero violations. Local and cloud share navigation, theme and session controls. The private API remains outside the cloud workspace.
+- The local restore regression reopened encrypted profile data and the locked resume template, kept the supervisor stopped, and recovered the in-flight submission as uncertain. Worker tests verified lease fencing and credential rotation after restore. Hosted Time Travel and version rollback still require an owner-approved rehearsal.
+- The full backend run passed 293 tests with real LaTeX and Ollama. The expanded restore regression passed separately. All 15 Worker and frontend checks and TypeScript passed. The headless local smoke test verified the mobile composer, keyboard drawer focus and light theme.
+- OSV checked 57 installed Python packages and reported four advisories on `orjson 3.13.0`. PyPI lists no newer release. npm audit and `pip check` passed. A targeted scan of tracked files found no matches for common private-key, GitHub token and Google credential formats. The Python public deployment gate stays in effect. The updated deployment checklist covers the owner’s Free-plan activation, secret provisioning, existing local onboarding, worker enrollment and separately approved Google grants.
 - The 293 backend tests with real LaTeX and Ollama, 15 Worker and frontend tests, both production builds, TypeScript, npm audit, `pip check`, local D1 migrations and the Wrangler dry run passed. Hosted rollout and physical-device installation remain unverified. The Python public deployment gate remains in effect.
