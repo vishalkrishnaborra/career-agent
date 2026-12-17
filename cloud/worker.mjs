@@ -8,7 +8,9 @@ const passwordMode = (env) => env.CLOUD_SIGN_IN === "password";
 const passwordRecord = (env) => /^([a-zA-Z0-9_.-]{1,64}):([a-f0-9]{32}):([a-f0-9]{64})$/.exec(env.CLOUD_PASSWORD_RECORD ?? "");
 
 async function passwordMatches(env, body, record) {
-  if (typeof body?.username !== "string" || typeof body.password !== "string" || body.password.length > 256) return false;
+  if (typeof body?.username !== "string" || typeof body.password !== "string") return false;
+  const length = Array.from(body.password).length;
+  if (length < 5 || length > 256) return false;
   const pepper = await crypto.subtle.importKey("raw", encoder.encode(env.CLOUD_SESSION_KEY),
     { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const input = await crypto.subtle.sign("HMAC", pepper, encoder.encode("friday-password:" + body.password));

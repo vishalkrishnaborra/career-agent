@@ -38,9 +38,9 @@ def prepare_record(record_path):
     username = input("FRIDAY username: ").strip()
     if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", username):
         raise SystemExit("Use up to 64 letters, digits, periods, hyphens or underscores.")
-    password = getpass.getpass("FRIDAY password (at least 20 characters): ")
-    if not 20 <= len(password) <= 256 or password != getpass.getpass("Confirm password: "):
-        raise SystemExit("Passwords must match and contain 20 to 256 characters.")
+    password = getpass.getpass("FRIDAY password (at least 5 characters): ")
+    if not 5 <= len(password) <= 256 or password != getpass.getpass("Confirm password: "):
+        raise SystemExit("Passwords must match and contain 5 to 256 characters.")
     original = "/home/friday/.config/friday/m12.2-cloud-secrets.json"
     raw = subprocess.check_output(["wsl", "-d", "Debian", "--", "cat", original])
     pepper = json.loads(raw)["CLOUD_SESSION_KEY"].encode()

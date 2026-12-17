@@ -190,7 +190,7 @@ export default function SessionGate({ children, sessionTarget }: { children: Rea
         </label>
         <label className="block">Password
           <input className="profile-input block w-full max-w-lg rounded-lg border p-2" ref={codeInput}
-            type="password" autoComplete="current-password" required maxLength={256} disabled={busy} />
+            type="password" autoComplete="current-password" required minLength={5} disabled={busy} />
         </label>
         <button type="submit" className={button} disabled={busy}>Sign in</button>
       </form>}

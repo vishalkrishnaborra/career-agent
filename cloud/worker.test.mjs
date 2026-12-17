@@ -45,7 +45,7 @@ function send(env, path, options = {}) {
 
 test("password mode accepts only the owner password and revokes a persistent session", async () => {
   const { env } = setup();
-  const passphrase = "synthetic long password fixture";
+  const passphrase = "aaaaa";
   const salt = Buffer.alloc(16, 9);
   const digest = pbkdf2Sync(createHmac("sha256", env.CLOUD_SESSION_KEY).update("friday-password:" + passphrase).digest(),
     salt, 100000, 32, "sha256").toString("hex");
@@ -53,7 +53,7 @@ test("password mode accepts only the owner password and revokes a persistent ses
   env.CLOUD_PASSWORD_RECORD = "owner:" + salt.toString("hex") + ":" + digest;
   const login = (password) => send(env, "/api/session", { method: "POST", headers: { Origin: origin },
     body: JSON.stringify({ username: "owner", password }) });
-  assert.equal((await login("wrong")).status, 401);
+  assert.equal((await login("aaaa")).status, 401);
   const response = await login(passphrase);
   assert.equal(response.status, 201);
   assert.match(response.headers.get("Set-Cookie"), /Max-Age=2592000.*Secure; HttpOnly; SameSite=Strict/);
