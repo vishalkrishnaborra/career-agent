@@ -79,10 +79,11 @@ export function useDashboardSession() {
 export default function SessionGate({ children, sessionTarget }: { children: ReactNode; sessionTarget?: HTMLElement | null }) {
   const status = useDashboardSession();
   const codeInput = useRef<HTMLInputElement>(null);
+  const usernameInput = useRef<HTMLInputElement>(null);
   const channel = useRef<BroadcastChannel | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
-  const [cloudMethod, setCloudMethod] = useState<"google" | "key" | "unavailable">();
+  const [cloudMethod, setCloudMethod] = useState<"google" | "key" | "password" | "unavailable">();
 
   useEffect(() => {
     if (!cloud || status !== "signed_out") return;
@@ -90,7 +91,7 @@ export default function SessionGate({ children, sessionTarget }: { children: Rea
     void request("/api/session/method", { signal: controller.signal }).then(async (response) => {
       const result = response.ok ? await response.json() : {};
       if (!controller.signal.aborted) {
-        setCloudMethod(result.method === "google" || result.method === "key" ? result.method : "unavailable");
+        setCloudMethod(["google", "key", "password"].includes(result.method) ? result.method : "unavailable");
       }
     }).catch(() => { if (!controller.signal.aborted) setCloudMethod("unavailable"); });
     const url = new URL(window.location.href);
@@ -133,17 +134,19 @@ export default function SessionGate({ children, sessionTarget }: { children: Rea
     event.preventDefault();
     const input = codeInput.current;
     if (!input) return;
-    const code = input.value.trim();
+    const payload = cloud && cloudMethod === "password"
+      ? { username: usernameInput.current?.value.trim(), password: input.value }
+      : { code: input.value.trim() };
     input.value = "";
     setNotice("");
     setBusy(true);
     try {
       const response = await request("/api/session", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }),
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
       });
       if (!response.ok) {
         const failure = await response.json().catch(() => null);
-        throw new Error(typeof failure?.detail === "string" ? failure.detail : "Sign-in is unavailable.");
+        throw new Error(failure?.detail || failure?.error || "Sign-in is unavailable.");
       }
       session("active", sessionToken(await response.json()));
       channel.current?.postMessage("signed_in");
@@ -179,7 +182,19 @@ export default function SessionGate({ children, sessionTarget }: { children: Rea
         <p role="status">The session service is unavailable.</p>
         <button type="button" className={button} onClick={() => { session("checking"); void recover(); }}>Retry session</button>
       </>}
-      {status === "signed_out" && cloud && cloudMethod !== "key" && <div className="space-y-3">
+      {status === "signed_out" && cloud && cloudMethod === "password" && <form className="space-y-3" onSubmit={(event) => void signIn(event)}>
+        <h2 className="text-xl font-medium">Sign in to FRIDAY</h2>
+        <label className="block">Username
+          <input className="profile-input block w-full max-w-lg rounded-lg border p-2" ref={usernameInput}
+            autoComplete="username" spellCheck={false} required maxLength={64} disabled={busy} />
+        </label>
+        <label className="block">Password
+          <input className="profile-input block w-full max-w-lg rounded-lg border p-2" ref={codeInput}
+            type="password" autoComplete="current-password" required maxLength={256} disabled={busy} />
+        </label>
+        <button type="submit" className={button} disabled={busy}>Sign in</button>
+      </form>}
+      {status === "signed_out" && cloud && cloudMethod !== "key" && cloudMethod !== "password" && <div className="space-y-3">
         <h2 className="text-xl font-medium">Sign in to FRIDAY</h2>
         {cloudMethod === "google" && <a className={button} href="/api/session/google">Continue with Google</a>}
         {cloudMethod === "unavailable" && <p role="status">Cloud sign-in is unavailable. Reload to try again.</p>}

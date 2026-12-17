@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHmac, pbkdf2Sync } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -41,6 +42,31 @@ function setup(db = new DatabaseSync(":memory:"), migrate = true) {
 function send(env, path, options = {}) {
   return worker.fetch(new Request(origin + path, options), env);
 }
+
+test("password mode accepts only the owner password and revokes a persistent session", async () => {
+  const { env } = setup();
+  const passphrase = "synthetic long password fixture";
+  const salt = Buffer.alloc(16, 9);
+  const digest = pbkdf2Sync(createHmac("sha256", env.CLOUD_SESSION_KEY).update("friday-password:" + passphrase).digest(),
+    salt, 100000, 32, "sha256").toString("hex");
+  env.CLOUD_SIGN_IN = "password";
+  env.CLOUD_PASSWORD_RECORD = "owner:" + salt.toString("hex") + ":" + digest;
+  const login = (password) => send(env, "/api/session", { method: "POST", headers: { Origin: origin },
+    body: JSON.stringify({ username: "owner", password }) });
+  assert.equal((await login("wrong")).status, 401);
+  const response = await login(passphrase);
+  assert.equal(response.status, 201);
+  assert.match(response.headers.get("Set-Cookie"), /Max-Age=2592000.*Secure; HttpOnly; SameSite=Strict/);
+  const headers = { Cookie: response.headers.get("Set-Cookie").split(";")[0] };
+  const dashboard = await send(env, "/api/cloud", { headers });
+  assert.equal(dashboard.status, 200);
+  assert.equal((await dashboard.json()).status.some((entry) => entry.name === "dashboard_login"), false);
+  const { csrf } = await response.json();
+  assert.equal((await send(env, "/api/session", { method: "DELETE", headers: { ...headers, Origin: origin, "X-Friday-CSRF": csrf } })).status, 204);
+  assert.equal((await send(env, "/api/cloud", { headers })).status, 401);
+  for (let attempt = 0; attempt < 8; attempt++) assert.equal((await login("wrong")).status, 401);
+  assert.equal((await login(passphrase)).status, 429);
+});
 
 test("public development mode exposes only public job fields and keeps worker authentication", async () => {
   const { db, env } = setup();

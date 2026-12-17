@@ -2,6 +2,12 @@
 
 ## Deployment and onboarding checklist
 
+### Hosted owner password
+
+Set `CLOUD_SIGN_IN = "password"` in the ignored owner config. From an interactive Windows terminal run `python deploy/setup_hosted_password.py`. It prompts privately, writes a one-time verifier file in protected Debian storage and provisions it in Wrangler Secrets over stdin. If only publication failed, rerun with `--retry`. Keep the password and verifier out of TOML, shell arguments and Git. Changing the verifier invalidates previous password sessions.
+
+The password flow uses a random salt, PBKDF2-HMAC-SHA256, a server secret as a pepper, a durable sign-in attempt limit and revocable, Secure HttpOnly 30-day cookies. Password setup is local, and the hosted application has no registration endpoint. The hosted owner can review discovery and queue existing local handoffs when Debian is offline. The bridge does not serve remote profile data, conversation, document previews, private settings or approvals. Use the local workspace for those features.
+
 ### Hosted public development mode
 
 Set `CLOUD_SIGN_IN = "public"` in the ignored owner Wrangler configuration and redeploy the cloud export. The hosted dashboard opens directly and shows the public listings, keyword ranking and appearance settings. Its anonymous read endpoint returns listing titles, locations, public URLs and keyword scores. Background refresh in this view happens on demand to conserve the Free quota.

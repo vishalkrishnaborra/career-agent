@@ -102,12 +102,14 @@ export default function CloudWorkspace({ online, appearance, diagnostics, sessio
     if (!online || !readsCloud) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
-    async function refresh() {
-      if (!document.hidden) {
+    async function refresh(initial = false) {
+      if (initial || !document.hidden) {
         setRefreshing(true);
         try {
           const path = publicView ? "/api/public/listings" : "/api/cloud";
-          const response = await apiFetch(path + "?" + new URLSearchParams({ q: term }), { signal: controller.signal });
+          const response = await apiFetch(path + "?" + new URLSearchParams({ q: term }), {
+            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
+          });
           if (!response.ok) throw new Error(response.status === 429 || response.status === 503
             ? "Cloud work is temporarily unavailable. Retry later or continue in local FRIDAY."
             : "The cloud workspace could not be loaded.");
@@ -117,15 +119,16 @@ export default function CloudWorkspace({ online, appearance, diagnostics, sessio
             setLoadError("");
           }
         } catch (reason) {
-          if (!controller.signal.aborted) setLoadError(reason instanceof Error && !(reason instanceof TypeError)
-            ? reason.message : "Could not reach the cloud workspace.");
+          if (!controller.signal.aborted) setLoadError(reason instanceof DOMException && reason.name === "TimeoutError"
+            ? "The cloud request timed out. Refresh the workspace to retry."
+            : reason instanceof Error && !(reason instanceof TypeError) ? reason.message : "Could not reach the cloud workspace.");
         } finally {
           if (!controller.signal.aborted) setRefreshing(false);
         }
       }
       if (!controller.signal.aborted && !publicView) timer = setTimeout(refresh, 60_000);
     }
-    void refresh();
+    void refresh(true);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [revision, term, online, readsCloud, publicView]);
 
@@ -183,7 +186,9 @@ export default function CloudWorkspace({ online, appearance, diagnostics, sessio
     </div> : null}
 
     <div className="cloud-workspace space-y-4">
-      {readsCloud && online && loadError && <WorkspaceNotice tone="error">{loadError}</WorkspaceNotice>}
+      {readsCloud && online && loadError && <WorkspaceNotice tone="error">
+        {loadError} <button type="button" className={button} onClick={() => setRevision((value) => value + 1)}>Retry</button>
+      </WorkspaceNotice>}
       {actionError && <WorkspaceNotice tone="error">{actionError}</WorkspaceNotice>}
       {notice && <WorkspaceNotice>{notice}</WorkspaceNotice>}
       {!home && waiting && current !== pages.diagnostics && readsCloud && <WorkspaceNotice>Loading cloud records…</WorkspaceNotice>}

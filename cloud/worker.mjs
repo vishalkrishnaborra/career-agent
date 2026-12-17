@@ -4,6 +4,19 @@ import { callbackPath, clearGoogle, googleReady, startGoogle, verifyGoogle } fro
 const encoder = new TextEncoder();
 const sessionCookie = "__Host-friday_cloud";
 const googleSessionAge = 30 * 86400;
+const passwordMode = (env) => env.CLOUD_SIGN_IN === "password";
+const passwordRecord = (env) => /^([a-zA-Z0-9_.-]{1,64}):([a-f0-9]{32}):([a-f0-9]{64})$/.exec(env.CLOUD_PASSWORD_RECORD ?? "");
+
+async function passwordMatches(env, body, record) {
+  if (typeof body?.username !== "string" || typeof body.password !== "string" || body.password.length > 256) return false;
+  const pepper = await crypto.subtle.importKey("raw", encoder.encode(env.CLOUD_SESSION_KEY),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const input = await crypto.subtle.sign("HMAC", pepper, encoder.encode("friday-password:" + body.password));
+  const key = await crypto.subtle.importKey("raw", input, "PBKDF2", false, ["deriveBits"]);
+  const digest = hex(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", iterations: 100000,
+    salt: Uint8Array.from(record[2].match(/../g), (byte) => parseInt(byte, 16)) }, key, 256));
+  return await equal(digest, record[3]) && body.username === record[1];
+}
 const secretPattern = /^[A-Za-z0-9_-]{43,96}$/;
 const headers = {
   "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
@@ -36,7 +49,7 @@ async function equal(candidate, expected) {
 async function signed(env, value) {
   const key = await crypto.subtle.importKey("raw", encoder.encode(env.CLOUD_SESSION_KEY),
     { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
-  const identity = env.CLOUD_SIGN_IN === "google"
+  const identity = passwordMode(env) ? "password:" + env.CLOUD_PASSWORD_RECORD : env.CLOUD_SIGN_IN === "google"
     ? "google:" + JSON.stringify([env.CLOUD_GOOGLE_CLIENT_ID, env.CLOUD_GOOGLE_OWNER_SUB || env.CLOUD_GOOGLE_OWNER_EMAIL, env.CLOUD_OWNER_TOKEN])
     : env.CLOUD_OWNER_TOKEN;
   return [key, encoder.encode(env.CLOUD_ORIGIN + "\n" + identity + "\n" + value)];
@@ -97,7 +110,7 @@ async function publicListings(env, url) {
 }
 
 async function dashboard(env, url) {
-  const { results: status } = await env.DB.prepare("SELECT name,status,checked,count,due FROM schedule ORDER BY name").all();
+  const { results: status } = await env.DB.prepare("SELECT name,status,checked,count,due FROM schedule WHERE name <> 'dashboard_login' ORDER BY name").all();
   const { results: pending } = await env.DB.prepare(`SELECT CASE WHEN tasks.cancelled THEN 'cancelled' ELSE tasks.state END AS state,
     tasks.id, tasks.capability, tasks.worker_reason AS reason, jobs.title FROM tasks
     JOIN jobs ON jobs.seq=tasks.job_seq WHERE expires>? ORDER BY created DESC LIMIT 20`).bind(Date.now()).all();
@@ -238,8 +251,9 @@ async function handle(request, env) {
   const google = env.CLOUD_SIGN_IN === "google";
   const keySignIn = !env.CLOUD_SIGN_IN || env.CLOUD_SIGN_IN === "key";
   const googleConfigured = google && googleReady(env);
+  const password = passwordMode(env) && passwordRecord(env);
   if (request.method === "GET" && url.pathname === "/api/session/method") {
-    return json({ method: googleConfigured ? "google" : keySignIn ? "key" : "unavailable" });
+    return json({ method: password ? "password" : googleConfigured ? "google" : keySignIn ? "key" : "unavailable" });
   }
   if (googleConfigured && request.method === "GET") {
     if (url.pathname === "/api/session/google") {
@@ -264,14 +278,25 @@ async function handle(request, env) {
   const sameOrigin = request.headers.get("Origin") === url.origin && request.headers.get("Sec-Fetch-Site") !== "cross-site";
   if (write && !sameOrigin) return json({ error: "Request origin invalid" }, 403);
   if (url.pathname === "/api/session" && request.method === "POST") {
-    if (!keySignIn) return unauthorized();
+    if (!keySignIn && !password) return unauthorized();
     const body = JSON.parse(await decode(request));
+    if (password) {
+      const now = Date.now();
+      const attempt = await env.DB.prepare(`INSERT INTO schedule(name,due,count) VALUES('dashboard_login',?,1)
+        ON CONFLICT(name) DO UPDATE SET count=CASE WHEN due<=? THEN 1 ELSE count+1 END,
+          due=CASE WHEN due<=? THEN excluded.due ELSE due END
+        WHERE due<=? OR count<10 RETURNING count`).bind(now + 300000, now, now, now).first();
+      if (!attempt) return json({ error: "Too many sign-in attempts. Try again in five minutes." }, 429);
+      if (!await passwordMatches(env, body, password)) return unauthorized();
+      const value = await makeSession(env, googleSessionAge);
+      return json({ csrf: await csrfFor(value) }, 201, { "Set-Cookie": cookie(value, googleSessionAge) });
+    }
     if (typeof body?.code !== "string" || !await equal(body.code, env.CLOUD_OWNER_TOKEN)) return unauthorized();
     const value = await makeSession(env);
     return json({ csrf: await csrfFor(value) }, 201, { "Set-Cookie": cookie(value, 3600) });
   }
   if (!url.pathname.startsWith("/api/")) return json({ error: "Not found" }, 404);
-  if (!keySignIn && !googleConfigured) return unauthorized();
+  if (!keySignIn && !googleConfigured && !password) return unauthorized();
   const value = await session(request, env);
   if (!value) return unauthorized();
   if (write && request.headers.get("X-Friday-CSRF") !== await csrfFor(value)) return json({ error: "Invalid request proof" }, 403);

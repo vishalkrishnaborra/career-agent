@@ -625,3 +625,8 @@ This file records milestone status only; it does not define requirements for pen
 - Implemented optional Google authorization-code sign-in with PKCE, an exact owner restriction and revocable 30-day sessions. Synthetic tests cover a rejected callback, the allowed owner and how changing owner invalidates sessions.
 - Deployed the owner-approved public development mode. Fresh desktop and mobile-sized headless Chrome sessions opened the dashboard with no credentials or cookies. The public feed returned listing fields only. Hosted checks rejected protected reads and writes and unauthenticated worker requests. The standalone PWA manifest, existing task history, active Debian worker and healthy sync were verified.
 - The cloud build and TypeScript, 17 Worker and frontend checks, 11 Python checks and the frontend production dependency audit passed. The existing scheduler and D1 binding remained in place. Google account setup is deferred while public mode is active.
+
+### Hosted recovery and owner password
+
+- Switched the hosted deployment to owner password mode and added local, masked credential setup. Hosted Chrome with a temporary account verified password sign-in, session persistence across refresh, scheduled discovery, an actual offline queue handoff and Debian worker import, and sign-out. The first workspace read now runs even in a hidden tab and times out with a retry control.
+- The private Supervisor is listening on Debian loopback. Its existing data directory, workflow policies and approvals are preserved. The hosted bridge does not provide full remote access to the private dashboard, conversations, knowledge, career intelligence or approval editors. Owner credential provisioning is the remaining authentication step.
