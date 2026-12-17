@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { apiFetch } from "./session";
 import type { Approval, Controls } from "./execution-controls";
+import { WorkspaceNotice } from "./workspace-shell";
 
 const button = "retry-button rounded-lg border px-3 py-2";
 const link = "underline";
@@ -129,9 +130,9 @@ export function ApprovalCenter({ active, resumeOnly }: { active: boolean; resume
   function section(key: string, title: string, anchor: string, consequence: string, content?: React.ReactNode) {
     const selected = resumeOnly ? "resumes" : category;
     if (selected !== "all" && selected !== key) return null;
-    return <section className={card} key={key}>
+    return <section className="approval-summary" key={key}>
       <h3 className="font-medium">{title}</h3>
-      <p>{consequence}</p>
+      <p className="supporting-text">{consequence}</p>
       {content}
       <a className={link} href={`#${anchor}`}>Open {title.toLowerCase()} review</a>
     </section>;
@@ -145,8 +146,9 @@ export function ApprovalCenter({ active, resumeOnly }: { active: boolean; resume
       </select></label>
       <button className={button} type="button" onClick={reload}>Refresh approvals</button>
     </div>
-    {(!data || error || data.some((result) => result.status === "rejected")) &&
-      <p role="status">{!data && !error ? "Loading review queues…" : "Some queues are unavailable. Open their review panels or refresh to retry."}</p>}
+    {!data && !error && <WorkspaceNotice>Loading review queues…</WorkspaceNotice>}
+    {(error || data?.some((result) => result.status === "rejected")) &&
+      <WorkspaceNotice tone="warning">Some queues are unavailable. Open their review panels or refresh to retry.</WorkspaceNotice>}
     <div className="space-y-3">
     {section("workflow", "Supervisor workflows", "workflow-approvals", "Check the exact scope and destination before authorizing a workflow.",
       data?.[0].status === "fulfilled" && <ul>{data[0].value.filter((item) => item.status === "pending").map((item) => <li key={item.workflow_id}>

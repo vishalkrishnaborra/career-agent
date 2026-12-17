@@ -4,7 +4,7 @@ import { apiFetch } from "./session";
 
 import { useState } from "react";
 import type { FormEvent } from "react";
-import { uploadEvidence } from "./documents-section";
+import { uploadEvidence } from "./document-upload";
 
 const steps = ["personal", "professional", "preferences", "documents", "review"] as const;
 type Step = (typeof steps)[number];

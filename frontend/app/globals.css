@@ -209,7 +209,6 @@ footer {
   font-weight: 650;
 }
 
-.dashboard-brand p,
 #dashboard-session[data-state="active"] p {
   color: var(--muted);
   font-size: 0.875rem;
@@ -465,7 +464,6 @@ body {
   box-shadow: none;
 }
 .dashboard-brand h1 { font-size: 1.35rem; letter-spacing: 0.06em; }
-.dashboard-brand p { font-size: 0.78rem; }
 .dashboard-connection { flex-wrap: wrap; gap: 0.45rem 0.85rem; }
 .connection-indicator {
   background: var(--surface);
@@ -737,8 +735,8 @@ body:has(.workspace-drawer[open]) { overflow: hidden; }
   padding-bottom: max(3rem, env(safe-area-inset-bottom));
 }
 .dashboard-header { padding-top: env(safe-area-inset-top); }
-.connection-banner { margin-block-start: 1rem; color: var(--warning); }
-.cloud-workspace .activity-tabs, .cloud-workspace .job-feed { overflow-wrap: anywhere; }
+.connection-banner { margin-block-start: 1rem; }
+.cloud-workspace .job-feed { overflow-wrap: anywhere; }
 .cloud-workspace :is(input, select) { max-inline-size: 100%; }
 @media (min-width: 52rem) {
   .dashboard-shell { --dashboard-gutter: 2rem; }
@@ -753,4 +751,30 @@ body:has(.workspace-drawer[open]) { overflow: hidden; }
   .pdf-open { display: inline-flex; align-items: center; }
   .pdf-frame { block-size: clamp(14rem, 55dvh, 29rem); }
   .dashboard-content :where(input, textarea, select):not([type="checkbox"], [type="radio"], [type="file"]) { font-size: 1rem; }
+}
+
+.workspace-environment { color: var(--muted); font-size: .85rem; }
+.workspace-notice {
+  padding: .55rem .75rem;
+  color: var(--muted);
+  border-inline-start: 2px solid var(--control-border);
+  overflow-wrap: anywhere;
+}
+.workspace-notice[data-tone="warning"] { color: var(--warning); border-color: currentColor; }
+.workspace-notice[data-tone="error"] { color: var(--danger); border-color: currentColor; }
+.approval-summary { display: grid; justify-items: start; gap: .5rem; padding-block: .8rem; border-block-start: 1px solid var(--border); }
+.approval-summary a { padding-block: .25rem; }
+.cloud-home { margin-block-end: 1rem; }
+.cloud-panel { display: grid; justify-items: start; gap: .85rem; margin-top: 1rem; padding: clamp(.9rem, 2vw, 1.5rem); border: 1px solid var(--border); border-radius: .8rem; }
+.cloud-search { display: grid; gap: .5rem; inline-size: 100%; }
+.cloud-search label, .cloud-handoff { font-size: .9rem; }
+.cloud-search-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.cloud-search-controls > input { flex: 1 1 12rem; min-inline-size: 0; }
+.cloud-handoff { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.cloud-status, .cloud-records { display: grid; gap: .45rem; }
+.cloud-records, .cloud-panel > .job-feed { width: 100%; }
+.cloud-records li { border-block-start: 1px solid var(--border); padding-block: .65rem; }
+.cloud-records button { margin-block-start: .4rem; }
+@media (max-width: 36rem) {
+  .approval-summary a { display: inline-flex; min-block-size: 2.75rem; align-items: center; }
 }

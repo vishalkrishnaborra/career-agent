@@ -1,19 +1,23 @@
 ﻿"use client";
 
-import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import AISettingsSection from "./ai-settings-section";
+import dynamic from "next/dynamic";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import WorkspaceShell, { useWorkspaceFragment, WorkspaceNotice } from "./workspace-shell";
 import ApplicationSection from "./application-section";
-import BriefingSection from "./briefing-section";
 import ConversationPanel from "./conversation-panel";
-import DocumentsSection from "./documents-section";
 import JobDiscoverySection from "./job-discovery-section";
-import KnowledgeSection from "./knowledge-section";
-import OnboardingSection from "./onboarding-section";
-import ProfileSection from "./profile-section";
 import ResumeTailoringSection from "./resume-tailoring-section";
 import ResumeTemplateSection from "./resume-template-section";
 import WorkflowsSection from "./workflows-section";
 import { ApprovalCenter, SettingsDirectory } from "./setup-workspace";
+
+function openingSection() { return <WorkspaceNotice>Loading workspace…</WorkspaceNotice>; }
+const AISettingsSection = dynamic(() => import("./ai-settings-section"), { loading: openingSection });
+const BriefingSection = dynamic(() => import("./briefing-section"), { loading: openingSection });
+const DocumentsSection = dynamic(() => import("./documents-section"), { loading: openingSection });
+const KnowledgeSection = dynamic(() => import("./knowledge-section"), { loading: openingSection });
+const OnboardingSection = dynamic(() => import("./onboarding-section"), { loading: openingSection });
+const ProfileSection = dynamic(() => import("./profile-section"), { loading: openingSection });
 
 type Destination = {
   id: string;
@@ -92,54 +96,16 @@ const briefings: Destination = { id: "briefing-details", label: "Briefings and n
 const routes = new Map([...pages, approvals, briefings].flatMap((page) =>
   [page.id, ...page.anchors ?? []].map((id) => [id, page] as const)));
 
-function Navigation({ current, onNavigate }: { current: string; onNavigate?: (event: React.MouseEvent<HTMLAnchorElement>) => void }) {
-  const nav = useRef<HTMLElement>(null);
-  const accordion = useId();
-  useEffect(() => {
-    for (let node = nav.current?.querySelector('[aria-current="page"]')?.parentElement; node && node !== nav.current; node = node.parentElement) {
-      if (node instanceof HTMLDetailsElement) node.open = true;
-    }
-  }, [current]);
-  function link(page: Destination) {
-    return <a key={page.id} href={"#" + page.id} aria-current={current === page.id ? "page" : undefined} onClick={onNavigate}>{page.label}</a>;
-  }
-  return <nav ref={nav} className="dashboard-nav" aria-label="Workspaces">
-    {groups.map(({ label, workspaces }) => <Fragment key={label}><details className="nav-group" open>
-      <summary>{label}</summary>
-      {workspaces.map(({ label: name, pages: entries }) => entries.length === 1 ? link(entries[0]) :
-        <details key={name} className="nav-workspace" name={accordion}>
-          <summary>{name}</summary>
-          <div>{entries.map(link)}</div>
-        </details>)}
-    </details>{label === "Main" && <div className="nav-approvals">{link(approvals)}</div>}</Fragment>)}
-  </nav>;
-}
-
 export default function Dashboard({ appearance, diagnostics, session }: { appearance: ReactNode; diagnostics: ReactNode; session?: ReactNode }) {
-  const [fragment, setFragment] = useState("");
+  const fragment = useWorkspaceFragment();
   const [views, setViews] = useState<Record<string, string>>({});
   const active = routes.get(fragment) ?? pages[0];
   const content = useRef<HTMLDivElement>(null);
-  const drawer = useRef<HTMLDialogElement>(null);
-  const [drawerOpen, setDrawerOpen] = useState(false);
-
   useEffect(() => {
-    const sync = () => {
-      const hash = window.location.hash.slice(1);
-      const destination = routes.get(hash);
-      setFragment(hash);
-      if (destination) setViews((previous) => ({ ...previous, [destination.owner]: destination.id }));
-    };
-    sync();
-    window.addEventListener("hashchange", sync);
-    const desktop = window.matchMedia("(min-width: 52rem)");
-    const resize = () => { if (desktop.matches) drawer.current?.close(); };
-    desktop.addEventListener("change", resize);
-    return () => {
-      window.removeEventListener("hashchange", sync);
-      desktop.removeEventListener("change", resize);
-    };
-  }, []);
+    setViews((previous) => previous[active.owner] === active.id ? previous : { ...previous, [active.owner]: active.id, ...(active.id === "general" ? { onboarding: active.id } : {}) });
+  }, [active]);
+
+  function visited(owner: string) { return active.owner === owner || Boolean(views[owner]); }
 
   useEffect(() => {
     const panel = content.current;
@@ -178,56 +144,35 @@ export default function Dashboard({ appearance, diagnostics, session }: { appear
     return () => { observer.disconnect(); window.clearTimeout(limit); };
   }, [active, fragment]);
 
-  return <div className="dashboard-grid">
-    <div className="desktop-navigation"><Navigation current={active.id} /></div>
-    <div className="mobile-navigation">
-      <button type="button" className="retry-button nav-toggle" aria-haspopup="dialog" aria-expanded={drawerOpen} onClick={() => {
-        drawer.current?.showModal();
-        setDrawerOpen(true);
-      }}>Menu</button>
-      <dialog className="workspace-drawer" ref={drawer} aria-label="Workspace navigation" onClose={() => setDrawerOpen(false)}
-        onClick={(event) => { if (event.target === event.currentTarget) drawer.current?.close(); }}>
-        <div className="drawer-content">
-          <button type="button" className="retry-button nav-toggle" onClick={() => drawer.current?.close()} autoFocus>Close menu</button>
-          <Navigation current={active.id} onNavigate={(event) => {
-            if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-            drawer.current?.close();
-            if (event.currentTarget.hash === window.location.hash) document.getElementById("destination-heading")?.focus();
-          }} />
-        </div>
-      </dialog>
-    </div>
-    <div className="dashboard-content" ref={content}>
-      {workspaceNames.has(active.id) && <p className="destination-workspace">{workspaceNames.get(active.id)}</p>}
-      <h2 tabIndex={-1} id="destination-heading" className={active.owner === "conversation" ? "sr-only" : "workspace-title"}>{active.label}</h2>
+  return <WorkspaceShell groups={groups} quickLink={approvals} current={active.id} context={workspaceNames.get(active.id)}
+    title={active.label} hideTitle={active.owner === "conversation"} contentRef={content}>
       {activityPages.includes(active) && <nav className="activity-tabs" aria-label="Agent Activity views">
         {activityPages.map((page) => <a key={page.id} href={"#" + page.id} aria-current={active.id === page.id ? "page" : undefined}>{page.label}</a>)}
       </nav>}
       <div hidden={active.owner !== "conversation"}>
         <ConversationPanel activeWorkspace={active.owner === "conversation"} home={active.id === "home"} />
       </div>
-      <div hidden={active.owner !== "briefings"}><BriefingSection /></div>
-      <div hidden={active.owner !== "jobs"}><JobDiscoverySection view={views.jobs ?? "explore"} /></div>
+      <div hidden={active.owner !== "briefings"}>{visited("briefings") && <BriefingSection />}</div>
+      <div hidden={active.owner !== "jobs"}><JobDiscoverySection view={active.owner === "jobs" ? active.id : views.jobs ?? "explore"} /></div>
       <div hidden={active.owner !== "templates"}><ResumeTemplateSection /></div>
       <div hidden={active.owner !== "tailoring"}><ResumeTailoringSection /></div>
-      <div hidden={active.owner !== "applications"}><ApplicationSection view={views.applications ?? "tracker"} /></div>
+      <div hidden={active.owner !== "applications"}><ApplicationSection view={active.owner === "applications" ? active.id : views.applications ?? "tracker"} /></div>
       <div hidden={active.owner !== "workflows"}>
         <div hidden={active.id !== "security"}>{session}</div>
-        <WorkflowsSection view={views.workflows ?? "agent-workflows"} active={active.owner === "workflows"} />
+        <WorkflowsSection view={active.owner === "workflows" ? active.id : views.workflows ?? "agent-workflows"} active={active.owner === "workflows"} />
       </div>
       <div hidden={active.owner !== "approvals"}>
         <ApprovalCenter active={active.owner === "approvals"} resumeOnly={active.id === "resume-review"} />
       </div>
-      <div hidden={active.owner !== "profile"}><ProfileSection /></div>
-      <div hidden={active.owner !== "documents"}><DocumentsSection /></div>
-      <div hidden={active.owner !== "knowledge"}><KnowledgeSection /></div>
+      <div hidden={active.owner !== "profile"}>{visited("profile") && <ProfileSection />}</div>
+      <div hidden={active.owner !== "documents"}>{visited("documents") && <DocumentsSection />}</div>
+      <div hidden={active.owner !== "knowledge"}>{visited("knowledge") && <KnowledgeSection />}</div>
       <div hidden={active.owner !== "general"}>
         <SettingsDirectory active={active.owner === "general"} integrationsOnly={active.id === "integrations"} />
-        <div hidden={active.id === "integrations"}><OnboardingSection /></div>
+        <div hidden={active.id === "integrations"}>{(active.id === "general" || visited("onboarding")) && <OnboardingSection />}</div>
       </div>
-      <div hidden={active.owner !== "providers"}><AISettingsSection /></div>
+      <div hidden={active.owner !== "providers"}>{visited("providers") && <AISettingsSection />}</div>
       <div hidden={active.owner !== "appearance"}>{appearance}</div>
       <div hidden={active.owner !== "diagnostics"}>{diagnostics}</div>
-    </div>
-  </div>;
+  </WorkspaceShell>;
 }

@@ -78,7 +78,7 @@ Apply the local D1 migration and run Wrangler using the instructions below after
 
 Run `node --test cloud/worker.test.mjs frontend/tests/service-worker.test.mjs` on Node 24 and run `python -m pytest tests/test_cloud_sync.py` in the backend environment. For Wrangler emulation, run `npx wrangler d1 migrations apply DB --local --config cloud/wrangler.toml --persist-to <test-state>` followed by `npx wrangler dev --config cloud/wrangler.toml --test-scheduled --persist-to <test-state>`. Use ignored `cloud/.dev.vars` with synthetic keys, the exact local origin, and `CLOUD_LOCAL=1`. For an outage, use local FRIDAY and pause new cloud scheduling by clearing `CLOUD_SCHEDULER`.
 
-Hosted execution capacity and live OAuth grants require an owner-reviewed smoke test. The cloud dashboard is a focused background-work view. The full private dashboard remains on the local or Tailscale profile.
+Hosted execution capacity and live OAuth grants require an owner-reviewed smoke test. The cloud dashboard uses the same workspace navigation as the local app and exposes public discovery, background notifications, the local queue and worker diagnostics. Use **Settings → Security** for cloud sign-out and worker revocation. The full private dashboard and exact approvals remain on the local or Tailscale profile.
 
 ## Optional Tailscale private HTTPS access (M9.1)
 

@@ -71,6 +71,7 @@
 | M11.5.3 — Dedicated workspaces and navigation | Grouped sidebar and mobile drawer |
 | M11.5.4 — Live agent visualization | Supervisor network and execution timeline |
 | M11.5.5 — Mobile and PWA experience | Responsive reviews and installable workspace |
+| M11.5.6 — Final interface polish | Shared local and cloud workspace shell |
 
 ## M0.5 verified results
 
@@ -587,3 +588,12 @@ This file records milestone status only; it does not define requirements for pen
 - The chosen theme applies before startup, and Appearance includes platform installation steps. An open workspace shows offline and reconnecting states. The cloud workspace reports local worker contact separately. The service worker still serves only a generic offline launch page, with no private caching or queued actions.
 - Headless Chrome verified layouts at 320, 390, 768, 844 and 1440 pixels wide, a keyboard-sized viewport, mobile drawer focus, both themes, startup timing, and an exact approved one-page LaTeX PDF in desktop and mobile previews. Chromium reported no installability errors. The standalone manifest, launcher and Apple touch icons, offline recovery and empty Cache Storage were checked. Physical device installation remains unverified.
 - Local Wrangler verified signed-in mobile cloud status, unavailable and connected worker states using an actual local heartbeat, reconnect, CSRF rejection and sign-out. All five local D1 migrations and Wrangler dry run passed. The 293 backend tests with real LaTeX and Ollama, 15 Worker and frontend tests, both production builds, TypeScript, npm audit and `pip check` passed.
+
+## M11.5.6 final polish and cloud interface consistency
+
+- Verified `cbbc816`. Both builds share the workspace shell, grouped sidebar, mobile drawer, mascot, appearance and status treatments. Cloud navigation exposes public listings, scheduled notifications, worker handoffs and diagnostics. Private records and exact approvals stay in the local workspace.
+- Local secondary panels load on first visit and retain their state during navigation. Cloud searches use one fetch per submission, and background reads pause while the page is hidden or on Appearance or Security.
+- In five cold headless mobile runs per build, median initial DOM nodes fell from 531 to 368, JavaScript transfer from 235,871 to 225,010 bytes, and API requests from six to five. Median composer readiness was 459 ms before and 481 ms after in this sample.
+- Headless Chrome completed 74 local and 13 cloud axe scans with zero violations in the configured WCAG A and AA rules. The checks covered desktop and mobile layouts, both themes, keyboard drawer focus and reduced motion. Local Wrangler verified sign-in, ranking, queue and worker status, reconnect, CSRF rejection and sign-out.
+- Both loopback builds returned the generic offline page and recovered through its retry link. Cache Storage stayed empty in both checks.
+- The 293 backend tests with real LaTeX and Ollama, 15 Worker and frontend tests, both production builds, TypeScript, npm audit, `pip check`, local D1 migrations and the Wrangler dry run passed. Hosted rollout and physical-device installation remain unverified. The Python public deployment gate remains in effect.

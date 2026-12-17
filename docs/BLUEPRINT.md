@@ -98,6 +98,7 @@ Testing and security are part of every milestone, not deferred to the end.
 | M11.5.3 | Dedicated workspaces and grouped navigation |
 | M11.5.4 | Live agent visualization and execution timeline |
 | M11.5.5 | Responsive mobile and installable web app experience |
+| M11.5.6 | Final interface polish and cloud consistency |
 | M12 | Benchmarks, documentation, and final demonstration |
 
 The roadmap gives direction only; milestone-specific instructions and architect approval define implementation scope.
@@ -114,6 +115,7 @@ The roadmap gives direction only; milestone-specific instructions and architect 
 - M11.5.3 groups the local dashboard under Main, Career and System. Preserve old links, browser history, open workspace state and access to the Approval center. Place theme and installation controls in Settings, connection checks in Agent Activity, and authenticated session controls in Security. Use a modal navigation drawer on narrow screens.
 - M11.5.4 shows the supervisor and six specialists in Agent Activity. Derive activity from the selected workflow's saved plan, checkpoints, approval records and redacted events. Animate connections only for recorded work in progress. Keep Workflows, History and Diagnostics separate from the live view.
 - M11.5.5 adapts navigation, the conversation composer, application reviews and PDF comparison to smaller viewports. Preserve theme across startup and standalone launch. Show distinct browser connectivity and cloud worker states. Keep offline launch limited to a generic retry page.
+- M11.5.6 shares the workspace shell, mobile navigation, theme and visual feedback across local and cloud builds. Keep cloud navigation limited to supported capabilities, distinguish worker handoffs from cloud reads, and preserve local review for private data and exact approvals.
 
 ### M5.2 application form inspection
 

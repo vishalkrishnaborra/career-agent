@@ -1,6 +1,7 @@
 "use client";
 
 import { apiFetch } from "./session";
+import { documentAccept, documentCategories, documentResponseError as responseError, uploadEvidence } from "./document-upload";
 
 import { useState } from "react";
 import type { FormEvent } from "react";
@@ -91,21 +92,6 @@ function isPreview(value: unknown): value is DocumentPreview {
   );
 }
 
-async function responseError(response: Response): Promise<string> {
-  try {
-    const body: unknown = await response.json();
-    if (
-      isRecord(body) &&
-      typeof body.detail === "string"
-    ) {
-      return body.detail;
-    }
-  } catch {
-    return `The request failed (${response.status}).`;
-  }
-  return `The request failed (${response.status}).`;
-}
-
 function statusLabel(status: DocumentStatus): string {
   switch (status) {
     case "insufficient_text":
@@ -117,25 +103,6 @@ function statusLabel(status: DocumentStatus): string {
     default:
       return "Text extracted";
   }
-}
-
-export const documentAccept = ".pdf,.docx,.txt,.md,.markdown,.tex,.latex";
-export const documentCategories = {
-  resume: "Resume", certificate: "Certificate", transcript: "Transcript",
-  project_report: "Project report", experience_letter: "Experience letter", other: "Other",
-} as const;
-
-export async function uploadEvidence(file: File, category: string) {
-  const response = await apiFetch("/api/documents", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/octet-stream",
-      "X-Document-Filename": encodeURIComponent(file.name),
-      "X-Document-Category": category,
-    },
-    body: file,
-  });
-  if (!response.ok) throw new Error(await responseError(response));
 }
 
 export default function DocumentsSection() {

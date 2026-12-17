@@ -4,7 +4,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { GoalPlan, type Approval, type GoalStep, type GoalProgress } from "./execution-controls";
 import { apiFetch } from "./session";
 import Mascot from "./mascot";
-import { uploadEvidence, documentAccept, documentCategories } from "./documents-section";
+import { uploadEvidence, documentAccept, documentCategories } from "./document-upload";
 
 type Thread = { id: string; updated?: string };
 type Job = { id: string; title: string | null; company: string | null; score?: number; eligibility?: string };
