@@ -235,7 +235,8 @@ export default function CloudWorkspace({ online, appearance, diagnostics, sessio
         <ul className="cloud-records">{snapshot?.tasks.map((task) => <li key={task.id}>
           <strong>{task.title}</strong>
           <p>{capabilityLabels[task.capability as keyof typeof capabilityLabels] ?? task.capability} · {
-            task.reason && ["leased", "released"].includes(task.state) ? interventions[task.reason] ?? labels[task.state]
+            task.capability === "documents" && task.reason === "unavailable" ? "Listing imported. Start document preparation in the local workspace."
+              : task.reason && ["leased", "released"].includes(task.state) ? interventions[task.reason] ?? labels[task.state]
               : task.state === "completed" && task.capability !== "import" ? "Completed locally" : labels[task.state] ?? task.state
           }</p>
           {task.state === "queued" && <button className={button} type="button" disabled={disabled} onClick={() => void act(async () => {

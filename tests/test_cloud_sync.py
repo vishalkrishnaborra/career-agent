@@ -168,5 +168,6 @@ def test_worker_recovers_connection_and_isolates_manual_handoffs(tmp_path, monke
     assert len(prepared) == 1
     assert sync_requests == ["0", "0"]
     assert [b'"state":"released"' in payload for payload in receipts] == [True, True, False]
+    assert b'"reason":"unavailable"' in receipts[1]
     with store._connection() as db:
         assert db.execute("SELECT count(*) FROM jobs").fetchone()[0] == 1

@@ -206,15 +206,20 @@ async function workerRequest(request, env, url) {
         ![body.id, body.lease].every((item) => typeof item === "string" && /^[a-f0-9-]{36}$/.test(item)) ||
         !(body.state === "deferred" ? pendingReasons.has(body.reason)
           : allowedKinds.has(body.state) && (body.reason === undefined ||
-            (body.state === "released" && terminalReasons.has(body.reason))))) return json({ error: "Invalid receipt" }, 400);
+            (body.state === "released" && (terminalReasons.has(body.reason) || body.reason === "needs_review"))))) {
+      return json({ error: "Invalid receipt" }, 400);
+    }
     const deferred = body.state === "deferred";
     const row = await env.DB.prepare(`UPDATE tasks SET state=?,lease_until=CASE WHEN ? THEN lease_until ELSE 0 END,
       worker_reason=? WHERE id=? AND lease=? AND ((state='leased' AND lease_until>? AND expires>?)
         OR (state=? AND state<>'leased' AND worker_reason IS ?))
       AND (SELECT CASE WHEN revoked=1 THEN '' ELSE digest END FROM worker_registration WHERE singleton=1) IS ?
-      AND (? IS NULL OR capability IN ('browser','inference'))
+      AND (? IS NULL OR
+        (capability IN ('browser','inference') AND (? <> 'needs_review' OR ?)) OR
+        (capability='documents' AND NOT ? AND ? IN ('needs_review','unavailable')))
       RETURNING id`).bind(deferred ? "leased" : body.state, deferred ? 1 : 0, body.reason ?? null,
-        body.id, body.lease, now, now, body.state, body.reason ?? null, workerDigest, body.reason ?? null).first();
+        body.id, body.lease, now, now, body.state, body.reason ?? null, workerDigest,
+        body.reason ?? null, body.reason ?? null, deferred ? 1 : 0, deferred ? 1 : 0, body.reason ?? null).first();
     return row ? json({ accepted: true }) : json({ error: "Lease unavailable" }, 409);
   }
   return json({ error: "Not found" }, 404);

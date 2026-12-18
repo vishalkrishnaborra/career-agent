@@ -104,6 +104,8 @@ Run `node --test cloud/worker.test.mjs frontend/tests/service-worker.test.mjs` o
 
 Hosted execution capacity and live OAuth grants require an owner-reviewed smoke test. The cloud dashboard uses the same workspace navigation as the local app and exposes public discovery, background notifications, the local queue and worker diagnostics. Use **Settings → Security** for cloud sign-out and worker revocation. The full private dashboard and exact approvals remain on the local or Tailscale profile.
 
+For a document preparation handoff, the worker imports the public listing and calls the existing loopback Supervisor with the cloud task ID. A successful handoff means the Supervisor accepted the request for local review. It does not confirm PDF generation or approval. If the Supervisor cannot accept the request, the queue reports that document preparation must start in the local workspace. Only a bounded status code returns to the cloud.
+
 ## Optional Tailscale private HTTPS access (M9.1)
 
 **Tailscale Serve on the Personal plan** remains available for private access to the existing Next.js and FastAPI processes on the owner host. Enrolled devices can use the authenticated dashboard and install the PWA at its HTTPS origin. Both application listeners bind to loopback. This option depends on the owner host and is separate from independent scheduled cloud work.

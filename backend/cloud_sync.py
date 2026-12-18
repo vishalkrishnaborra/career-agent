@@ -215,11 +215,11 @@ def import_task(client, store, prepare=None, dispatch=None, *, source_origin=Non
     with store._connection(write=True) as db:
         job_id = _apply_listing(store, db, source_origin or str(client.base_url).rstrip("/"),
                                 {key: value for key, value in task["listing"].items() if key != "url"}, True)
-    if capability == "documents" and prepare:
-        prepare(task["id"], job_id)
     receipt = {
         "id": task["id"], "lease": task["lease"], "state": "completed" if capability == "import" else "released",
     }
+    if capability == "documents":
+        receipt["reason"] = "needs_review" if prepare and prepare(task["id"], job_id) else "unavailable"
     if capability in ("browser", "inference") and dispatch:
         outcome = dispatch(capability, task["id"], job_id)
         if outcome == "succeeded":
@@ -310,8 +310,8 @@ def main():
                                                         "request_id": request_id, "job_ids": [job_id]})
                             response.raise_for_status()
                         except httpx.HTTPError:
-                            # Import succeeded. Keep the owner handoff if the supervisor could not start.
-                            return
+                            return False
+                        return True
                     def dispatch(capability, request_id, job_id):
                         response = local.post(f"/api/workflows/local-worker/{capability}/{job_id}/{request_id}",
                                               headers={"Authorization": f"Bearer {local_token}"})

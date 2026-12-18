@@ -446,6 +446,11 @@ test("deferred worker outcomes are redacted and do not block other queued jobs",
   assert.equal((await finish(retry, "released", "failed")).status, 409);
   const dashboard = await (await send(env, "/api/cloud", { headers: owner })).json();
   assert.equal(dashboard.tasks.find((task) => task.id === retry.id).reason, "captcha");
+  assert.equal((await send(env, "/api/cloud/queue", { method: "POST", headers: owner,
+    body: JSON.stringify({ job_seq: 1, capability: "documents" }) })).status, 202);
+  const documents = await claim();
+  assert.equal((await finish(documents, "deferred", "needs_review")).status, 409);
+  assert.equal((await finish(documents, "released", "needs_review")).status, 200);
 });
 
 test("backup and rollback preserve public queue state but rotated secrets fence restored credentials", async () => {
