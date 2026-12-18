@@ -87,7 +87,12 @@ export async function ownerWorkspace(request, env, url, owner, expires, reply) {
     }
     return reply({ pending: true }, 202);
   }
-  return reply({ result: JSON.parse(await crypt(env, row.response, id, "workspace-response", true)), status: row.status });
+  const result = JSON.parse(await crypt(env, row.response, id, "workspace-response", true));
+  if (row.status >= 200 && row.status < 300) {
+    await env.DB.prepare(`INSERT INTO schedule(name,status,checked) VALUES('workspace_delivery','ok',?)
+      ON CONFLICT(name) DO UPDATE SET checked=excluded.checked WHERE schedule.checked<=?`).bind(now, now - 15000).run();
+  }
+  return reply({ result, status: row.status });
 }
 
 export async function workerWorkspace(request, env, url, digest, reply) {

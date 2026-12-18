@@ -158,6 +158,7 @@ test("workspace relay scopes destinations and never reclaims an uncertain write"
   })).status, 200);
   const result = await (await send(env, readPath, { headers: owner })).json();
   assert.deepEqual(result, { status: 200, result: { type: "application/pdf", data: "JVBERi0=" } });
+  assert.ok(db.prepare("SELECT checked FROM schedule WHERE name='workspace_delivery'").get().checked > 0);
   assert.equal((await send(env, readPath, { method: "DELETE", headers: owner })).status, 200);
   assert.equal((await send(env, readPath, { headers: owner })).status, 404);
 });

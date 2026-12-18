@@ -220,21 +220,40 @@ export default function ConversationPanel({ activeWorkspace, home }: { activeWor
     if (!activeWorkspace || !home) return;
     const controller = new AbortController();
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-    void apiFetch("/api/briefings/home?" + new URLSearchParams({ timezone }), { signal: controller.signal })
-      .then(async (response) => {
-        if (!response.ok) throw new Error();
+    let inFlight = false;
+    let retry: ReturnType<typeof setTimeout>;
+    async function loadBrief() {
+      if (inFlight || controller.signal.aborted) return;
+      clearTimeout(retry);
+      inFlight = true;
+      try {
+        const response = await apiFetch("/api/briefings/home?" + new URLSearchParams({ timezone }), {
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
+        });
+        if (!response.ok) throw new Error("Briefing unavailable");
         const summary: HomeBrief = await response.json();
         if (!controller.signal.aborted) {
           setBrief(summary);
           setBriefUnavailable(false);
         }
-      }).catch(() => {
+      } catch {
         if (!controller.signal.aborted) {
-          setBrief(undefined);
           setBriefUnavailable(true);
+          retry = setTimeout(() => void loadBrief(), 15000);
         }
-      });
-    return () => controller.abort();
+      } finally {
+        inFlight = false;
+      }
+    }
+    void loadBrief();
+    window.addEventListener("online", loadBrief);
+    window.addEventListener("focus", loadBrief);
+    return () => {
+      controller.abort();
+      clearTimeout(retry);
+      window.removeEventListener("online", loadBrief);
+      window.removeEventListener("focus", loadBrief);
+    };
   }, [activeWorkspace, home]);
 
   const selected = turns.find((item) => item.id === active);
@@ -422,7 +441,9 @@ export default function ConversationPanel({ activeWorkspace, home }: { activeWor
       {home && <section className="conversation-brief" aria-labelledby="today-brief">
         <h3 id="today-brief">Today’s briefing</h3>
         {brief ? <p>{brief.discovered} new listings · {brief.applications_created} application records · {brief.recorded_submissions} recorded submissions</p>
-          : <p>{briefUnavailable ? "Briefing unavailable." : "Loading today’s activity…"}</p>}
+          : !briefUnavailable && <p>Loading today’s activity…</p>}
+        {briefUnavailable && <p role="status">{brief ? "Showing the last briefing. " : "Today’s briefing could not be loaded. "}
+          FRIDAY will retry automatically.</p>}
         <div className="conversation-brief-actions">
           {!!brief?.interventions && <a href="#application-intervention">{brief.interventions} need attention</a>}
           {!!approvals && <a href="#approval-center">{approvals} pending reviews</a>}

@@ -121,7 +121,7 @@ async function dashboard(env, url) {
   const jobs = await publicListings(env, url);
   const heartbeat = status.find((item) => item.name === "worker");
   return json({ jobs, private_ranking: privateReadsEnabled(env),
-    status: status.filter((item) => !["worker", "sync", "workspace_relay"].includes(item.name)), tasks: pending,
+    status: status.filter((item) => !["worker", "sync", "workspace_relay", "workspace_delivery"].includes(item.name)), tasks: pending,
     sync: status.find((item) => item.name === "sync") ?? null,
     worker_seen: heartbeat?.checked ?? null });
 }
@@ -346,6 +346,7 @@ async function handle(request, env) {
       env.DB.prepare("DELETE FROM schedule WHERE name='worker'"),
       env.DB.prepare("DELETE FROM schedule WHERE name='sync'"),
       env.DB.prepare("DELETE FROM schedule WHERE name='workspace_relay'"),
+      env.DB.prepare("DELETE FROM schedule WHERE name='workspace_delivery'"),
     ]);
     return json({ revoked: true });
   }
