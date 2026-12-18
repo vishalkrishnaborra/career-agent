@@ -5,8 +5,13 @@ if ($Distribution -notmatch '^[A-Za-z0-9_-]+$') { throw "Use a valid WSL distrib
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent().Name
 $taskName = "FRIDAY Debian worker"
 # The live WSL command keeps Debian alive while Windows is signed in.
-$arguments = '-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command "& wsl.exe --distribution {0} --exec /bin/sleep infinity; exit 1"' -f $Distribution
-$action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument $arguments
+$python = & python.exe -c "import sys; print(sys.executable)"
+if ($LASTEXITCODE -ne 0) { throw "The existing Windows Python installation could not be located." }
+$pythonw = Join-Path (Split-Path -Parent $python) "pythonw.exe"
+if (-not (Test-Path -LiteralPath $pythonw -PathType Leaf)) { throw "The existing Windows Python installation must include pythonw.exe." }
+$keeper = Join-Path $PSScriptRoot "keep-debian-worker-silent.py"
+$arguments = '"{0}" {1}' -f $keeper, $Distribution
+$action = New-ScheduledTaskAction -Execute $pythonw -Argument $arguments
 $logon = New-ScheduledTaskTrigger -AtLogOn -User $identity
 # An external stop can bypass the standard failure-restart policy.
 $watchdog = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)
