@@ -235,7 +235,34 @@ def import_task(client, store, prepare=None, dispatch=None, *, source_origin=Non
     return True
 
 
-def run_worker(client, store, interval, prepare=None, *, origin=None, dispatch=None):
+def process_private_read(client, local, token, guard):
+    """Answer one scoped read using the existing local ranking service."""
+    task = _read(client, "POST", "/worker/v1/private-reads/claim")["task"]
+    if task is None:
+        return
+    if (not isinstance(task, dict) or task.get("operation") != "personal_ranking"
+            or not all(isinstance(task.get(name), str) and _LEASE.fullmatch(task[name]) for name in ("id", "lease"))
+            or type(task.get("expires")) is not int or task["expires"] <= time.time() * 1000):
+        raise ValueError("Invalid private read task.")
+    status, result = 503, {"error": "Local ranking is unavailable."}
+    if guard():
+        try:
+            ranked = _read(local, "GET", "/api/jobs/matching/ranked", params={"limit": 10},
+                           headers={"Authorization": f"Bearer {token}"})
+            result = {"items": [
+                {key: row[key] for key in ("title", "company", "eligibility", "score")}
+                for row in ranked["items"][:10]
+            ]}
+            status = 200
+        except _SYNC_ERRORS:
+            pass
+    if not guard():
+        status, result = 503, {"error": "Local workspace access is paused."}
+    _read(client, "POST", "/worker/v1/private-reads/finish",
+          json={"id": task["id"], "lease": task["lease"], "status": status, "result": result})
+
+
+def run_worker(client, store, interval, prepare=None, *, origin=None, dispatch=None, private_read=None):
     policy_store = WorkflowStore(store.path.parent)
     delay = sync_delay = interval
     next_sync = 0
@@ -251,6 +278,8 @@ def run_worker(client, store, interval, prepare=None, *, origin=None, dispatch=N
                 next_sync = 0
             else:
                 import_task(client, store, prepare, dispatch, source_origin=origin)
+                if private_read:
+                    private_read(may_read)
                 if delay > interval:
                     next_sync = 0
             delay = interval
@@ -323,8 +352,13 @@ def main():
                             raise ValueError("Invalid local execution status.")
                         return outcome
 
+                    private_read = None
+                    if local_token and os.environ.get("FRIDAY_CLOUD_PRIVATE_READS") == "1":
+                        def private_read(guard):
+                            process_private_read(client, local, local_token, guard)
+
                     run_worker(client, store, args.interval, prepare if local_token else None, origin=source_origin,
-                               dispatch=dispatch if local_token else None)
+                               dispatch=dispatch if local_token else None, private_read=private_read)
     except KeyboardInterrupt:
         return
     except (httpx.HTTPError, ValueError, KeyError, TypeError):

@@ -17,6 +17,7 @@ function setup(db = new DatabaseSync(":memory:"), migrate = true) {
     db.exec(readFileSync(new URL("./migrations/0003_background_sync.sql", import.meta.url), "utf8"));
     db.exec(readFileSync(new URL("./migrations/0004_worker_outcome.sql", import.meta.url), "utf8"));
     db.exec(readFileSync(new URL("./migrations/0005_session_revocation.sql", import.meta.url), "utf8"));
+    db.exec(readFileSync(new URL("./migrations/0006_private_reads.sql", import.meta.url), "utf8"));
   }
   const binding = {
     prepare(sql) {
@@ -42,6 +43,50 @@ function setup(db = new DatabaseSync(":memory:"), migrate = true) {
 function send(env, path, options = {}) {
   return worker.fetch(new Request(origin + path, options), env);
 }
+
+test("private ranking is durable, owner scoped, encrypted and lease fenced", async () => {
+  const { env, db } = setup();
+  const salt = Buffer.alloc(16, 4);
+  const key = createHmac("sha256", env.CLOUD_SESSION_KEY).update("friday-password:synthetic-ranking").digest();
+  env.CLOUD_SIGN_IN = "password";
+  env.CLOUD_PASSWORD_RECORD = "owner:" + salt.toString("hex") + ":" + pbkdf2Sync(key, salt, 100000, 32, "sha256").toString("hex");
+  env.CLOUD_PRIVATE_READ_KEY = "ab".repeat(32);
+  async function login() {
+    const r = await send(env, "/api/session", { method: "POST", headers: { Origin: origin },
+      body: JSON.stringify({ username: "owner", password: "synthetic-ranking" }) });
+    return { Cookie: r.headers.get("Set-Cookie").split(";")[0], "X-Friday-CSRF": (await r.json()).csrf, Origin: origin };
+  }
+  const path = "/api/cloud/private-reads/";
+  const owner = await login();
+  assert.equal((await send(env, path + "ranking", { method: "POST", headers: owner })).status, 202);
+  const queued = await send(env, path + "ranking", { method: "POST", headers: owner });
+  const id = (await queued.json()).id;
+  assert.equal((await send(env, path + id, { headers: owner })).status, 202);
+  assert.equal((await send(env, path + id, { headers: await login() })).status, 404);
+  assert.equal((await send(env, "/worker/v1/private-reads/claim", { method: "POST" })).status, 401);
+  const headers = await enroll(env);
+  const claim = async () => (await (await send(env, "/worker/v1/private-reads/claim", { method: "POST", headers })).json()).task;
+  const first = await claim();
+  const second = await claim();
+  const task = first.id === id ? first : second;
+  assert.equal(task.operation, "personal_ranking");
+  db.prepare("UPDATE private_reads SET lease_until=0 WHERE id=?").run(id);
+  const recovered = await claim();
+  assert.equal(recovered.id, id);
+  assert.notEqual(recovered.lease, task.lease);
+  const result = { items: [{ title: "Synthetic private match", company: null, eligibility: "unknown", score: 72 }] };
+  const finish = (lease) => send(env, "/worker/v1/private-reads/finish", { method: "POST", headers,
+    body: JSON.stringify({ id, lease, status: 200, result }) });
+  assert.equal((await finish("0".repeat(36))).status, 409);
+  assert.equal((await finish(task.lease)).status, 409);
+  assert.equal((await finish(recovered.lease)).status, 200);
+  assert.equal((await finish(recovered.lease)).status, 409);
+  const stored = db.prepare("SELECT request,response FROM private_reads WHERE id=?").get(id);
+  assert.ok(!stored.request.includes("personal_ranking") && !stored.response.includes("Synthetic private match"));
+  assert.deepEqual(await (await send(env, path + id, { headers: owner })).json(), result);
+  assert.equal((await send(env, "/api/session", { method: "DELETE", headers: owner })).status, 204);
+  assert.equal((await send(env, path + id, { headers: owner })).status, 401);
+});
 
 test("password mode accepts only the owner password and revokes a persistent session", async () => {
   const { env } = setup();

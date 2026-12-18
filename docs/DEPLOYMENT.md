@@ -106,6 +106,12 @@ Hosted execution capacity and live OAuth grants require an owner-reviewed smoke 
 
 For a document preparation handoff, the worker imports the public listing and calls the existing loopback Supervisor with the cloud task ID. A successful handoff means the Supervisor accepted the request for local review. It does not confirm PDF generation or approval. If the Supervisor cannot accept the request, the queue reports that document preparation must start in the local workspace. Only a bounded status code returns to the cloud.
 
+### Private ranking integration
+
+Apply `0006_private_reads.sql` before enabling the encrypted private-read queue. Provision a fresh 32-byte random key encoded as lowercase hex as the Worker secret `CLOUD_PRIVATE_READ_KEY`, then set `FRIDAY_CLOUD_PRIVATE_READS=1` in the Debian worker environment and restart it. Password mode, the existing owner session, CSRF checks, the enrolled worker and local workspace permissions remain required. This operation only calls the fixed loopback ranking route and returns a bounded job summary.
+
+Queued requests and results expire after at most five minutes. AES-GCM protects their stored contents in D1 and TLS protects the worker connection. The Cloudflare Worker processes the authorized result in memory. The relay does not store professional evidence or grant access to the other local workspaces. Clear the private-read key and disable the Debian setting to turn off ranking handoffs while keeping cloud discovery running.
+
 ## Optional Tailscale private HTTPS access (M9.1)
 
 **Tailscale Serve on the Personal plan** remains available for private access to the existing Next.js and FastAPI processes on the owner host. Enrolled devices can use the authenticated dashboard and install the PWA at its HTTPS origin. Both application listeners bind to loopback. This option depends on the owner host and is separate from independent scheduled cloud work.

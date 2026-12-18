@@ -1,4 +1,5 @@
 import { listingUrl, runSchedule } from "./scheduler.mjs";
+import { privateReadOwner, privateReadsEnabled, privateReadWorker } from "./private-reads.mjs";
 import { callbackPath, clearGoogle, googleReady, startGoogle, verifyGoogle } from "./google-sign-in.mjs";
 
 const encoder = new TextEncoder();
@@ -118,7 +119,7 @@ async function dashboard(env, url) {
     JOIN jobs ON jobs.seq=tasks.job_seq WHERE expires>? ORDER BY created DESC LIMIT 20`).bind(Date.now()).all();
   const jobs = await publicListings(env, url);
   const heartbeat = status.find((item) => item.name === "worker");
-  return json({ jobs,
+  return json({ jobs, private_ranking: privateReadsEnabled(env),
     status: status.filter((item) => !["worker", "sync"].includes(item.name)), tasks: pending,
     sync: status.find((item) => item.name === "sync") ?? null,
     worker_seen: heartbeat?.checked ?? null });
@@ -151,6 +152,9 @@ async function workerRequest(request, env, url) {
   }
   const now = Date.now();
   const workerDigest = registered.digest;
+  if (url.pathname.startsWith("/worker/v1/private-reads/")) {
+    return privateReadWorker(request, env, url, workerDigest, json);
+  }
   if ((request.method === "GET" && url.pathname === "/worker/v1/jobs") ||
       (request.method === "POST" && ['/worker/v1/claim','/worker/v1/heartbeat'].includes(url.pathname))) {
     await env.DB.prepare(`INSERT INTO schedule(name,status,checked) SELECT 'worker','contact',?
@@ -307,6 +311,9 @@ async function handle(request, env) {
   const value = await session(request, env);
   if (!value) return unauthorized();
   if (write && request.headers.get("X-Friday-CSRF") !== await csrfFor(value)) return json({ error: "Invalid request proof" }, 403);
+  if (url.pathname.startsWith("/api/cloud/private-reads/")) {
+    return privateReadOwner(request, env, url, await csrfFor("revocation:" + value), Number(value.split(".")[0]), json);
+  }
   if (url.pathname === "/api/session") {
     if (request.method === "GET") return json({ csrf: await csrfFor(value) });
     if (request.method === "DELETE") {
@@ -368,6 +375,11 @@ export default {
     }
   },
   scheduled(_event, env, ctx) {
-    if (configured(env, env.CLOUD_ORIGIN ?? "")) ctx.waitUntil(runSchedule(env));
+    if (configured(env, env.CLOUD_ORIGIN ?? "")) {
+      ctx.waitUntil(runSchedule(env));
+      if (privateReadsEnabled(env)) {
+        ctx.waitUntil(env.DB.prepare("DELETE FROM private_reads WHERE expires<=?").bind(Date.now()).run());
+      }
+    }
   },
 };

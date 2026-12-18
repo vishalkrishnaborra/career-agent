@@ -3,13 +3,42 @@ import time
 import httpx
 import pytest
 
-from backend.cloud_sync import import_task, sync_catalogue, sync_changes
+from backend.cloud_sync import import_task, process_private_read, sync_catalogue, sync_changes
 from backend.job_models import ManualJob
 from backend.jobs import JobStore
 
 ORIGIN = "https://friday.owner-test.workers.dev"
 LISTING = {"seq": 7, "board": "synthetic", "source_id": "42", "title": "Synthetic Analyst",
            "location": "Remote", "url": "https://job-boards.greenhouse.io/synthetic/jobs/42"}
+
+
+def test_private_ranking_maps_only_the_local_ranked_summary():
+    task = {"id": "a" * 36, "lease": "b" * 36, "operation": "personal_ranking",
+            "expires": int(time.time() * 1000) + 60_000}
+    results = []
+
+    def cloud(request):
+        if request.url.path.endswith("/claim"):
+            return httpx.Response(200, json={"task": task})
+        results.append(request.content)
+        return httpx.Response(200, json={"accepted": True})
+
+    def local(request):
+        assert request.method == "GET"
+        assert str(request.url) == "http://127.0.0.1:8000/api/jobs/matching/ranked?limit=10"
+        assert request.headers["Authorization"] == "Bearer synthetic"
+        return httpx.Response(200, json={"items": [{
+            "title": "Analyst", "company": "Example", "score": 72,
+            "eligibility": "unknown", "matched_qualifications": ["private evidence"],
+        }]})
+
+    with httpx.Client(base_url=ORIGIN, transport=httpx.MockTransport(cloud)) as client:
+        with httpx.Client(base_url="http://127.0.0.1:8000", transport=httpx.MockTransport(local)) as backend:
+            process_private_read(client, backend, "synthetic", lambda: True)
+            process_private_read(client, backend, "synthetic", lambda: False)
+    assert b'"score":72' in results[0]
+    assert b"private evidence" not in results[0]
+    assert b'"status":503' in results[1]
 
 
 def test_sync_updates_atomically_preserving_local_records(tmp_path):

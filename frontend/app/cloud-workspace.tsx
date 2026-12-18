@@ -11,7 +11,9 @@ type Snapshot = {
   tasks: { id: string; title: string; state: string; capability: string; reason: string | null }[];
   worker_seen: number | null;
   sync: { status: string; checked: number } | null;
+  private_ranking?: boolean;
 };
+type RankedItem = { title: string | null; company: string | null; eligibility: string; score: number };
 const button = "retry-button rounded-lg border px-4 py-2";
 const labels: Record<string, string> = {
   queued: "Waiting for local worker", leased: "Claimed by local worker", completed: "Imported locally",
@@ -91,6 +93,36 @@ export default function CloudWorkspace({ online, appearance, diagnostics, sessio
   const [capability, setCapability] = useState("import");
   const [refreshing, setRefreshing] = useState(true);
   const [revision, setRevision] = useState(0);
+  const [readId, setReadId] = useState<string>();
+  const [ranking, setRanking] = useState<RankedItem[]>();
+  const [rankingError, setRankingError] = useState("");
+
+  useEffect(() => {
+    if (!readId || !online || publicView) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function check() {
+      try {
+        const response = await apiFetch("/api/cloud/private-reads/" + readId, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (response.status === 202) {
+          timer = setTimeout(check, 10000);
+          return;
+        }
+        const result = await response.json();
+        if (controller.signal.aborted) return;
+        if (!response.ok) throw new Error(result.error ?? "Personal ranking is unavailable.");
+        setRanking(result.items);
+        setReadId(undefined);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setRankingError(error instanceof Error ? error.message : "Could not load personal ranking.");
+        setReadId(undefined);
+      }
+    }
+    void check();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [readId, online, publicView]);
 
   useEffect(() => {
     if (!fragment) return;
@@ -196,6 +228,22 @@ export default function CloudWorkspace({ online, appearance, diagnostics, sessio
       {current === pages.explore && <section className="info-panel cloud-panel">
         <p className="supporting-text">Scheduled public discovery and preliminary title ranking run in the cloud.</p>
         {searchForm}
+        {!publicView && snapshot?.private_ranking && <section aria-label="Personal ranking">
+          <button type="button" className={button} disabled={disabled || !!readId} onClick={() => void act(async () => {
+            setRanking(undefined);
+            setRankingError("");
+            const response = await apiFetch("/api/cloud/private-reads/ranking", { method: "POST" });
+            if (!response.ok) throw new Error("Could not queue personal ranking. Try again later.");
+            setReadId((await response.json()).id);
+          })}>Rank with my preferences</button>
+          {readId && <p role="status">Waiting for the local worker to rank your listings.</p>}
+          {rankingError && <p role="alert">{rankingError}</p>}
+          {ranking?.length === 0 && <p>No listings match your saved filters.</p>}
+          {!!ranking?.length && <ul className="cloud-records">{ranking.map((item, index) => <li key={index}>
+            <strong>{item.title ?? "Untitled listing"} · {item.company ?? "Unknown company"}</strong>
+            <p>Fit {item.score}/100 · {item.eligibility}</p>
+          </li>)}</ul>}
+        </section>}
         {snapshot?.jobs.length === 0 && <p className="supporting-text">No public listings from the latest discovery runs.</p>}
         {!publicView && !!snapshot?.jobs.length && <label className="cloud-handoff">Local handoff
           <select className="profile-input rounded-lg border p-2" value={capability} onChange={(event) => setCapability(event.target.value)}>
