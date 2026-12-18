@@ -112,6 +112,14 @@ Apply `0006_private_reads.sql` before enabling the encrypted private-read queue.
 
 Queued requests and results expire after at most five minutes. AES-GCM protects their stored contents in D1 and TLS protects the worker connection. The Cloudflare Worker processes the authorized result in memory. The relay does not store professional evidence or grant access to the other local workspaces. Clear the private-read key and disable the Debian setting to turn off ranking handoffs while keeping cloud discovery running.
 
+### Hosted private workspace relay
+
+Apply `0007_workspace_relay.sql` before deploying the matching Cloudflare build. Keep the existing password mode and private-read key. Set `CLOUD_WORKSPACE_RELAY = "1"` in the ignored owner Wrangler configuration and `FRIDAY_CLOUD_WORKSPACE_RELAY=1` in the Debian worker environment. Restart the outbound worker. The existing password session opens the same dashboard used locally, and **Cloud discovery and queue** opens the independent discovery view.
+
+Both ends enforce the allowlisted method and route. The worker uses its existing local bearer only on loopback and leaves workflow authorization and approval checks with the local backend. Private payloads traverse TLS and are encrypted in D1. The authenticated Worker processes authorized payloads in memory. The queue expires after five minutes, and the browser clears retrieved payloads. Expired writes retain a payload-free replay marker for one day. A request can be cancelled before claim. An interrupted claimed write is marked uncertain and is never retried by the relay. Check the existing local record before repeating it.
+
+Manage OAuth grants, credential replacement, and destructive profile removal in local FRIDAY. The relay bounds each request and response to about 540 KB before encoding. Open larger documents locally. The private dashboard depends on the Debian worker and loopback backend. Scheduled public discovery remains independent. Disable the two relay settings to return to the previous hosted view without changing private records or queue history.
+
 ## Optional Tailscale private HTTPS access (M9.1)
 
 **Tailscale Serve on the Personal plan** remains available for private access to the existing Next.js and FastAPI processes on the owner host. Enrolled devices can use the authenticated dashboard and install the PWA at its HTTPS origin. Both application listeners bind to loopback. This option depends on the owner host and is separate from independent scheduled cloud work.

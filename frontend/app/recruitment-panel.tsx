@@ -1,6 +1,6 @@
 "use client";
 
-import { apiFetch } from "./session";
+import { apiFetch, useHostedWorkspace } from "./session";
 
 import { useState } from "react";
 
@@ -18,6 +18,7 @@ const input = "profile-input block w-full rounded-lg border p-2";
 export default function RecruitmentPanel({ applications, onReview }: {
   applications: Application[]; onReview: () => Promise<void>;
 }) {
+  const hosted = useHostedWorkspace();
   const [status, setStatus] = useState<Status | null>(null);
   const [queue, setQueue] = useState<Queue | null>(null);
   const [offset, setOffset] = useState(0);
@@ -70,14 +71,15 @@ export default function RecruitmentPanel({ applications, onReview }: {
         setMessage(`Checked ${result.processed} messages and found ${result.recruitment} recruitment updates.` +
           (result.more ? " Synchronize again to continue." : ""));
       })}>Synchronize Gmail</button>}
-      {status?.connected && <button type="button" className={button} disabled={busy} onClick={() => void act(async () => {
+      {status?.connected && !hosted && <button type="button" className={button} disabled={busy} onClick={() => void act(async () => {
         await request("/gmail", "DELETE");
         setAuthorize("");
         await load();
       })}>Disconnect Gmail locally</button>}
     </div>
     {status && <p className="text-sm">{status.connected ? "Connected with read-only access." : "Gmail is disconnected."}</p>}
-    {status && !status.connected && <details>
+    {hosted && <p className="text-sm">Manage Gmail authorization in local FRIDAY.</p>}
+    {status && !status.connected && !hosted && <details>
       <summary>Configure Google OAuth client</summary>
       <form className="mt-2 space-y-2" onSubmit={(event) => {
         event.preventDefault();
@@ -94,7 +96,7 @@ export default function RecruitmentPanel({ applications, onReview }: {
         <button type="submit" className={button} disabled={busy}>Save OAuth client</button>
       </form>
     </details>}
-    {status?.configured && !status.connected && <button type="button" className={button} disabled={busy} onClick={() => void act(async () => {
+    {status?.configured && !status.connected && !hosted && <button type="button" className={button} disabled={busy} onClick={() => void act(async () => {
       const result = await request<{ url: string }>("/gmail/authorize", "POST");
       const url = new URL(result.url);
       if (url.origin !== "https://accounts.google.com" || url.pathname !== "/o/oauth2/v2/auth") throw new Error("Unexpected authorization destination.");

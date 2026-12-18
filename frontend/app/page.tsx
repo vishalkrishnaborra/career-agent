@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Dashboard from "./dashboard";
 import CloudWorkspace from "./cloud-workspace";
-import SessionGate, { apiFetch } from "./session";
+import SessionGate, { apiFetch, useHostedWorkspace } from "./session";
 import AppearanceControls from "./appearance-controls";
 import Mascot from "./mascot";
 import Startup from "./startup";
@@ -20,11 +20,34 @@ const statusLabel = { checking: "Connecting", connected: "Connected", disconnect
 const cloud = process.env.NEXT_PUBLIC_FRIDAY_CLOUD === "1";
 
 export default function Home() {
+  const hostedWorkspace = useHostedWorkspace();
+  const [cloudView, setCloudView] = useState(false);
+  const [workerSeen, setWorkerSeen] = useState<number | null>();
   const [branding, setBranding] = useState<Branding | null>(null);
   const [connection, setConnection] = useState<ConnectionState>("checking");
   const [appearanceTarget, setAppearanceTarget] = useState<HTMLDivElement | null>(null);
   const [sessionTarget, setSessionTarget] = useState<HTMLDivElement | null>(null);
   const probe = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (cloud) setCloudView(new URLSearchParams(window.location.search).get("view") === "cloud");
+  }, []);
+
+  useEffect(() => {
+    if (!cloud || !hostedWorkspace || cloudView) return;
+    const controller = new AbortController();
+    async function check() {
+      try {
+        const response = await apiFetch("/api/cloud/worker-status", { signal: controller.signal });
+        if (response.ok) setWorkerSeen((await response.json()).worker_seen);
+      } catch {
+        if (!controller.signal.aborted) setWorkerSeen(undefined);
+      }
+    }
+    void check();
+    const timer = setInterval(() => { if (!document.hidden) void check(); }, 30000);
+    return () => { controller.abort(); clearInterval(timer); };
+  }, [hostedWorkspace, cloudView]);
 
   const refreshConnection = useCallback(async (reconnect = true) => {
     probe.current?.abort();
@@ -106,6 +129,9 @@ export default function Home() {
           </div>
         </div>
         {cloud && <span className="workspace-environment">Cloud</span>}
+        {cloud && hostedWorkspace && <a className="retry-button" href={cloudView ? "/" : "/?view=cloud"}>
+          {cloudView ? "Personal workspace" : "Cloud discovery and queue"}
+        </a>}
         {connection === "disconnected" && <details>
           <summary>Connection unavailable</summary>
           {diagnostics}
@@ -114,9 +140,13 @@ export default function Home() {
       {(connection === "offline" || connection === "reconnecting") && <div className="connection-banner"><WorkspaceNotice tone="warning">
         {connection === "offline" ? "You’re offline. Reconnect to load records or finish actions." : "Reconnecting to your workspace…"}
       </WorkspaceNotice></div>}
+      {cloud && hostedWorkspace && !cloudView && workerSeen !== undefined &&
+        (!workerSeen || Date.now() - workerSeen >= 180000) && <div className="connection-banner">
+          <WorkspaceNotice tone="warning">Local worker unavailable. Private requests wait for it to reconnect.</WorkspaceNotice>
+        </div>}
       <AppearanceControls target={appearanceTarget} />
       <div id="workspace" tabIndex={-1}>
-        <SessionGate sessionTarget={sessionTarget}>{cloud ?
+        <SessionGate sessionTarget={sessionTarget}>{cloud && (!hostedWorkspace || cloudView) ?
           <CloudWorkspace online={connection !== "offline"} appearance={<div ref={setAppearanceTarget} />}
             diagnostics={diagnostics} session={<div ref={setSessionTarget} />} /> :
           <Dashboard appearance={<div ref={setAppearanceTarget} />} diagnostics={diagnostics} session={<div ref={setSessionTarget} />} />}

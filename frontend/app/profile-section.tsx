@@ -1,6 +1,6 @@
 "use client";
 
-import { apiFetch } from "./session";
+import { apiFetch, useHostedWorkspace } from "./session";
 
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
@@ -137,6 +137,7 @@ async function errorMessage(response: Response): Promise<string> {
 }
 
 export default function ProfileSection() {
+  const hosted = useHostedWorkspace();
   const [profile, setProfile] = useState<Profile | null>(null);
   const [status, setStatus] = useState<ProfileStatus>("loading");
   const [profileRefresh, setProfileRefresh] = useState(0);
@@ -441,7 +442,8 @@ export default function ProfileSection() {
                   : "Private information is encrypted before it is saved."}
                 {" "}Leave fields blank to keep existing values.
               </p>
-              <div className="mt-4 grid gap-4 md:grid-cols-2">
+              {hosted && <p className="supporting-text mt-2">Edit contact and identity details in local FRIDAY.</p>}
+              <fieldset disabled={hosted} className="mt-4 grid gap-4 md:grid-cols-2">
                 <label className="profile-field">
                   Full name
                   <input
@@ -480,10 +482,11 @@ export default function ProfileSection() {
                     onChange={(event) => setResidence(event.target.value)}
                   />
                 </label>
-              </div>
+              </fieldset>
               <label className="profile-check mt-4">
                 <input
                   className="profile-checkbox"
+                  disabled={hosted}
                   type="checkbox"
                   checked={confirmPersonalDetails}
                   onChange={(event) =>

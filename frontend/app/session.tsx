@@ -2,6 +2,7 @@
 
 import { FormEvent, ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { hostedRequest } from "./hosted-transport";
 
 type SessionState = "checking" | "active" | "local" | "public" | "signed_out" | "unavailable";
 const csrfHeader = "X-Friday-CSRF";
@@ -9,14 +10,16 @@ const channelName = "friday-dashboard-session";
 
 let state: SessionState = "checking";
 let csrf: string | null = null;
+let workspace = false;
 let revision = 0;
 const listeners = new Set<() => void>();
 
-function session(next: SessionState, token: string | null = null) {
+function session(next: SessionState, token: string | null = null, fullWorkspace = false) {
   revision += 1;
   csrf = token;
-  if (state !== next) {
+  if (state !== next || workspace !== fullWorkspace) {
     state = next;
+    workspace = fullWorkspace;
     listeners.forEach((notify) => notify());
   }
 }
@@ -40,7 +43,11 @@ export async function apiFetch(path: string, options: RequestInit = {}): Promise
   if (expected && !["GET", "HEAD", "OPTIONS"].includes((options.method ?? "GET").toUpperCase())) {
     headers.set(csrfHeader, expected);
   }
-  const response = await request(path, { ...options, headers });
+  const endpoint = new URL(path, window.location.origin).pathname;
+  const localWorkspace = cloud && workspace && expected && !/^\/api\/(?:cloud(?:\/|$)|session(?:\/|$)|branding$|health$)/.test(endpoint);
+  const response = localWorkspace
+    ? await hostedRequest(request, path, options, expected)
+    : await request(path, { ...options, headers });
   if (response.status === 401 && response.headers.has("WWW-Authenticate") && expected && csrf === expected) session("signed_out");
   return response;
 }
@@ -61,7 +68,7 @@ async function recover(signal?: AbortSignal) {
     if (signal?.aborted || started !== revision) return;
     if (result?.mode === "local") session("local");
     else if (cloud && result?.mode === "public") session("public");
-    else if (result) session("active", sessionToken(result));
+    else if (result) session("active", sessionToken(result), cloud && result.workspace === true);
     else if (response.status === 401) session("signed_out");
     else if (state !== "active" && state !== "local") session("unavailable");
   } catch {
@@ -74,6 +81,10 @@ const cloud = process.env.NEXT_PUBLIC_FRIDAY_CLOUD === "1";
 
 export function useDashboardSession() {
   return useSyncExternalStore(subscribe, () => state, () => "checking");
+}
+
+export function useHostedWorkspace() {
+  return useSyncExternalStore(subscribe, () => workspace, () => false);
 }
 
 export default function SessionGate({ children, sessionTarget }: { children: ReactNode; sessionTarget?: HTMLElement | null }) {
@@ -148,7 +159,8 @@ export default function SessionGate({ children, sessionTarget }: { children: Rea
         const failure = await response.json().catch(() => null);
         throw new Error(failure?.detail || failure?.error || "Sign-in is unavailable.");
       }
-      session("active", sessionToken(await response.json()));
+      const result = await response.json();
+      session("active", sessionToken(result), cloud && result.workspace === true);
       channel.current?.postMessage("signed_in");
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Sign-in failed. Try again.");

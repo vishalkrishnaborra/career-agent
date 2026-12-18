@@ -1,6 +1,6 @@
 "use client";
 
-import { apiFetch } from "./session";
+import { apiFetch, useHostedWorkspace } from "./session";
 
 import { useEffect, useState } from "react";
 
@@ -22,6 +22,7 @@ export default function OutreachPanel({ applications, selected, requested, follo
   followUps: boolean;
   applications: App[]; selected: App | null; requested?: { id: string; application?: string } | null;
 }) {
+  const hosted = useHostedWorkspace();
   const [sender, setSender] = useState<Sender | null>(null);
   const [queue, setQueue] = useState<Queue | null>(null);
   const [history, setHistory] = useState<History | null>(null);
@@ -98,7 +99,8 @@ export default function OutreachPanel({ applications, selected, requested, follo
     {sender && <details hidden={followUps} className="space-y-2">
       <summary>Separate Gmail send permission {sender.sender ? ` · ${sender.sender}` : ""}</summary>
       <p className="text-sm">Connect read-only Gmail first. Sending uses a distinct Google OAuth client and the same mailbox.</p>
-      {!sender.granted && <form className="space-y-2" onSubmit={(event) => {
+      {hosted && <p>Manage Gmail sending authorization in local FRIDAY.</p>}
+      {!sender.granted && !hosted && <form className="space-y-2" onSubmit={(event) => {
         event.preventDefault();
         const form = event.currentTarget;
         const fields = new FormData(form);
@@ -112,14 +114,14 @@ export default function OutreachPanel({ applications, selected, requested, follo
         <label>Send client secret<input className={input} name="secret" required type="password" autoComplete="off" maxLength={255} /></label>
         <button type="submit" className={button} disabled={busy}>Save sending client</button>
       </form>}
-      {sender.configured && !sender.granted && <button className={button} type="button" disabled={busy} onClick={() => void act(async () => {
+      {sender.configured && !sender.granted && !hosted && <button className={button} type="button" disabled={busy} onClick={() => void act(async () => {
         const response = await request<{ url: string }>("/gmail/send/authorize", "POST");
         const url = new URL(response.url);
         if (url.origin !== "https://accounts.google.com" || url.pathname !== "/o/oauth2/v2/auth") throw new Error("Unexpected authorization destination.");
         setOauth(url.href);
       })}>Prepare sending consent</button>}
       {oauth && <p><a className="underline" href={oauth} target="_blank" rel="noopener noreferrer">Authorize Gmail sending in Google</a></p>}
-      {sender.granted && <button className={button} type="button" disabled={busy} onClick={() => void act(async () => {
+      {sender.granted && !hosted && <button className={button} type="button" disabled={busy} onClick={() => void act(async () => {
         setSender(await request<Sender>("/gmail/send", "DELETE"));
       })}>Disconnect sending locally</button>}
     </details>}

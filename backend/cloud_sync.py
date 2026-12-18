@@ -5,12 +5,14 @@ import json
 import os
 import re
 import random
+import threading
 import time
 from pathlib import Path
 
 import httpx
 
 from backend.config import PROJECT_ROOT
+from backend.cloud_workspace import relay_workspace
 from backend.job_models import JobData, JobError, ManualJob
 from backend.jobs import JobStore
 from backend.workflow_store import WorkflowStore
@@ -357,8 +359,33 @@ def main():
                         def private_read(guard):
                             process_private_read(client, local, local_token, guard)
 
-                    run_worker(client, store, args.interval, prepare if local_token else None, origin=source_origin,
-                               dispatch=dispatch if local_token else None, private_read=private_read)
+                    stop = threading.Event()
+                    workspace_thread = None
+                    if local_token and os.environ.get("FRIDAY_CLOUD_WORKSPACE_RELAY") == "1":
+                        def workspace():
+                            policies = WorkflowStore(store.path.parent)
+
+                            def may_read():
+                                policy, stopped = policies.policy()
+                                return policy.allow_workspace_reads and not stopped
+
+                            with (
+                                httpx.Client(base_url=origin, timeout=15, trust_env=False, follow_redirects=False,
+                                             headers={"Authorization": f"Bearer {token}"}) as relay,
+                                httpx.Client(base_url="http://127.0.0.1:8000", timeout=90,
+                                             trust_env=False, follow_redirects=False) as backend,
+                            ):
+                                relay_workspace(relay, backend, local_token, may_read, stop)
+
+                        workspace_thread = threading.Thread(target=workspace, name="hosted-workspace", daemon=True)
+                        workspace_thread.start()
+                    try:
+                        run_worker(client, store, args.interval, prepare if local_token else None, origin=source_origin,
+                                   dispatch=dispatch if local_token else None, private_read=private_read)
+                    finally:
+                        stop.set()
+                        if workspace_thread:
+                            workspace_thread.join(timeout=2)
     except KeyboardInterrupt:
         return
     except (httpx.HTTPError, ValueError, KeyError, TypeError):

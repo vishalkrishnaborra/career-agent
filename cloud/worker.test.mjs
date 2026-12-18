@@ -18,6 +18,7 @@ function setup(db = new DatabaseSync(":memory:"), migrate = true) {
     db.exec(readFileSync(new URL("./migrations/0004_worker_outcome.sql", import.meta.url), "utf8"));
     db.exec(readFileSync(new URL("./migrations/0005_session_revocation.sql", import.meta.url), "utf8"));
     db.exec(readFileSync(new URL("./migrations/0006_private_reads.sql", import.meta.url), "utf8"));
+    db.exec(readFileSync(new URL("./migrations/0007_workspace_relay.sql", import.meta.url), "utf8"));
   }
   const binding = {
     prepare(sql) {
@@ -111,6 +112,52 @@ test("password mode accepts only the owner password and revokes a persistent ses
   assert.equal((await send(env, "/api/cloud", { headers })).status, 401);
   for (let attempt = 0; attempt < 8; attempt++) assert.equal((await login("wrong")).status, 401);
   assert.equal((await login(passphrase)).status, 429);
+});
+
+test("workspace relay scopes destinations and never reclaims an uncertain write", async () => {
+  const { env, db } = setup();
+  const salt = Buffer.alloc(16, 3);
+  const passphrase = "synthetic workspace relay";
+  const password = pbkdf2Sync(createHmac("sha256", env.CLOUD_SESSION_KEY).update("friday-password:" + passphrase).digest(),
+    salt, 100000, 32, "sha256").toString("hex");
+  Object.assign(env, { CLOUD_SIGN_IN: "password", CLOUD_WORKSPACE_RELAY: "1",
+    CLOUD_PRIVATE_READ_KEY: "ee".repeat(32), CLOUD_PASSWORD_RECORD: "owner:" + salt.toString("hex") + ":" + password });
+  const login = await send(env, "/api/session", { method: "POST", headers: { Origin: origin },
+    body: JSON.stringify({ username: "owner", password: passphrase }) });
+  const signed = await login.json();
+  assert.equal(signed.workspace, true);
+  const owner = { Origin: origin, Cookie: login.headers.get("Set-Cookie").split(";")[0], "X-Friday-CSRF": signed.csrf };
+  const id = crypto.randomUUID();
+  const endpoint = "/api/cloud/workspace/" + id;
+  const submit = (path, method = "POST") => send(env, endpoint, { method: "POST", headers: owner,
+    body: JSON.stringify({ path, method, type: "", data: "" }) });
+  assert.equal((await submit("/api/workflows/local-worker/browser/x/y")).status, 403);
+  assert.equal((await submit("/api/jobs/../profile/sensitive")).status, 403);
+  assert.equal((await submit("/api/conversations")).status, 202);
+  assert.equal((await submit("/api/conversations")).status, 202);
+  assert.equal((await send(env, endpoint, { headers: owner })).status, 202);
+  const workerHeaders = await enroll(env);
+  const claim = async () => (await (await send(env, "/worker/v1/workspace/claim", { method: "POST", headers: workerHeaders })).json()).task;
+  const task = await claim();
+  assert.equal(task.command.path, "/api/conversations");
+  assert.equal((await send(env, endpoint, { method: "DELETE", headers: owner })).status, 409);
+  db.prepare("UPDATE private_reads SET lease_until=0 WHERE id=?").run(id);
+  assert.equal(await claim(), null);
+  assert.equal((await send(env, endpoint, { headers: owner })).status, 409);
+  const readId = crypto.randomUUID();
+  const readPath = "/api/cloud/workspace/" + readId;
+  assert.equal((await send(env, readPath, { method: "POST", headers: owner, body: JSON.stringify({
+    path: "/api/tailoring/drafts/example/comparison-pdf?version=1", method: "GET", type: "", data: "",
+  }) })).status, 202);
+  const preview = await claim();
+  assert.equal(preview.id, readId);
+  assert.equal((await send(env, "/worker/v1/workspace/finish", { method: "POST", headers: workerHeaders,
+    body: JSON.stringify({ id: readId, lease: preview.lease, status: 200, type: "application/pdf", data: "JVBERi0=" }),
+  })).status, 200);
+  const result = await (await send(env, readPath, { headers: owner })).json();
+  assert.deepEqual(result, { status: 200, result: { type: "application/pdf", data: "JVBERi0=" } });
+  assert.equal((await send(env, readPath, { method: "DELETE", headers: owner })).status, 200);
+  assert.equal((await send(env, readPath, { headers: owner })).status, 404);
 });
 
 test("public development mode exposes only public job fields and keeps worker authentication", async () => {

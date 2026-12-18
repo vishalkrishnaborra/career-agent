@@ -4,12 +4,24 @@ import httpx
 import pytest
 
 from backend.cloud_sync import import_task, process_private_read, sync_catalogue, sync_changes
+from backend.cloud_workspace import allowed_route
 from backend.job_models import ManualJob
 from backend.jobs import JobStore
 
 ORIGIN = "https://friday.owner-test.workers.dev"
 LISTING = {"seq": 7, "board": "synthetic", "source_id": "42", "title": "Synthetic Analyst",
            "location": "Remote", "url": "https://job-boards.greenhouse.io/synthetic/jobs/42"}
+
+
+def test_workspace_routes_accept_reviewed_methods_and_refuse_credential_ingress():
+    assert allowed_route("POST", "/api/conversations/abc/messages")
+    assert allowed_route("GET", "/api/tailoring/drafts/abc/comparison-pdf?version=1")
+    assert allowed_route("POST", "/api/applications/abc/execution/review")
+    assert not allowed_route("GET", "//another-host/api/profile")
+    assert not allowed_route("GET", "/api/conversations/%2e%2e/session")
+    assert not allowed_route("POST", "/api/workflows/local-worker/browser/job/request")
+    assert not allowed_route("PUT", "/api/communications/calendar")
+    assert not allowed_route("DELETE", "/api/ai/key")
 
 
 def test_private_ranking_maps_only_the_local_ranked_summary():

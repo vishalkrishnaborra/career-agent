@@ -1,5 +1,6 @@
 import { listingUrl, runSchedule } from "./scheduler.mjs";
 import { privateReadOwner, privateReadsEnabled, privateReadWorker } from "./private-reads.mjs";
+import { cleanupWorkspace, ownerWorkspace, workerWorkspace, workspaceEnabled } from "./workspace-relay.mjs";
 import { callbackPath, clearGoogle, googleReady, startGoogle, verifyGoogle } from "./google-sign-in.mjs";
 
 const encoder = new TextEncoder();
@@ -155,6 +156,9 @@ async function workerRequest(request, env, url) {
   if (url.pathname.startsWith("/worker/v1/private-reads/")) {
     return privateReadWorker(request, env, url, workerDigest, json);
   }
+  if (url.pathname.startsWith("/worker/v1/workspace/")) {
+    return workerWorkspace(request, env, url, workerDigest, json);
+  }
   if ((request.method === "GET" && url.pathname === "/worker/v1/jobs") ||
       (request.method === "POST" && ['/worker/v1/claim','/worker/v1/heartbeat'].includes(url.pathname))) {
     await env.DB.prepare(`INSERT INTO schedule(name,status,checked) SELECT 'worker','contact',?
@@ -300,7 +304,7 @@ async function handle(request, env) {
       if (!attempt) return json({ error: "Too many sign-in attempts. Try again in five minutes." }, 429);
       if (!await passwordMatches(env, body, password)) return unauthorized();
       const value = await makeSession(env, googleSessionAge);
-      return json({ csrf: await csrfFor(value) }, 201, { "Set-Cookie": cookie(value, googleSessionAge) });
+      return json({ csrf: await csrfFor(value), workspace: workspaceEnabled(env) }, 201, { "Set-Cookie": cookie(value, googleSessionAge) });
     }
     if (typeof body?.code !== "string" || !await equal(body.code, env.CLOUD_OWNER_TOKEN)) return unauthorized();
     const value = await makeSession(env);
@@ -311,11 +315,14 @@ async function handle(request, env) {
   const value = await session(request, env);
   if (!value) return unauthorized();
   if (write && request.headers.get("X-Friday-CSRF") !== await csrfFor(value)) return json({ error: "Invalid request proof" }, 403);
+  if (url.pathname.startsWith("/api/cloud/workspace/")) {
+    return ownerWorkspace(request, env, url, await csrfFor("revocation:" + value), Number(value.split(".")[0]), json);
+  }
   if (url.pathname.startsWith("/api/cloud/private-reads/")) {
     return privateReadOwner(request, env, url, await csrfFor("revocation:" + value), Number(value.split(".")[0]), json);
   }
   if (url.pathname === "/api/session") {
-    if (request.method === "GET") return json({ csrf: await csrfFor(value) });
+    if (request.method === "GET") return json({ csrf: await csrfFor(value), workspace: workspaceEnabled(env) });
     if (request.method === "DELETE") {
       await env.DB.batch([
         env.DB.prepare(`DELETE FROM revoked_dashboard_sessions WHERE digest IN
@@ -327,6 +334,10 @@ async function handle(request, env) {
     }
   }
   if (request.method === "GET" && url.pathname === "/api/cloud") return dashboard(env, url);
+  if (request.method === "GET" && url.pathname === "/api/cloud/worker-status") {
+    const record = await env.DB.prepare("SELECT checked FROM schedule WHERE name='worker'").first();
+    return json({ worker_seen: record?.checked ?? null });
+  }
   if (request.method === "POST" && url.pathname === "/api/cloud/revoke-worker") {
     await env.DB.batch([
       env.DB.prepare(`INSERT INTO worker_registration(singleton,digest,enrollment,revoked) VALUES(1,'',?,1)
@@ -378,7 +389,7 @@ export default {
     if (configured(env, env.CLOUD_ORIGIN ?? "")) {
       ctx.waitUntil(runSchedule(env));
       if (privateReadsEnabled(env)) {
-        ctx.waitUntil(env.DB.prepare("DELETE FROM private_reads WHERE expires<=?").bind(Date.now()).run());
+        ctx.waitUntil(cleanupWorkspace(env, Date.now()));
       }
     }
   },

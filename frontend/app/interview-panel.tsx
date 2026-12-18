@@ -1,6 +1,6 @@
 "use client";
 
-import { apiFetch } from "./session";
+import { apiFetch, useHostedWorkspace } from "./session";
 
 import { useEffect, useRef, useState } from "react";
 
@@ -21,6 +21,7 @@ export default function InterviewPanel({ applications, requested }: {
   applications: App[];
   requested?: { id: string } | null;
 }) {
+  const hosted = useHostedWorkspace();
   const [grant, setGrant] = useState<Connection | null>(null);
   const [data, setData] = useState<{ items: Record[]; sources: Source[] } | null>(null);
   const [record, setRecord] = useState<Record | null>(null);
@@ -102,7 +103,8 @@ export default function InterviewPanel({ applications, requested }: {
     {notice && <p role="status">{notice}</p>}
     {grant && <details>
       <summary>Google Calendar {grant.account ? `· ${grant.account}` : "· Disconnected"}</summary>
-      {!grant.connected && <form className="space-y-2" onSubmit={(e) => {
+      {hosted && <p>Manage Calendar authorization in local FRIDAY.</p>}
+      {!grant.connected && !hosted && <form className="space-y-2" onSubmit={(e) => {
         e.preventDefault(); const form = e.currentTarget; const fields = new FormData(form); form.reset();
         void act(async () => {
           setGrant(await request<Connection>("/calendar", "PUT", { client_id: fields.get("client"), client_secret: fields.get("secret") }));
@@ -113,14 +115,14 @@ export default function InterviewPanel({ applications, requested }: {
         <label>Calendar OAuth client secret<input className={input} name="secret" required type="password" autoComplete="off" maxLength={255} /></label>
         <button className={button} disabled={busy} type="submit">Save Calendar client</button>
       </form>}
-      {!grant.connected && grant.configured && <button type="button" className={button} disabled={busy} onClick={() => void act(async () => {
+      {!grant.connected && grant.configured && !hosted && <button type="button" className={button} disabled={busy} onClick={() => void act(async () => {
         const result = await request<{ url: string }>("/calendar/authorize", "POST");
         const url = new URL(result.url);
         if (url.origin !== "https://accounts.google.com" || url.pathname !== "/o/oauth2/v2/auth") throw new Error("Unexpected authorization destination.");
         setAuth(url.href);
       })}>Prepare Calendar authorization</button>}
       {auth && <p><a className="underline" href={auth} target="_blank" rel="noopener noreferrer">Continue to Google</a></p>}
-      {grant.connected && <button type="button" className={button} disabled={busy} onClick={() => void act(async () => {
+      {grant.connected && !hosted && <button type="button" className={button} disabled={busy} onClick={() => void act(async () => {
         await request("/calendar", "DELETE"); setPreview(null); await refresh();
       })}>Disconnect Calendar locally</button>}
     </details>}

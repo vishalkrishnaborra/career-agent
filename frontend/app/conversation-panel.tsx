@@ -2,11 +2,35 @@
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { GoalPlan, type Approval, type GoalStep, type GoalProgress } from "./execution-controls";
-import { apiFetch } from "./session";
+import { apiFetch, useHostedWorkspace } from "./session";
 import Mascot from "./mascot";
 import { uploadEvidence, documentAccept, documentCategories } from "./document-upload";
 
 type Thread = { id: string; updated?: string };
+
+function ConversationPdf({ href, label }: { href: string; label: string }) {
+  const hosted = useHostedWorkspace();
+  const [error, setError] = useState("");
+  if (!hosted) return <a className="underline" target="_blank" rel="noreferrer" href={href}>{label}</a>;
+  async function openPdf() {
+    const tab = window.open("about:blank", "_blank");
+    if (!tab) { setError("Allow a new tab to open the PDF."); return; }
+    tab.opener = null;
+    setError("");
+    try {
+      const response = await apiFetch(href);
+      if (!response.ok || response.headers.get("Content-Type") !== "application/pdf") throw new Error();
+      const url = URL.createObjectURL(await response.blob());
+      tab.location.replace(url);
+      window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch {
+      tab.close();
+      setError("The PDF could not be loaded.");
+    }
+  }
+  return <span><button type="button" className="underline" onClick={() => void openPdf()}>{label}</button>
+    {error && <span role="alert"> {error}</span>}</span>;
+}
 type Job = { id: string; title: string | null; company: string | null; score?: number; eligibility?: string };
 type Turn = { id: string; text: string; intent: string; note: string | null; workflow_id: string | null;
   target_turn: string | null; selected_job: string | null; action: string | null; retryable: boolean };
@@ -105,10 +129,10 @@ function RunCard({ run, turn, busy, control, choose }: {
       <div className="flex flex-wrap gap-3">
         {item.draft_id && <a className="underline" href="#resume-drafts"
           onClick={() => requested("friday:open-prepared-draft", item.draft_id!)}>Review prepared documents</a>}
-        {item.draft_id && item.resume?.render_id && <a className="underline" target="_blank" rel="noreferrer"
-          href={`/api/tailoring/drafts/${item.draft_id}/comparison-pdf?version=${item.resume.version}`}>Preview resume PDF</a>}
-        {item.draft_id && item.letter?.render_id && <a className="underline" target="_blank" rel="noreferrer"
-          href={`/api/tailoring/drafts/${item.draft_id}/letter/${item.letter.render_id}?version=${item.letter.version}`}>Preview cover letter PDF</a>}
+        {item.draft_id && item.resume?.render_id && <ConversationPdf label="Preview resume PDF"
+          href={`/api/tailoring/drafts/${item.draft_id}/comparison-pdf?version=${item.resume.version}`} />}
+        {item.draft_id && item.letter?.render_id && <ConversationPdf label="Preview cover letter PDF"
+          href={`/api/tailoring/drafts/${item.draft_id}/letter/${item.letter.render_id}?version=${item.letter.version}`} />}
       </div>
     </article>)}
     {run.application && <div className="space-y-1">

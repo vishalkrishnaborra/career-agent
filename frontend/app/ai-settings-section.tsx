@@ -1,6 +1,6 @@
 "use client";
 
-import { apiFetch } from "./session";
+import { apiFetch, useHostedWorkspace } from "./session";
 
 import { useState } from "react";
 import type { FormEvent } from "react";
@@ -56,6 +56,7 @@ const inputClass = "profile-input mt-2 w-full rounded-lg border p-3";
 const primary = "profile-save rounded-lg border px-4 py-2";
 
 export default function AISettingsSection() {
+  const hosted = useHostedWorkspace();
   const [providers, setProviders] = useState<Provider[]>([]);
   const [selected, setSelected] = useState("gemini");
   const [usage, setUsage] = useState<Usage[]>([]);
@@ -135,7 +136,7 @@ export default function AISettingsSection() {
     void run(async () => {
       await request(`settings${providerQuery}`, "PUT", {
         model: model.trim(), timeout_seconds: Number(timeout),
-        ...(key.trim() ? { api_key: key.trim() } : {}),
+        ...(!hosted && key.trim() ? { api_key: key.trim() } : {}),
       });
       select(await refreshProviders(), selected);
       setMessage("Provider settings saved.");
@@ -183,14 +184,15 @@ export default function AISettingsSection() {
                 <label className="profile-field">Model ID<input autoComplete="off" className={inputClass} maxLength={160} onChange={(event) => setModel(event.target.value)} required value={model} /></label>
                 <label className="profile-field">Timeout in seconds<input className={inputClass} max={30} min={1} onChange={(event) => setTimeoutSeconds(event.target.value)} required type="number" value={timeout} /></label>
               </div>
-              {provider.requires_key && (
+              {provider.requires_key && !hosted && (
                 <label className="profile-field block max-w-lg">
                   {provider.has_api_key ? "Replace API key" : "API key"}
                   <input autoComplete="off" className={inputClass} maxLength={512} onChange={(event) => setKey(event.target.value)} spellCheck={false} type="password" value={key} />
                 </label>
               )}
               <p className="supporting-text">
-                {provider.requires_key ? (provider.has_api_key ? "A key is saved. Leave the field blank to keep it." : "No API key is saved.") : "Ollama uses the local service at 127.0.0.1:11434."}
+                {provider.requires_key ? (hosted ? "Manage API keys in local FRIDAY." :
+                  provider.has_api_key ? "A key is saved. Leave the field blank to keep it." : "No API key is saved.") : "Ollama uses the local service at 127.0.0.1:11434."}
               </p>
               <p className="supporting-text">{connectionLabels[provider.connection]} · {provider.provider === "gemini"
                 ? provider.free_tier_confirmed ? "Free tier confirmed by you" : "Free-tier confirmation required"
@@ -221,7 +223,7 @@ export default function AISettingsSection() {
                   if (failure) throw failure;
                   setMessage("Connection verified.");
                 })} type="button">Test connection</button>
-                {provider.has_api_key && <button className={actionClass} onClick={() => {
+                {provider.has_api_key && !hosted && <button className={actionClass} onClick={() => {
                   if (!window.confirm(`Remove the saved ${provider.label} key from FRIDAY?`)) return;
                   void run(async () => {
                     await request(`key${providerQuery}`, "DELETE");

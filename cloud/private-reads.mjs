@@ -15,7 +15,7 @@ export function privateReadsEnabled(env) {
   return env.CLOUD_SIGN_IN === "password" && /^[a-f0-9]{64}$/.test(env.CLOUD_PRIVATE_READ_KEY ?? "");
 }
 
-async function crypt(env, value, id, purpose, opening = false) {
+export async function crypt(env, value, id, purpose, opening = false) {
   const key = await crypto.subtle.importKey("raw",
     Uint8Array.from(env.CLOUD_PRIVATE_READ_KEY.match(/../g), (part) => parseInt(part, 16)),
     "AES-GCM", false, [opening ? "decrypt" : "encrypt"]);
@@ -23,8 +23,12 @@ async function crypt(env, value, id, purpose, opening = false) {
   const iv = opening ? bytes.slice(0, 12) : crypto.getRandomValues(new Uint8Array(12));
   const parameters = { name: "AES-GCM", iv, additionalData: encoder.encode(id + ":" + purpose) };
   if (opening) return decoder.decode(await crypto.subtle.decrypt(parameters, key, bytes.slice(12)));
-  return btoa(Array.from(iv, (b) => String.fromCharCode(b)).join("") +
-    Array.from(new Uint8Array(await crypto.subtle.encrypt(parameters, key, bytes)), (b) => String.fromCharCode(b)).join(""));
+  let binary = String.fromCharCode(...iv);
+  const ciphertext = new Uint8Array(await crypto.subtle.encrypt(parameters, key, bytes));
+  for (let offset = 0; offset < ciphertext.length; offset += 8192) {
+    binary += String.fromCharCode(...ciphertext.subarray(offset, offset + 8192));
+  }
+  return btoa(binary);
 }
 
 export async function privateReadOwner(request, env, url, owner, sessionExpires, reply) {
@@ -33,9 +37,9 @@ export async function privateReadOwner(request, env, url, owner, sessionExpires,
   if (request.method === "POST" && url.pathname === "/api/cloud/private-reads/ranking") {
     const id = crypto.randomUUID();
     const sealed = await crypt(env, "personal_ranking", id, "request");
-    await env.DB.prepare("DELETE FROM private_reads WHERE expires<=?").bind(now).run();
+    await env.DB.prepare("DELETE FROM private_reads WHERE lane='ranking' AND expires<=?").bind(now).run();
     const row = await env.DB.prepare(`INSERT INTO private_reads(id,owner,request,expires)
-      SELECT ?,?,?,? WHERE (SELECT COUNT(*) FROM private_reads)<20
+      SELECT ?,?,?,? WHERE (SELECT COUNT(*) FROM private_reads WHERE lane='ranking')<20
       RETURNING id`).bind(id, owner, sealed, Math.min(now + 300000, sessionExpires)).first();
     return row ? reply({ id }, 202) : reply({ error: "Private read queue is full." }, 429);
   }
@@ -56,7 +60,7 @@ export async function privateReadWorker(request, env, url, digest, reply) {
   if (url.pathname === "/worker/v1/private-reads/claim") {
     const lease = crypto.randomUUID();
     const task = await env.DB.prepare(`UPDATE private_reads SET lease=?,lease_until=?
-      WHERE id=(SELECT id FROM private_reads WHERE response IS NULL AND expires>? AND
+      WHERE id=(SELECT id FROM private_reads WHERE lane='ranking' AND response IS NULL AND expires>? AND
       NOT EXISTS(SELECT 1 FROM revoked_dashboard_sessions WHERE digest=owner) AND
       (lease IS NULL OR lease_until<=?) ORDER BY expires,id LIMIT 1) AND ${enrolled}
       RETURNING id,request,expires`).bind(lease, now + 25000, now, now, digest).first();
@@ -88,7 +92,7 @@ export async function privateReadWorker(request, env, url, digest, reply) {
     : { error: "Local ranking is unavailable or paused." };
   const sealed = await crypt(env, JSON.stringify(result), body.id, "response");
   const row = await env.DB.prepare(`UPDATE private_reads SET response=?,status=?,lease=NULL,lease_until=NULL
-    WHERE id=? AND lease=? AND lease_until>? AND expires>? AND response IS NULL AND
+    WHERE id=? AND lane='ranking' AND lease=? AND lease_until>? AND expires>? AND response IS NULL AND
     NOT EXISTS(SELECT 1 FROM revoked_dashboard_sessions WHERE digest=owner) AND ${enrolled}
     RETURNING id`).bind(sealed, body.status, body.id, body.lease, now, now, digest).first();
   return row ? reply({ accepted: true }) : reply({ error: "Lease unavailable." }, 409);
