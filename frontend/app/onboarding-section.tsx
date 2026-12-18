@@ -228,6 +228,18 @@ export default function OnboardingSection() {
               </button>
             ))}
           </nav>
+          {review && !complete && step !== "review" && <section className="mt-4 space-y-2" aria-label="Onboarding still needed">
+            <h3 className="font-medium">Still needed</h3>
+            {review.missing_required.length > 0 && <p className="supporting-text">
+              {review.missing_required.map(fieldLabel).join(" · ")}
+            </p>}
+            {(review.pending_documents.length > 0 || review.unconfirmed.length > 0) && <p className="supporting-text">
+              {review.pending_documents.length} extracted details and {review.unconfirmed.length} evidence entries to review
+            </p>}
+            <button className={button} type="button" disabled={busy} onClick={() => void refresh("step", "review")}>
+              Open consolidated review
+            </button>
+          </section>}
           <div className="mt-6 space-y-4 border-t pt-5">
             <h3 className="font-medium">{labels[step]}</h3>
             <p className="rounded-lg border p-3"><strong>FRIDAY</strong> · {prompts[step]}</p>
