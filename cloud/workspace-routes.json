@@ -125,6 +125,7 @@
   "/api/memory/settings": ["PUT"],
   "/api/memory/{identifier}": ["DELETE", "PUT"],
   "/api/onboarding/complete-step": ["POST"],
+  "/api/onboarding/editor": ["GET", "POST"],
   "/api/onboarding/finalize": ["POST"],
   "/api/onboarding/reopen": ["POST"],
   "/api/onboarding/review": ["GET"],

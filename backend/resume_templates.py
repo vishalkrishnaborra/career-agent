@@ -209,6 +209,21 @@ def _master_text(source: str) -> str:
     return "\n".join(line for line in source.replace("\r\n", "\n").replace("\r", "\n").split("\n") if not marker.fullmatch(line))
 
 
+def resume_name_hint(snapshot: Snapshot) -> str | None:
+    for key in ("full_name", "name"):
+        value = snapshot.values.get(key)
+        if isinstance(value, str) and value.strip():
+            return value
+    body = snapshot.source.partition(r"\begin{document}")[2]
+    header = re.search(
+        r"\{\s*\\centering\s*\{\s*\\fontsize\s*\{[\d.]+\}\s*\{[\d.]+\}\s*"
+        r"\\selectfont\s*\\bfseries\s*(?:\\color\{[A-Za-z0-9_-]+\}\s*)?"
+        r"(?P<name>[^\W\d_]+(?:[ '\u2019-][^\W\d_]+){1,7})\s*(?:\\par\s*\}|\}\s*\\par\b)",
+        body[:1200],
+    )
+    return header.group("name") if header else None
+
+
 def _convert(payload: Conversion) -> ConversionPreview:
     source = payload.source
     analysis = _check_source(source)

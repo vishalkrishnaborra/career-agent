@@ -60,6 +60,7 @@ from backend.onboarding import (
     OnboardingStep,
     OnboardingStore,
     ReviewReport,
+    ReviewSubmission,
 )
 from backend.profile import (
     ProfileAlreadyExistsError,
@@ -79,7 +80,7 @@ from backend.workflows import WorkflowEngine
 from backend.specialist_tools import ToolRegistry
 from backend.providers import GroqProvider, OllamaProvider, OpenRouterProvider
 from backend.routing import ModelRouter, ProviderID, ProviderView, RoutingDecision, RoutingPreferences, Usage
-from backend.resume_templates import TemplateError, TemplateStore, VersionGuard, _body, template_router
+from backend.resume_templates import TemplateError, TemplateStore, VersionGuard, _body, resume_name_hint, template_router
 from backend.resume_tailoring import (
     CareerConfig, CareerEdit, DeleteVersion, DraftScope, EditDraft, RenderDecision, RenderReview,
     RenderScope, ReviewRequest, StartDraft, TailoringStore, VersionOperation,
@@ -1074,6 +1075,20 @@ def create_app(
     @onboarding.get("/review", response_model=ReviewReport)
     def onboarding_review() -> ReviewReport:
         return app.state.onboarding_store.get_review()
+
+    @onboarding.get("/editor")
+    def onboarding_editor() -> dict:
+        default = next((item for item in templates.list() if item.is_default and item.locked), None)
+        name = resume_name_hint(templates.get(default.id).snapshot) if default else None
+        careers = tailoring.configured_careers()
+        return app.state.onboarding_store.review_editor(
+            name,
+            careers[0].preferences if len(careers) == 1 else None,
+        )
+
+    @onboarding.post("/editor", response_model=OnboardingState)
+    def onboarding_submit_review(review: ReviewSubmission) -> OnboardingState:
+        return app.state.onboarding_store.submit_review(review)
 
     app.include_router(onboarding)
 

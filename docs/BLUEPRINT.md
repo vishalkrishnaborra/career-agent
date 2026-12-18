@@ -242,7 +242,7 @@ The roadmap gives direction only; milestone-specific instructions and architect 
 
 ### M8.5 simplified onboarding, settings, and approvals
 
-- Guide the user through setup with local prompts and saved progress. Extract evidence from supported files and bring proposed values, conflicts, missing fields, and unconfirmed qualifications into one review. Let users skip optional information and return to the existing editors.
+- Guide the user through setup on one editable review page. Prefill saved profile values and unambiguous resume and career preferences. Show extracted skills by name and let users select or remove them in bulk. Show the content of each unconfirmed evidence entry for individual correction and review. Save the reviewed profile with one explicit confirmation and leave optional fields skippable.
 - Reuse saved LaTeX masters and working templates. Inspect the saved PDF before locking the first default template and preserve an existing default if another session has already set it.
 - Provide one Settings entry point with existing editors, read-only integration readiness, and a background activation checklist. Keep Google authorization, profile confirmation, and activation explicit.
 - Bring pending document, application, communication, calendar, learning, and supervisor reviews into one entry point. Route each review to the existing exact preview and authorization controls. Batch actions reuse the scoped document and application authorizers.

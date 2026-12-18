@@ -215,7 +215,7 @@ def _with_document_evidence(
 
 
 def _approve_candidate(
-    profile_store: ProfileStore, candidate: DocumentCandidate
+    profile_store: ProfileStore, candidate: DocumentCandidate, *, corrected_skill: str | None = None
 ) -> None:
     profile = profile_store.get_profile(include_evidence=True)
     if profile is None:
@@ -321,7 +321,7 @@ def _approve_candidate(
             return
 
         if path == "professional.skills":
-            skill = Skill.model_validate({"name": value})
+            skill = Skill.model_validate({"name": corrected_skill or value})
             skills = list(profile.professional.skills)
             index = next(
                 (
@@ -331,7 +331,10 @@ def _approve_candidate(
                 ),
                 None,
             )
-            if index is None:
+            if index is None and corrected_skill is not None:
+                skills.append(skill)
+                index = len(skills) - 1
+            elif index is None:
                 skills.append(
                     skill.model_copy(
                         update={
@@ -342,7 +345,7 @@ def _approve_candidate(
                     )
                 )
                 index = len(skills) - 1
-            else:
+            elif corrected_skill is None:
                 skills[index] = skills[index].model_copy(
                     update={
                         "provenance": _with_document_evidence(
@@ -803,6 +806,7 @@ class DocumentStore:
         *,
         profile_store: ProfileStore,
         authorized: bool = False,
+        corrected_skill: str | None = None,
     ) -> DocumentCandidate:
         if not authorized:
             raise PermissionError("Document access is not authorized.")
@@ -822,7 +826,12 @@ class DocumentStore:
                 raise DocumentConflictError()
             return candidate
         if decision == "approve":
-            _approve_candidate(profile_store, candidate)
+            if corrected_skill is not None:
+                if candidate.field != "professional.skills":
+                    raise DocumentConflictError()
+                if corrected_skill.casefold() == str(candidate.value).casefold():
+                    corrected_skill = None
+            _approve_candidate(profile_store, candidate, corrected_skill=corrected_skill)
         updated_candidate = candidate.model_copy(
             update={"status": desired_status}
         )

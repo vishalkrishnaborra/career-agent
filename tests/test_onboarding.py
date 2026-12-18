@@ -29,6 +29,7 @@ def create_profile(http: TestClient) -> None:
 @pytest.mark.parametrize(("method", "route"), [
     ("GET", "state"), ("GET", "review"), ("POST", "step"),
     ("POST", "complete-step"), ("POST", "skip"), ("POST", "finalize"), ("POST", "reopen"),
+    ("GET", "editor"), ("POST", "editor"),
 ])
 def test_onboarding_routes_require_authorization(tmp_path: Path, method: str, route: str) -> None:
     response = client(tmp_path).request(method, f"{BASE}/{route}")
@@ -63,6 +64,58 @@ def test_resume_optional_fields_and_validation(tmp_path: Path) -> None:
     for private_value in ("Synthetic Person", "marker@example.test", "Canada"):
         assert private_value not in review.text
         assert private_value.encode() not in (tmp_path / "profile.sqlite3").read_bytes()
+
+
+def test_editor_prefills_reviews_and_preserves_private_profile(tmp_path: Path) -> None:
+    http = client(tmp_path)
+    create_profile(http)
+    assert http.put("/api/profile/sensitive", headers=AUTH, json={"personal": {
+        "preferred_name": "Synthetic greeting", "citizenship": ["Canada"],
+    }}).status_code == 200
+    retained = http.post("/api/knowledge", headers=AUTH, json={
+        "category": "project", "data": {"name": "Test fixture"}, "confirmed": False,
+    }).json()
+    removed = http.post("/api/knowledge", headers=AUTH, json={
+        "category": "skill", "data": {"name": "Inaccurate skill"}, "confirmed": False,
+    }).json()
+    upload = http.post("/api/documents", headers={
+        **AUTH, "X-Document-Filename": "synthetic.txt", "Content-Type": "application/octet-stream",
+        "X-Document-Category": "resume",
+    }, content=b"Skills\nData analysis, Python\n")
+    assert upload.status_code == 201
+    response = http.get(f"{BASE}/editor", headers=AUTH)
+    assert response.headers["cache-control"] == "no-store"
+    editor = response.json()
+    assert editor["fields"]["full_name"] == "Synthetic Person"
+    assert editor["fields"]["emails"] == ["marker@example.test"]
+    assert editor["fields"]["roles"] == ["Analyst"]
+    assert "citizenship" not in response.text
+    assert "Synthetic greeting" not in response.text
+    assert {item["value"] for item in editor["candidates"]} == {"Data analysis", "Python"}
+    assert len(editor["evidence"]) == 2
+    payload = {key: value for key, value in editor["fields"].items() if key != "name_from_resume"}
+    payload.update(confirmed=True, candidates=[
+        {"candidate_id": item["candidate_id"], "decision": "approve", "skill_name": "Python programming"}
+        if item["value"] == "Python" else {"candidate_id": item["candidate_id"], "decision": "reject"}
+        for item in editor["candidates"]
+    ], evidence=[
+        {"entry_id": retained["entry_id"], "decision": "approve", "data": {"name": "Corrected fixture"}},
+        {"entry_id": removed["entry_id"], "decision": "reject"},
+    ])
+    incomplete = http.post(f"{BASE}/editor", headers=AUTH, json={**payload, "evidence": []})
+    assert incomplete.status_code == 409
+    assert http.get(f"{BASE}/editor", headers=AUTH).json() == editor
+    saved = http.post(f"{BASE}/editor", headers=AUTH, json=payload)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["onboarding_complete"]
+    assert http.get(f"{BASE}/editor", headers=AUTH).json()["complete"]
+    private = ProfileStore(tmp_path).get_sensitive(authorized=True).personal
+    assert private.preferred_name == "Synthetic greeting" and private.citizenship == ["Canada"]
+    knowledge = http.get("/api/knowledge", headers=AUTH).json()
+    assert {item["data"]["name"] for item in knowledge} == {"Corrected fixture", "Python programming"}
+    assert all(item["confirmation_status"] == "user_confirmed" for item in knowledge)
+    corrected = next(item for item in knowledge if item["data"]["name"] == "Python programming")
+    assert corrected["evidence"] == []
 
 
 def test_review_document_conflicts_and_qualifications_before_confirming(tmp_path: Path) -> None:

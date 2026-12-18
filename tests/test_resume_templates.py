@@ -6,13 +6,30 @@ import pytest
 
 from backend.main import create_app
 from backend.profile import ProfileStore
-from backend.resume_templates import Conversion, Presentation, Selection, Snapshot, TemplateError, TemplateStore, _convert
+from backend.resume_templates import Conversion, Presentation, Selection, Snapshot, TemplateError, TemplateStore, _convert, resume_name_hint
 from backend.template_latex import inspect_source
 from backend.vault import VaultError
 
 TOKEN = "synthetic-template-authorization-token"
 SECRET = "synthetic-private-candidate-marker"
 BASE = "/api/templates"
+
+
+def test_resume_name_hint_requires_an_explicit_slot_or_formatted_header():
+    source = r"""
+\begin{document}
+\fontsize{10}{11}\selectfont
+{\centering
+{\fontsize{20}{22}\selectfont\bfseries
+\color{heading} Morgan Example\par}
+}
+\section{Projects}
+Project Name
+\end{document}
+"""
+    assert resume_name_hint(Snapshot(name="Synthetic", source=source)) == "Morgan Example"
+    assert resume_name_hint(Snapshot(name="Synthetic", source=source.replace(r"\par}", r"}\par"))) == "Morgan Example"
+    assert resume_name_hint(Snapshot(name="Synthetic", source="Morgan Example")) is None
 
 
 def legacy_source(newline="\n"):
