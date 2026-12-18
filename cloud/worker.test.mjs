@@ -140,6 +140,8 @@ test("workspace relay scopes destinations and never reclaims an uncertain write"
   const claim = async () => (await (await send(env, "/worker/v1/workspace/claim", { method: "POST", headers: workerHeaders })).json()).task;
   const task = await claim();
   assert.equal(task.command.path, "/api/conversations");
+  const health = await send(env, "/api/cloud/worker-status", { headers: owner });
+  assert.ok((await health.json()).relay_seen > 0);
   assert.equal((await send(env, endpoint, { method: "DELETE", headers: owner })).status, 409);
   db.prepare("UPDATE private_reads SET lease_until=0 WHERE id=?").run(id);
   assert.equal(await claim(), null);

@@ -121,7 +121,7 @@ async function dashboard(env, url) {
   const jobs = await publicListings(env, url);
   const heartbeat = status.find((item) => item.name === "worker");
   return json({ jobs, private_ranking: privateReadsEnabled(env),
-    status: status.filter((item) => !["worker", "sync"].includes(item.name)), tasks: pending,
+    status: status.filter((item) => !["worker", "sync", "workspace_relay"].includes(item.name)), tasks: pending,
     sync: status.find((item) => item.name === "sync") ?? null,
     worker_seen: heartbeat?.checked ?? null });
 }
@@ -335,8 +335,9 @@ async function handle(request, env) {
   }
   if (request.method === "GET" && url.pathname === "/api/cloud") return dashboard(env, url);
   if (request.method === "GET" && url.pathname === "/api/cloud/worker-status") {
-    const record = await env.DB.prepare("SELECT checked FROM schedule WHERE name='worker'").first();
-    return json({ worker_seen: record?.checked ?? null });
+    const { results } = await env.DB.prepare("SELECT name,checked FROM schedule WHERE name IN ('worker','workspace_relay')").all();
+    return json({ worker_seen: results.find((row) => row.name === "worker")?.checked ?? null,
+      relay_seen: results.find((row) => row.name === "workspace_relay")?.checked ?? null });
   }
   if (request.method === "POST" && url.pathname === "/api/cloud/revoke-worker") {
     await env.DB.batch([
@@ -344,6 +345,7 @@ async function handle(request, env) {
         ON CONFLICT(singleton) DO UPDATE SET revoked=1`).bind(await csrfFor(env.CLOUD_WORKER_TOKEN)),
       env.DB.prepare("DELETE FROM schedule WHERE name='worker'"),
       env.DB.prepare("DELETE FROM schedule WHERE name='sync'"),
+      env.DB.prepare("DELETE FROM schedule WHERE name='workspace_relay'"),
     ]);
     return json({ revoked: true });
   }

@@ -22,7 +22,7 @@ const cloud = process.env.NEXT_PUBLIC_FRIDAY_CLOUD === "1";
 export default function Home() {
   const hostedWorkspace = useHostedWorkspace();
   const [cloudView, setCloudView] = useState(false);
-  const [workerSeen, setWorkerSeen] = useState<number | null>();
+  const [workerStatus, setWorkerStatus] = useState<"checking" | "ready" | "offline" | "relay" | "unknown">("checking");
   const [branding, setBranding] = useState<Branding | null>(null);
   const [connection, setConnection] = useState<ConnectionState>("checking");
   const [appearanceTarget, setAppearanceTarget] = useState<HTMLDivElement | null>(null);
@@ -38,15 +38,28 @@ export default function Home() {
     const controller = new AbortController();
     async function check() {
       try {
-        const response = await apiFetch("/api/cloud/worker-status", { signal: controller.signal });
-        if (response.ok) setWorkerSeen((await response.json()).worker_seen);
+        const response = await apiFetch("/api/cloud/worker-status", {
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+        });
+        if (!response.ok) throw new Error("Worker status unavailable");
+        const { worker_seen, relay_seen } = await response.json();
+        const now = Date.now();
+        if (!controller.signal.aborted) setWorkerStatus(!worker_seen || now - worker_seen >= 180000
+          ? "offline" : !relay_seen || now - relay_seen >= 150000 ? "relay" : "ready");
       } catch {
-        if (!controller.signal.aborted) setWorkerSeen(undefined);
+        if (!controller.signal.aborted) setWorkerStatus("unknown");
       }
     }
     void check();
-    const timer = setInterval(() => { if (!document.hidden) void check(); }, 30000);
-    return () => { controller.abort(); clearInterval(timer); };
+    const timer = setInterval(() => { if (!document.hidden) void check(); }, 15000);
+    window.addEventListener("online", check);
+    window.addEventListener("focus", check);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+      window.removeEventListener("online", check);
+      window.removeEventListener("focus", check);
+    };
   }, [hostedWorkspace, cloudView]);
 
   const refreshConnection = useCallback(async (reconnect = true) => {
@@ -140,9 +153,13 @@ export default function Home() {
       {(connection === "offline" || connection === "reconnecting") && <div className="connection-banner"><WorkspaceNotice tone="warning">
         {connection === "offline" ? "You’re offline. Reconnect to load records or finish actions." : "Reconnecting to your workspace…"}
       </WorkspaceNotice></div>}
-      {cloud && hostedWorkspace && !cloudView && workerSeen !== undefined &&
-        (!workerSeen || Date.now() - workerSeen >= 180000) && <div className="connection-banner">
-          <WorkspaceNotice tone="warning">Local worker unavailable. Private requests wait for it to reconnect.</WorkspaceNotice>
+      {cloud && hostedWorkspace && !cloudView && workerStatus !== "ready" && <div className="connection-banner">
+          <WorkspaceNotice tone="warning">{{
+            checking: "Checking the connection to your local workspace.",
+            offline: "The Debian worker is offline. Private requests can wait in the queue for up to five minutes.",
+            relay: "The worker is connected. The local workspace is still starting, paused, or unavailable.",
+            unknown: "Worker status could not be checked. FRIDAY will retry automatically.",
+          }[workerStatus]} <a href="/?view=cloud">Open cloud discovery</a></WorkspaceNotice>
         </div>}
       <AppearanceControls target={appearanceTarget} />
       <div id="workspace" tabIndex={-1}>

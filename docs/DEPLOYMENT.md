@@ -120,6 +120,10 @@ Both ends enforce the allowlisted method and route. The worker uses its existing
 
 Manage OAuth grants, credential replacement, and destructive profile removal in local FRIDAY. The relay bounds each request and response to about 540 KB before encoding. Open larger documents locally. The private dashboard depends on the Debian worker and loopback backend. Scheduled public discovery remains independent. Disable the two relay settings to return to the previous hosted view without changing private records or queue history.
 
+On Windows, register the owner-scoped Task Scheduler job with `deploy/install-windows-worker-startup.ps1` from a trusted PowerShell session that permits local scripts. The task starts Debian at Windows sign-in, keeps a foreground WSL process alive, runs on battery and restarts after an unexpected exit. Keep the existing Debian user services enabled. The task uses the normal Windows account session and stores no password. Sleep, shutdown, and the period before Windows sign-in can interrupt private work. The hosted discovery view continues independently.
+
+The hosted status distinguishes a worker heartbeat from a private relay heartbeat. The latter means the worker checked the loopback API and reached the private claim route. While the backend starts or is paused, the dashboard offers the cloud discovery view and checks for recovery automatically.
+
 ## Optional Tailscale private HTTPS access (M9.1)
 
 **Tailscale Serve on the Personal plan** remains available for private access to the existing Next.js and FastAPI processes on the owner host. Enrolled devices can use the authenticated dashboard and install the PWA at its HTTPS origin. Both application listeners bind to loopback. This option depends on the owner host and is separate from independent scheduled cloud work.

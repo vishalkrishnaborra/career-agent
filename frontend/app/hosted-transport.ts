@@ -17,6 +17,8 @@ export async function hostedRequest(request: Requester, path: string, options: R
   const bytes = original.body ? new Uint8Array(await original.arrayBuffer()) : new Uint8Array();
   if (bytes.length > 540000) return Response.json({ detail: "This file exceeds the hosted relay limit. Use local FRIDAY." }, { status: 413 });
   const signal = options.signal;
+  const requestSignal = () => signal
+    ? AbortSignal.any([signal, AbortSignal.timeout(12000)]) : AbortSignal.timeout(12000);
   const headers = { "X-Friday-CSRF": csrf, "Content-Type": "application/json" };
   const endpoint = "/api/cloud/workspace/" + crypto.randomUUID();
   const payload = JSON.stringify({ method: original.method, path: target.pathname + target.search,
@@ -24,8 +26,9 @@ export async function hostedRequest(request: Requester, path: string, options: R
   const cleanup = () => { void request(endpoint, { method: "DELETE", headers, keepalive: true }).catch(() => {}); };
 
   try {
-    const submitted = await request(endpoint, { method: "POST", headers, body: payload, signal });
+    const submitted = await request(endpoint, { method: "POST", headers, body: payload, signal: requestSignal() });
     if (submitted.status !== 202) return submitted;
+    const deadline = Date.now() + 310000;
     for (let interval = 2000;; interval = Math.min(interval + 500, 8000)) {
       await new Promise<void>((resolve, reject) => {
         const abort = () => { clearTimeout(timer); reject(signal?.reason); };
@@ -33,7 +36,10 @@ export async function hostedRequest(request: Requester, path: string, options: R
         if (signal?.aborted) abort();
         else signal?.addEventListener("abort", abort, { once: true });
       });
-      const response = await request(endpoint, { signal });
+      if (Date.now() >= deadline) return Response.json({
+        detail: "The local workspace did not respond before the request expired. Check its connection and try again.",
+      }, { status: 504 });
+      const response = await request(endpoint, { signal: requestSignal() });
       if (response.status === 202) continue;
       if (!response.ok) return response;
       const { result, status } = await response.json();
@@ -48,6 +54,8 @@ export async function hostedRequest(request: Requester, path: string, options: R
     } else if (original.method !== "GET") {
       return Response.json({ detail: "The connection dropped before the result was confirmed. Check the local record before repeating this action." },
         { status: 409 });
+    } else {
+      return Response.json({ detail: "Could not reach hosted FRIDAY. Check the connection and retry." }, { status: 503 });
     }
     throw error;
   }

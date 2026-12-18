@@ -94,6 +94,10 @@ export async function workerWorkspace(request, env, url, digest, reply) {
   if (!workspaceEnabled(env) || request.method !== "POST") return reply({ detail: "Not found." }, 404);
   const now = Date.now();
   if (url.pathname === "/worker/v1/workspace/claim") {
+    await env.DB.prepare(`INSERT INTO schedule(name,status,checked)
+      SELECT 'workspace_relay','contact',? WHERE ${enrolled}
+      ON CONFLICT(name) DO UPDATE SET checked=excluded.checked WHERE schedule.checked<=?`)
+      .bind(now, digest, now - 30000).run();
     const lease = crypto.randomUUID();
     const row = await env.DB.prepare(`UPDATE private_reads SET lease=?,lease_until=? WHERE id=
       (SELECT id FROM private_reads WHERE lane='workspace' AND response IS NULL AND expires>?
