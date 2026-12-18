@@ -6,6 +6,7 @@ import { useState } from "react";
 export type Policy = {
   mode: "manual" | "assisted" | "autonomous";
   allow_workspace_reads: boolean;
+  routine_autonomy: boolean;
   allow_model_generation: boolean;
   allow_cloud_samples: boolean;
   max_attempts: number;
@@ -219,6 +220,7 @@ export default function ExecutionControls({ view, control, approvals, events, bu
     const fields = new FormData(event.currentTarget);
     save({
       mode: fields.get("mode") as Policy["mode"],
+      routine_autonomy: fields.has("routine"),
       allow_workspace_reads: fields.has("workspace"),
       allow_model_generation: fields.has("models"),
       allow_cloud_samples: fields.has("cloud"),
@@ -244,7 +246,8 @@ export default function ExecutionControls({ view, control, approvals, events, bu
           <fieldset className="space-y-2" disabled={busy}>
             <legend className="sr-only">Execution policy</legend>
             <label className="block max-w-xs">Execution mode<select name="mode" className={input} defaultValue={policy.mode}><option value="manual">Manual</option><option value="assisted">Assisted</option><option value="autonomous">Autonomous</option></select></label>
-            <p className="supporting-text">Manual reviews every run. Assisted reviews workspace reads and model requests. Autonomous can run permitted local reads. Document preparation and model requests always require approval.</p>
+            <p className="supporting-text">Manual reviews every run. Routine autonomy uses your existing permissions for public discovery, local analysis and document drafts. Final approvals and cloud model reviews remain separate.</p>
+            <label className="profile-check"><input className="profile-checkbox" type="checkbox" name="routine" defaultChecked={policy.routine_autonomy} />Run routine discovery, analysis and drafts without per-run approval</label>
             <label className="profile-check"><input className="profile-checkbox" type="checkbox" name="workspace" defaultChecked={policy.allow_workspace_reads} />Allow local workspace summaries</label>
             <label className="profile-check"><input className="profile-checkbox" type="checkbox" name="models" defaultChecked={policy.allow_model_generation} />Allow approved model samples</label>
             <label className="profile-check"><input className="profile-checkbox" type="checkbox" name="cloud" defaultChecked={policy.allow_cloud_samples} />Allow approved public samples on Gemini or OpenRouter</label>

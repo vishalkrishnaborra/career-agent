@@ -376,6 +376,13 @@ class WorkflowStore:
 
     @staticmethod
     def needs_review(policy: ExecutionPolicy, state: WorkflowState) -> bool:
+        if (policy.routine_autonomy and policy.mode != "manual" and not state.application
+                and not state.application_batch and state.model_provider in (None, "ollama")
+                and state.objective in {
+                    "discover_opportunities", "job_discovery", "job_evaluation", "job_semantics",
+                    "prepare_documents", "resume_rewrite", "career_intelligence", "career_review", "adaptive_goal",
+                } and (not state.goal or "recruitment" not in state.goal.tasks)):
+            return False
         return (
             state.model_provider is not None or state.preparation is not None or state.application is not None or bool(state.application_batch) or policy.mode == "manual"
             or (policy.mode == "assisted" and not state.context)

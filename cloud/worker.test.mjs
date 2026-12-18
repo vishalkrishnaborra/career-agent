@@ -19,6 +19,7 @@ function setup(db = new DatabaseSync(":memory:"), migrate = true) {
     db.exec(readFileSync(new URL("./migrations/0005_session_revocation.sql", import.meta.url), "utf8"));
     db.exec(readFileSync(new URL("./migrations/0006_private_reads.sql", import.meta.url), "utf8"));
     db.exec(readFileSync(new URL("./migrations/0007_workspace_relay.sql", import.meta.url), "utf8"));
+    db.exec(readFileSync(new URL("./migrations/0008_private_relay_telemetry.sql", import.meta.url), "utf8"));
   }
   const binding = {
     prepare(sql) {
@@ -159,6 +160,8 @@ test("workspace relay scopes destinations and never reclaims an uncertain write"
   const result = await (await send(env, readPath, { headers: owner })).json();
   assert.deepEqual(result, { status: 200, result: { type: "application/pdf", data: "JVBERi0=" } });
   assert.ok(db.prepare("SELECT checked FROM schedule WHERE name='workspace_delivery'").get().checked > 0);
+  db.exec("UPDATE schedule SET checked=checked+1 WHERE name IN ('workspace_relay','workspace_delivery')");
+  assert.equal(db.prepare("SELECT count(*) AS total FROM sync_changes WHERE record IN ('workspace_relay','workspace_delivery')").get().total, 0);
   assert.equal((await send(env, readPath, { method: "DELETE", headers: owner })).status, 200);
   assert.equal((await send(env, readPath, { headers: owner })).status, 404);
 });

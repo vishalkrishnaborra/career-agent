@@ -124,6 +124,8 @@ On Windows, register the owner-scoped Task Scheduler job with `deploy/install-wi
 
 The hosted status distinguishes a worker heartbeat from a private relay heartbeat. The latter means the worker checked the loopback API and reached the private claim route. The relay also records a timestamp when an authenticated browser retrieves a successful result. This aggregate contains no request path, content, or user identifier. The home briefing stops waiting after 15 seconds and retries automatically.
 
+Under **Settings → Security**, routine autonomy allows public discovery, local ranking and analysis, and draft preparation within the saved workspace permissions. Manual mode and emergency stop still take priority. Ordinary explanatory questions can use the configured Ollama model without sending conversation text to a cloud provider. Existing exact approvals for final documents, applications, communications, and consequential changes still apply. Use **Settings → General → Guided onboarding** for outstanding confirmations. The home greeting uses a confirmed preferred or full name from the local profile.
+
 ## Optional Tailscale private HTTPS access (M9.1)
 
 **Tailscale Serve on the Personal plan** remains available for private access to the existing Next.js and FastAPI processes on the owner host. Enrolled devices can use the authenticated dashboard and install the PWA at its HTTPS origin. Both application listeners bind to loopback. This option depends on the owner host and is separate from independent scheduled cloud work.

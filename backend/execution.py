@@ -45,6 +45,7 @@ class ExecutionPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     mode: Literal["manual", "assisted", "autonomous"] = "assisted"
+    routine_autonomy: bool = False
     allow_workspace_reads: bool = True
     allow_model_generation: bool = False
     allow_cloud_samples: bool = False

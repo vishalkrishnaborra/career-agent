@@ -1,6 +1,8 @@
 """Encrypted conversations that reference real supervisor workflows."""
 
+import asyncio
 from datetime import UTC, date, datetime, time
+import json
 import re
 from typing import Literal
 from uuid import UUID, uuid4
@@ -11,7 +13,9 @@ from pydantic import Field, StrictBool, ValidationError, field_validator
 
 from backend.applications import ApplicationScope
 from backend.career_workflows import question_focus
-from backend.execution import ApprovalDecision, WorkflowError
+from backend.ai import ProviderError
+from backend.execution import ApprovalDecision, AuditEvent, WorkflowError
+from backend.routing import RoutePermit, RoutingPaused
 from backend.external_tracking import ExternalImport, public_job_url
 from backend.goal_planning import GoalScope, GoalTask
 from backend.job_models import DiscoveryScope, JobError, OpportunitySearch
@@ -21,6 +25,8 @@ from backend.resume_preparation import PreparationCommand, interpret_preparation
 from backend.resume_templates import TemplateError, TemplateModel
 from backend.workflow_store import WorkflowStart
 
+HELP = "Try finding jobs, evaluating a selected job, preparing a resume or application, or asking for career advice."
+REPLY_UNAVAILABLE = "Local chat could not answer this question. Ask again or try a specific job or career request."
 Action = Literal["approve", "reject", "pause", "resume", "cancel", "retry"]
 Intent = Literal["onboarding", "discovery", "evaluation", "documents", "application", "career", "management", "clarification", "goal"]
 MANAGEMENT = re.compile(r"(?:please )?(pause|resume|continue|cancel|stop|status|show status)(?: (?:the |this |my )?(?:current |last )?(?:workflow|run))?[.!]?", re.I)
@@ -60,6 +66,10 @@ class Turn(TemplateModel):
     action: Action | None = None
     target_turn: UUID | None = None
     external: ExternalImport | None = None
+
+
+class OrdinaryReply(TemplateModel):
+    answer: str = Field(min_length=1, max_length=1200)
 
 
 class Control(TemplateModel):
@@ -162,6 +172,12 @@ class Conversations:
                     selected_career=inherit("selected_career", message.career_id),
                     selected_application=inherit("selected_application", message.application_id))
         request = {"request_id": message.request_id}
+        if re.fullmatch(r"(?:hi|hello|hey|good (?:morning|afternoon|evening))(?: friday)?[.!?]?", message.text.casefold().strip()):
+            turn.note = "Hello. I can find jobs, explain how a role fits, prepare document drafts, or help plan your next career step."
+            return turn
+        if re.fullmatch(r"(?:help|what can you do|how can you help(?: me)?)[.!?]?", message.text.casefold().strip()):
+            turn.note = "Ask me to find internships, evaluate a selected job, prepare documents for shortlisted jobs, or suggest skills to work on. You can review final drafts in Resume Studio."
+            return turn
         if intent == "onboarding":
             turn.note = "Open the setup guide to continue from your saved step. Upload documents and confirm private information there."
             return turn
@@ -268,7 +284,7 @@ class Conversations:
                 turn.plan = WorkflowStart(objective="career_intelligence", career_focus=option, **request,
                                           memory_career_id=turn.selected_career, memory_thread_id=identifier)
             else:
-                turn.note = "Try finding jobs, evaluating a selected job, preparing a resume or application, or asking for career advice."
+                turn.note = HELP
         except (TemplateError, JobError) as error:
             if error.status >= 500:
                 raise
@@ -391,6 +407,8 @@ class Conversations:
                 current.note = "Manual submission recorded. Open Applications to review tracking."
                 self._save(db, identifier, current)
             return self.public(current)
+        if turn.note == HELP and re.match(r"(?:what|why|how|which|explain|compare|tell me)\b", turn.message.text, re.I):
+            return await self.ordinary_reply(identifier, turn)
         if turn.plan is None or turn.workflow_id:
             return self.public(turn)
         try:
@@ -398,6 +416,44 @@ class Conversations:
         except WorkflowError as error:
             return await run_in_threadpool(self.failed_start, identifier, turn.message.request_id, str(error))
         return await run_in_threadpool(self.attach, identifier, turn.message.request_id, run.id)
+
+    async def ordinary_reply(self, identifier, turn):
+        router = self.workflows._approved_router
+
+        def check_policy(*_):
+            policy, stopped = self.workflows.store.policy()
+            if stopped or policy.mode == "manual" or not policy.routine_autonomy or not policy.allow_model_generation:
+                raise WorkflowError(403, "Routine local chat is disabled.")
+
+        try:
+            check_policy()
+        except WorkflowError:
+            return self.public(turn)
+        if router is None or router.credentials.configured_model("ollama") is None:
+            return self.public(turn)
+        with self.apps._db(write=True) as db:
+            current = self._turn(db, identifier, turn.message.request_id)
+            if current.note != HELP:
+                return self.public(current)
+            current.note = REPLY_UNAVAILABLE
+            self._save(db, identifier, current)
+        answer = REPLY_UNAVAILABLE
+        try:
+            prompt = ("Answer this ordinary question briefly. You have no tools, profile access or current "
+                      "external information. Never claim to take actions or know private records. Question: "
+                      + json.dumps(current.message.text, ensure_ascii=False))
+            async with asyncio.timeout(65):
+                reply = await router.generate(prompt, OrdinaryReply, privacy="local", permit=RoutePermit(
+                    "ollama", check_policy, lambda event, ok, _: self.workflows.store.append_event(
+                        AuditEvent(event="provider_checked" if event == "check" else "provider_result",
+                                   provider="ollama", provider_ok=ok)),
+                ))
+            check_policy()
+            if not _PRIVATE_TEXT.search(reply.answer):
+                answer = reply.answer
+        except (ProviderError, RoutingPaused, TimeoutError, WorkflowError):
+            pass
+        return await run_in_threadpool(self.failed_start, identifier, turn.message.request_id, answer)
 
     def load_turn(self, identifier, turn_id):
         with self.apps._db() as db:

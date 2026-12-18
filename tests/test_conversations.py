@@ -13,6 +13,25 @@ from test_resume_tailoring import TOKEN, make_app, seed, send
 BASE = "/api/conversations"
 
 
+def test_routine_policy_runs_discovery_and_drafts_without_review(tmp_path):
+    async def exercise():
+        app, _, template = make_app(tmp_path)
+        async with connect(app) as http:
+            job, career, _ = await seed(http, template)
+            await send(http, "/api/workflows/control", {"routine_autonomy": True}, method="PUT")
+            thread = (await send(http, BASE))["id"]
+            greeting = await message(http, thread, "Hello")
+            assert not greeting["workflow_id"] and "find jobs" in greeting["note"]
+            for command in ("Find Analyst jobs", "Prepare a resume for this job"):
+                item = await message(http, thread, command, job_id=job["id"], career_id=career["id"])
+                run = await wait(http, "/api/workflows/" + item["workflow_id"], "completed")
+                assert run["status"] == "completed"
+                assert (await send(http, turn_path(thread, item), method="GET"))["approval"] is None
+        await app.state.workflows.close()
+
+    asyncio.run(exercise())
+
+
 def connect(app):
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test",
                              headers={"Authorization": "Bearer " + TOKEN})
