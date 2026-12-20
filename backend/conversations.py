@@ -2,7 +2,6 @@
 
 import asyncio
 from datetime import UTC, date, datetime, time
-import json
 import re
 from typing import Literal
 from uuid import UUID, uuid4
@@ -15,18 +14,18 @@ from backend.applications import ApplicationScope
 from backend.career_workflows import question_focus
 from backend.ai import ProviderError
 from backend.execution import ApprovalDecision, AuditEvent, WorkflowError
+from backend.conversation_intent import ConversationIntent, interpretation_prompt, named_reviews
 from backend.routing import RoutePermit, RoutingPaused
 from backend.external_tracking import ExternalImport, public_job_url
 from backend.goal_planning import GoalScope, GoalTask
 from backend.job_models import DiscoveryScope, JobError, OpportunitySearch
 from backend.job_workspace import interpret_search
 from backend.memory import _PRIVATE_TEXT
-from backend.resume_preparation import PreparationCommand, interpret_preparation
+from backend.resume_preparation import PreparationCommand, PreparationScope, interpret_preparation
 from backend.resume_templates import TemplateError, TemplateModel
 from backend.workflow_store import WorkflowStart
 
 HELP = "Try finding jobs, evaluating a selected job, preparing a resume or application, or asking for career advice."
-REPLY_UNAVAILABLE = "Local chat could not answer this question. Ask again or try a specific job or career request."
 Action = Literal["approve", "reject", "pause", "resume", "cancel", "retry"]
 Intent = Literal["onboarding", "discovery", "evaluation", "documents", "application", "career", "management", "clarification", "goal"]
 MANAGEMENT = re.compile(r"(?:please )?(pause|resume|continue|cancel|stop|status|show status)(?: (?:the |this |my )?(?:current |last )?(?:workflow|run))?[.!]?", re.I)
@@ -66,10 +65,7 @@ class Turn(TemplateModel):
     action: Action | None = None
     target_turn: UUID | None = None
     external: ExternalImport | None = None
-
-
-class OrdinaryReply(TemplateModel):
-    answer: str = Field(min_length=1, max_length=1200)
+    interpreted_locally: bool = False
 
 
 class Control(TemplateModel):
@@ -160,9 +156,9 @@ class Conversations:
         return {"id": turn.message.request_id, "text": turn.message.text, "intent": turn.intent, "note": turn.note,
                 "workflow_id": turn.workflow_id, "retryable": bool(turn.plan and not turn.workflow_id),
                 "action": turn.action, "target_turn": turn.target_turn, "selected_job": turn.selected_job,
-                "selected_application": turn.selected_application}
+                "selected_application": turn.selected_application, "interpreted_locally": turn.interpreted_locally}
 
-    def _plan(self, identifier, message, previous):
+    def _plan(self, identifier, message, previous, interpreted=None, prior=None, matches=()):
         intent, option = classify(message.text)
         def inherit(field, explicit):
             return explicit or (getattr(previous[0], field) if previous else None)
@@ -172,13 +168,13 @@ class Conversations:
                     selected_career=inherit("selected_career", message.career_id),
                     selected_application=inherit("selected_application", message.application_id))
         request = {"request_id": message.request_id}
-        if re.fullmatch(r"(?:hi|hello|hey|good (?:morning|afternoon|evening))(?: friday)?[.!?]?", message.text.casefold().strip()):
+        if not interpreted and re.fullmatch(r"(?:hi|hello|hey|good (?:morning|afternoon|evening))(?: friday)?[.!?]?", message.text.casefold().strip()):
             turn.note = "Hello. I can find jobs, explain how a role fits, prepare document drafts, or help plan your next career step."
             return turn
         if re.fullmatch(r"(?:help|what can you do|how can you help(?: me)?)[.!?]?", message.text.casefold().strip()):
             turn.note = "Ask me to find internships, evaluate a selected job, prepare documents for shortlisted jobs, or suggest skills to work on. You can review final drafts in Resume Studio."
             return turn
-        if intent == "onboarding":
+        if intent == "onboarding" and not interpreted:
             turn.note = "Open the setup guide to continue from your saved step. Upload documents and confirm private information there."
             return turn
         if self.external and (match := MANUAL_APPLICATION.fullmatch(message.text)):
@@ -203,7 +199,19 @@ class Conversations:
             turn.intent = "application"
             turn.note = "Tell me “I applied to this job on YYYY-MM-DD” or supply a public job URL. Enter private status links in Applications."
             return turn
+        if interpreted and intent != "management":
+            try:
+                return self._interpreted_plan(identifier, turn, interpreted, prior, matches, previous)
+            except (TemplateError, JobError) as error:
+                if error.status >= 500:
+                    raise
+                turn.note = str(error)
+            except ValidationError:
+                turn.note = "Check your filters or choose a valid job or career profile."
+            return turn
         clauses = goal_clauses(message.text)
+        if len(clauses) == 2 and intent == "discovery" and re.search(r"\b(?:and rank|and score)\b", message.text, re.I):
+            clauses = [" ".join(clauses)]
         if len(clauses) > 1 or re.search(r"\b(?:local ai|ollama)\b", message.text, re.I):
             turn.intent = "clarification"
             policy, stopped = self.workflows.store.policy()
@@ -234,9 +242,11 @@ class Conversations:
                 else:
                     turn.note = "This conversation has no workflow to manage."
             elif intent == "discovery":
-                search = interpret_search(re.sub(r"^(?:please )?discover\s+", "", message.text, flags=re.I))
+                text = re.sub(r"\b(?:and (?:rank|score)|the \d+ best|the best|for my profile)\b", "", message.text, flags=re.I)
+                search = interpret_search(re.sub(r"^(?:please )?discover\s+", "", text, flags=re.I))
                 turn.plan = WorkflowStart(objective="discover_opportunities", discovery=DiscoveryScope(
-                    search=search, source_ids=message.source_ids, career_id=turn.selected_career), **request)
+                    search=search, source_ids=message.source_ids, career_id=turn.selected_career,
+                    limit=self._result_limit(message.text, 20)), **request)
             elif intent == "evaluation":
                 prior = next((item.plan.discovery.search for item in previous if item.plan and item.plan.discovery
                               and item.intent == "discovery"), None)
@@ -291,6 +301,145 @@ class Conversations:
             turn.note = str(error)
         except ValidationError:
             turn.note = "Narrow the command or choose a valid job, source, or career profile."
+        return turn
+
+    @staticmethod
+    def _result_limit(text, default):
+        count = re.search(r"\b(?:top\s+|the\s+)([1-9]\d?)(?:\s+best)?\b", text, re.I)
+        return min(int(count[1]), 20) if count else default
+
+    def _interpreted_plan(self, identifier, turn, choice, prior, matches, previous):
+        action = choice.action
+        reviews = choice.reviews
+        if (action == "career" and re.search(r"\bevidence\b", turn.message.text, re.I)
+                and re.search(r"\b(?:inventory|take stock|overview|summarize|list)\b", turn.message.text, re.I)
+                and not re.search(r"\b(?:advice|recommend|improve|strategy)\b", turn.message.text, re.I)):
+            action, reviews = "review", ["evidence"]
+        if action == "chat":
+            turn.intent = "clarification"
+            answer = (choice.answer or "").strip()
+            turn.note = answer if answer and not _PRIVATE_TEXT.search(answer) and not re.search(r"https?://", answer) else HELP
+            return turn
+        if action == "handoff":
+            turn.note = "Open the relevant workspace to review this action and authorize it there."
+            return turn
+        if action == "onboarding":
+            turn.intent = "onboarding"
+            turn.note = "Open Settings → General → Guided onboarding to review your saved details and evidence."
+            return turn
+        if action == "workflow":
+            turn.intent = "management"
+            target = next((item for item in previous if item.workflow_id), None)
+            if target:
+                turn.target_turn = target.message.request_id
+                turn.action = choice.workflow_action if choice.workflow_action in ("pause", "resume", "cancel") else None
+                turn.note = "Here is the attached workflow. Use its controls to change its state."
+            else:
+                turn.note = "There is no workflow attached to this conversation yet."
+            return turn
+        policy, stopped = self.workflows.store.policy()
+        if stopped or not policy.allow_workspace_reads:
+            turn.note = "Supervisor controls currently block new workspace runs."
+            return turn
+        request = {"request_id": turn.message.request_id}
+        positional_reference = re.search(
+            r"\b(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+(?:st|nd|rd|th))\b"
+            r"|\b(?:result|option|listing|number)\s*#?\d+|#\d+", turn.message.text, re.I,
+        )
+        if (action in {"evaluate", "draft"} and choice.result_number
+                and positional_reference and not turn.message.job_id):
+            if choice.result_number > len(matches):
+                turn.note = "That position is outside the last displayed results. Choose a job or run another search."
+                return turn
+            turn.selected_job = matches[choice.result_number - 1].id
+        if not turn.selected_career:
+            careers = self.apps.tailoring.configured_careers()
+            if len(careers) == 1:
+                turn.selected_career = careers[0].id
+        career_focus = choice.career_focus
+        if action in {"evaluate", "draft"} and not turn.selected_job and not choice.prior_search:
+            # A position-level action cannot run without a position. Use the applicable career
+            # assessment for interview preparation or a general advice request instead.
+            if re.search(r"\binterviews?\b", turn.message.text, re.I):
+                action, career_focus = "career", "interview"
+            elif re.match(r"(?:please\s+)?(?:how|what|which|any)\b", turn.message.text, re.I):
+                try:
+                    focus = question_focus(turn.message.text)
+                    if focus in ("resume", "skills", "assessment"):
+                        action, career_focus = "career", focus
+                except TemplateError:
+                    pass
+        if action in {"search", "evaluate", "review"}:
+            turn.intent = {"search": "discovery", "evaluate": "evaluation", "review": "goal"}[action]
+            job_id = turn.selected_job if action == "evaluate" else None
+            if action == "evaluate" and not job_id and not (choice.prior_search and prior):
+                turn.note = "Which job should I evaluate? Choose one or refer to a position in the last results."
+                return turn
+            criteria = choice.search(turn.message.text, prior)
+            limit = 1 if job_id else self._result_limit(turn.message.text, choice.limit or 10)
+            if job_id:
+                job, _ = self.workspace.jobs.identity(str(job_id))
+                job_id = job.id
+                criteria = OpportunitySearch(view="all", show_filtered=True)
+            clauses = re.split(r"\b(?:and|also|alongside|plus|then|as well)\b|;", turn.message.text, flags=re.I)
+            compound = len(clauses) > 1
+            excluded = {review for part in clauses if re.search(r"\b(?:not|never|without|skip|exclude)\b|don't", part, re.I)
+                        for review in named_reviews(part)}
+            if action == "review":
+                reviews = [*reviews, *named_reviews(turn.message.text)]
+            elif compound:
+                reviews = [*reviews, *named_reviews(" ".join(clauses[1:]))]
+            reviews = [review for review in reviews if review not in excluded]
+            if action == "review" or (reviews and compound):
+                if turn.message.source_ids:
+                    turn.note = "Run the source refresh first, then ask for the combined review."
+                    return turn
+                tasks = list(dict.fromkeys(reviews))
+                if action != "review":
+                    tasks = ["catalogue", "ranking", *tasks]
+                if not tasks:
+                    turn.note = "Which records should I review: your evidence, resumes or recruitment activity?"
+                    return turn
+                turn.intent = "goal"
+                turn.plan = WorkflowStart(objective="adaptive_goal", goal=GoalScope(
+                    tasks=tasks, search=criteria, limit=limit, job_id=job_id, career_id=turn.selected_career,
+                ), **request)
+            else:
+                turn.plan = WorkflowStart(objective="discover_opportunities", discovery=DiscoveryScope(
+                    search=criteria, limit=limit, job_id=job_id, career_id=turn.selected_career,
+                    source_ids=turn.message.source_ids if action == "search" else [],
+                ), **request)
+        elif action == "draft":
+            turn.intent = "documents"
+            if choice.view == "shortlisted":
+                scope = self.workflows.preparation.command_scope(PreparationCommand(
+                    command="Prepare resumes for shortlisted jobs", career_id=turn.selected_career, **request))
+            elif turn.selected_job:
+                scope = PreparationScope(job_ids=[turn.selected_job], career_id=turn.selected_career)
+            else:
+                turn.note = "Which job should I prepare documents for? Select one from Opportunities or the last results."
+                return turn
+            turn.plan = WorkflowStart(objective="prepare_documents", preparation=scope, **request)
+        elif action == "application":
+            turn.intent = "application"
+            if not turn.selected_application:
+                turn.note = "Select an existing application so I can check its readiness."
+                return turn
+            with self.apps._db() as db:
+                row, data = self.apps._application(db, turn.selected_application)
+            if not turn.message.application_id and turn.selected_job and str(turn.selected_job) != row["job_id"]:
+                turn.note = "Select an application for the job you want to review."
+                return turn
+            turn.selected_career = data.career_id
+            turn.plan = WorkflowStart(objective="prepare_application",
+                application=ApplicationScope(application_id=row["id"], version=row["version"]), **request)
+        elif action == "career":
+            turn.intent = "career"
+            if not turn.selected_career or not self.apps._career(turn.selected_career):
+                turn.note = "Which career profile should I use for this advice? Choose it in the conversation controls."
+                return turn
+            turn.plan = WorkflowStart(objective="career_intelligence", career_focus=career_focus or "assessment",
+                memory_career_id=turn.selected_career, memory_thread_id=identifier, **request)
         return turn
 
     def _goal(self, turn, clauses):
@@ -352,7 +501,7 @@ class Conversations:
             tasks=tasks, search=search, job_id=job_id, career_id=turn.selected_career, local_ai=local_ai,
         ))
 
-    def record(self, identifier, message):
+    async def record(self, identifier, message):
         with self.apps._db() as db:
             self._thread(db, identifier)
             existing = db.execute("SELECT * FROM conversation_turns WHERE id=?", (str(message.request_id),)).fetchone()
@@ -368,7 +517,10 @@ class Conversations:
             if len(rows) >= 100:
                 raise TemplateError(409, "Start a new conversation to continue.")
             recent = [self._decode(db, row) for row in rows]
-        turn = self._plan(identifier, message, recent)
+        prior, matches = self._result_context(recent)
+        choice = await self.interpret(message, recent, prior, matches)
+        turn = await run_in_threadpool(self._plan, identifier, message, recent, choice, prior, matches)
+        turn.interpreted_locally = choice is not None
         with self.apps._db(write=True) as db:
             latest = db.execute("SELECT id FROM conversation_turns WHERE conversation_id=? ORDER BY rowid DESC LIMIT 1",
                                 (str(identifier),)).fetchone()
@@ -407,8 +559,6 @@ class Conversations:
                 current.note = "Manual submission recorded. Open Applications to review tracking."
                 self._save(db, identifier, current)
             return self.public(current)
-        if turn.note == HELP and re.match(r"(?:what|why|how|which|explain|compare|tell me)\b", turn.message.text, re.I):
-            return await self.ordinary_reply(identifier, turn)
         if turn.plan is None or turn.workflow_id:
             return self.public(turn)
         try:
@@ -417,43 +567,59 @@ class Conversations:
             return await run_in_threadpool(self.failed_start, identifier, turn.message.request_id, str(error))
         return await run_in_threadpool(self.attach, identifier, turn.message.request_id, run.id)
 
-    async def ordinary_reply(self, identifier, turn):
+    def _result_context(self, recent):
+        for turn in recent:
+            if not turn.plan or not turn.workflow_id:
+                continue
+            scope = turn.plan.discovery or turn.plan.goal
+            if not scope or scope.job_id or (turn.plan.goal and "ranking" not in turn.plan.goal.tasks):
+                continue
+            state = self.workflows.store.get(str(turn.workflow_id))
+            if state.status == "completed" and state.opportunities:
+                return scope.search, state.opportunities.matches
+        return None, []
+
+    async def interpret(self, message, recent, prior, matches):
+        if MANAGEMENT.fullmatch(message.text) or (self.external and message.text.casefold().startswith(
+            ("i applied", "i manually applied", "record my application")
+        )):
+            return None
         router = self.workflows._approved_router
 
         def check_policy(*_):
             policy, stopped = self.workflows.store.policy()
-            if stopped or policy.mode == "manual" or not policy.routine_autonomy or not policy.allow_model_generation:
+            if (stopped or policy.mode == "manual" or not policy.routine_autonomy
+                    or not policy.allow_model_generation or not policy.allow_workspace_reads):
                 raise WorkflowError(403, "Routine local chat is disabled.")
 
         try:
             check_policy()
         except WorkflowError:
-            return self.public(turn)
+            return None
         if router is None or router.credentials.configured_model("ollama") is None:
-            return self.public(turn)
-        with self.apps._db(write=True) as db:
-            current = self._turn(db, identifier, turn.message.request_id)
-            if current.note != HELP:
-                return self.public(current)
-            current.note = REPLY_UNAVAILABLE
-            self._save(db, identifier, current)
-        answer = REPLY_UNAVAILABLE
+            return None
+        prefs = router.store.preferences()
+        if "ollama" not in prefs.planning:
+            return None
+        context = {
+            "recent": [{"request": item.message.text[:220], "reply": (item.note or "")[:700 if index == 0 else 200]}
+                       for index, item in reversed(list(enumerate(recent[:3])))],
+            "last_search": prior.model_dump(mode="json") if prior else None,
+            "last_results": [{"number": index, "title": (item.title or "")[:90]}
+                             for index, item in enumerate(matches, 1)],
+            "job_selected": bool(message.job_id or recent and recent[0].selected_job) and not message.clear_job,
+        }
         try:
-            prompt = ("Answer this ordinary question briefly. You have no tools, profile access or current "
-                      "external information. Never claim to take actions or know private records. Question: "
-                      + json.dumps(current.message.text, ensure_ascii=False))
-            async with asyncio.timeout(65):
-                reply = await router.generate(prompt, OrdinaryReply, privacy="local", permit=RoutePermit(
+            async with asyncio.timeout(48):
+                choice = await router.generate(interpretation_prompt(message.text, context), ConversationIntent, privacy="local", permit=RoutePermit(
                     "ollama", check_policy, lambda event, ok, _: self.workflows.store.append_event(
                         AuditEvent(event="provider_checked" if event == "check" else "provider_result",
                                    provider="ollama", provider_ok=ok)),
                 ))
             check_policy()
-            if not _PRIVATE_TEXT.search(reply.answer):
-                answer = reply.answer
+            return choice
         except (ProviderError, RoutingPaused, TimeoutError, WorkflowError):
-            pass
-        return await run_in_threadpool(self.failed_start, identifier, turn.message.request_id, answer)
+            return None
 
     def load_turn(self, identifier, turn_id):
         with self.apps._db() as db:
@@ -489,7 +655,43 @@ class Conversations:
             if state.career_assessment_id:
                 report = self.workflows.career_reviews.get(state.memory_career_id, state.career_assessment_id)
                 result["career"] = {key: report[key] for key in ("id", "roles", "counts", "recommendations")}
+            result["summary"] = self._result_summary(result)
         return result
+
+    @staticmethod
+    def _result_summary(result):
+        summary = []
+        if listing := result["discovery"]:
+            if not listing.matches:
+                summary.append("I found no saved listings that match these filters.")
+            elif result["intent"] == "evaluation" and len(listing.matches) == 1:
+                summary.append("I evaluated the selected listing against your profile. Here is its estimated fit and eligibility.")
+            else:
+                summary.append(f"I ranked {listing.total} matching listings from the catalogue. Here are the top {len(listing.matches)}.")
+        if documents := result.get("documents"):
+            ready = sum(bool(item.get("draft_id")) for item in documents)
+            waiting = len(documents) - ready
+            outcome = f"I prepared drafts for {ready} of {len(documents)} jobs."
+            if waiting:
+                outcome += f" {waiting} still need information or a template."
+            summary.append(outcome + " Review and approve final documents in Resume Studio.")
+        if result.get("application"):
+            summary.append("I checked the application against its saved documents, screening answers and eligibility.")
+        if result.get("career"):
+            summary.append("I reviewed the available career evidence. Here are the recommendations and their reasons.")
+        for step in result["goal_progress"]:
+            details = step.result.result if step.result else None
+            if step.status == "failed":
+                summary.append(f"I couldn’t finish the {step.task} check.")
+            if details and details.kind == "professional_evidence":
+                confirmed = sum(category.confirmed for category in details.categories)
+                entries = sum(category.entries for category in details.categories)
+                summary.append(f"Your evidence library has {confirmed} confirmed entries out of {entries} reviewed.")
+            elif details and details.kind == "document_inventory":
+                summary.append(f"Your resume evidence library has {sum(details.by_status.values())} uploaded documents.")
+            elif details and details.kind == "recruitment_summary":
+                summary.append(f"Recruitment records show {details.matched} matched messages and {details.pending} awaiting review.")
+        return " ".join(summary) or None
 
     def options(self):
         careers = self.apps.tailoring.configured_careers()
@@ -522,7 +724,7 @@ def conversation_router(service, authorize):
 
     @router.post("/{identifier}/messages", status_code=202)
     async def send(identifier: UUID, message: Message):
-        turn = await run_in_threadpool(service.record, identifier, message)
+        turn = await service.record(identifier, message)
         return await service.launch(identifier, turn)
 
     @router.get("/{identifier}/turns/{turn_id}")

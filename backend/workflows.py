@@ -453,7 +453,7 @@ class WorkflowEngine:
             if step.task == "ranking":
                 cancel = Event()
                 try:
-                    page = await asyncio.to_thread(self._workspace.search, scope.search, 10, 0, private=False,
+                    page = await asyncio.to_thread(self._workspace.search, scope.search, scope.limit, 0, private=False,
                                                    cancelled=cancel, career_id=scope.career_id, job_id=scope.job_id)
                 except (JobError, VaultError):
                     ok = False
@@ -648,7 +648,7 @@ class WorkflowEngine:
         ))
         cancel_ranking = Event()
         try:
-            page = await asyncio.to_thread(self._workspace.search, scope.search, 20, 0, private=False,
+            page = await asyncio.to_thread(self._workspace.search, scope.search, scope.limit, 0, private=False,
                                            cancelled=cancel_ranking, job_id=scope.job_id, career_id=scope.career_id)
         finally:
             cancel_ranking.set()

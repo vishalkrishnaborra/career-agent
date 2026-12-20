@@ -22,11 +22,56 @@ def test_routine_policy_runs_discovery_and_drafts_without_review(tmp_path):
             thread = (await send(http, BASE))["id"]
             greeting = await message(http, thread, "Hello")
             assert not greeting["workflow_id"] and "find jobs" in greeting["note"]
-            for command in ("Find Analyst jobs", "Prepare a resume for this job"):
+            await send(http, "/api/jobs/manual", {"title": "Analyst Intern", "company": "Synthetic Lab",
+                       "employment_type": "internship"})
+            for command in ("Find Analyst jobs", "Find and rank the 10 best internships for my profile",
+                            "Prepare a resume for this job"):
                 item = await message(http, thread, command, job_id=job["id"], career_id=career["id"])
                 run = await wait(http, "/api/workflows/" + item["workflow_id"], "completed")
                 assert run["status"] == "completed"
-                assert (await send(http, turn_path(thread, item), method="GET"))["approval"] is None
+                result = await send(http, turn_path(thread, item), method="GET")
+                assert result["approval"] is None
+                if "internships" in command:
+                    assert result["discovery"]["matches"][0]["title"] == "Analyst Intern"
+        await app.state.workflows.close()
+
+    asyncio.run(exercise())
+
+
+def test_conversation_search_refinement_is_explicit():
+    from backend.conversation_intent import ConversationIntent
+    from backend.job_models import OpportunitySearch
+
+    prior = OpportunitySearch(query="robotics", employment_type="internship", location="India")
+    change = ConversationIntent(action="search", prior_search=True, query="fabricated topic",
+                                workplace="remote", limit=3, clear_filters=["location"])
+    result = change.search("Only remote ones, anywhere in the world", prior)
+    assert (result.query, result.employment_type, result.location, result.workplace) == ("robotics", "internship", "", "remote")
+    confused = ConversationIntent(action="search", location="Sample Employer", company="Sample Employer")
+    result = confused.search("Any remote internships at Sample Employer?")
+    assert (result.company, result.location, result.employment_type) == ("Sample Employer", "", "internship")
+
+
+@pytest.mark.skipif(not os.getenv("FRIDAY_TEST_OLLAMA"), reason="requires the loopback Ollama model")
+def test_private_conversation_interprets_and_runs_an_internship_search(tmp_path):
+    async def exercise():
+        app, _, template = make_app(tmp_path)
+        async with connect(app) as http:
+            await seed(http, template)
+            await send(http, "/api/jobs/manual", {"title": "Robotics Intern", "company": "Synthetic Lab",
+                                                 "employment_type": "internship"})
+            await send(http, "/api/ai/settings?provider=ollama",
+                       {"model": os.environ["FRIDAY_TEST_OLLAMA"], "timeout_seconds": 30}, method="PUT")
+            await send(http, "/api/workflows/control",
+                       {"routine_autonomy": True, "allow_model_generation": True}, method="PUT")
+            thread = (await send(http, BASE))["id"]
+            item = await message(http, thread, "Find and rank the 10 best internships for my profile")
+            assert item["interpreted_locally"] and item["workflow_id"], item
+            await wait(http, "/api/workflows/" + item["workflow_id"], "completed")
+            view = await send(http, turn_path(thread, item), method="GET")
+            assert view["approval"] is None
+            assert [job["title"] for job in view["discovery"]["matches"]] == ["Robotics Intern"]
+            assert any(row["tool"] == "rank_opportunities" for row in view["activity"])
         await app.state.workflows.close()
 
     asyncio.run(exercise())

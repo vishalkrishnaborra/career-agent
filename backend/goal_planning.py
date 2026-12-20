@@ -20,8 +20,9 @@ GOAL_TOOLS: dict[GoalTask, tuple[Agent, ToolName]] = {
 
 
 class GoalScope(JobModel):
-    tasks: list[GoalTask] = Field(min_length=2, max_length=6)
+    tasks: list[GoalTask] = Field(min_length=1, max_length=6)
     search: OpportunitySearch = Field(default_factory=OpportunitySearch)
+    limit: int = Field(default=10, strict=True, ge=1, le=20, exclude_if=lambda value: value == 10)
     job_id: UUID | None = None
     career_id: UUID | None = None
     local_ai: StrictBool = False

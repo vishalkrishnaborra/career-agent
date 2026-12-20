@@ -107,11 +107,13 @@ Open **Agent Activity → Live Activity** to inspect a recent workflow, select a
 
 ### Conversation
 
+You can ask in ordinary language. For example, “Find and rank the 10 best internships for my profile,” then “Only remote ones,” or “Draft a resume for the second result.” Conversation interprets those requests with local Ollama and resolves references against the preceding results. Enable routine local inference and include Ollama in the planning model order. Private messages stay local. Drafting, review and final approval remain separate steps.
+
 Ask FRIDAY to find jobs, evaluate a selected listing or the previous results, prepare resumes for shortlisted jobs, prepare an existing application, or review your career strategy. Open **Advanced** to choose a career profile, an existing application, or configured sources to refresh. Discovery uses the saved catalogue by default. **Discuss job** carries a listing from Opportunities into Conversation.
 
-Use **Attach evidence** and **Save attachment** to upload a supported file to the local evidence library. Open **Documents** to review extracted evidence. Sending the conversation message only sends the typed command to FRIDAY's supervisor.
+Use **Attach evidence** and **Save attachment** to upload a supported file to the local evidence library. Open **Documents** to review extracted evidence. Conversation can refer to saved evidence through the existing review tools.
 
-Open **Conversations** to start a new thread or reopen encrypted local history. Follow-up commands can reuse the thread’s selected job, career profile, application, and previous search. Career reviews use the same scoped memory as the Career Intelligence Agent. Supported commands run locally without a model provider. When a command is unclear, the interface asks for the missing selection or offers supported examples.
+Open **Conversations** to start a new thread or reopen encrypted local history. Follow-up commands can reuse the thread’s selected job, career profile, application, and previous search. Career reviews use the same scoped memory as the Career Intelligence Agent. Core deterministic commands remain available when the model is offline or its daily budget is exhausted. When a command is unclear, the interface asks for the missing selection or offers examples.
 
 The conversation shows live workflow stages, activity, results, and the exact approval preview. Approval and execution are separate actions. To manage a run, ask for its status, pause, resume, or cancellation, then use the controls for the attached workflow. If a launch fails, retrying the same message retains its original scope and workflow identity. Job results, PDF previews, application questions, and further manual work link to the existing authenticated workspaces. Document and submission approvals stay in those workspaces.
 

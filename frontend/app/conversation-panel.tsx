@@ -44,6 +44,7 @@ type Run = { id: string; status: string; stage: string; agents: string[]; comple
   documents?: Draft[]; application?: Job & { ready: boolean; unanswered: number; concerns: string[] };
   career?: { roles: string[]; recommendations: { key: string; title: string; reason: string; uncertainty?: string }[] };
   goal_steps?: GoalStep[]; goal_progress?: GoalProgress[]; semantic_suggestions?: number | null;
+  summary?: string | null;
 };
 
 const button = "retry-button rounded-lg border px-3 py-2";
@@ -73,6 +74,7 @@ function RunCard({ run, turn, busy, control, choose }: {
   const interrupted = run.status === "interrupted";
   return <div className="conversation-run space-y-3">
     <p role="status" className="capitalize">{words(run.status)}</p>
+    {run.summary && <p>{run.summary}</p>}
     <details>
     <summary>Execution details</summary>
     <div className="space-y-3 pt-2">
@@ -109,11 +111,11 @@ function RunCard({ run, turn, busy, control, choose }: {
     </div>
     {!!run.sources.length && <ul className="list-disc pl-5">{run.sources.map((source) =>
       <li key={source.source_id}>Source {source.source_id.slice(0, 8)} · {words(source.status)} · {source.added} added</li>)}</ul>}
-    {run.discovery && <details>
+    {run.discovery && <details open>
       <summary>{run.discovery.total} matching listings · Estimated local fit</summary>
       <p><a className="underline" href="#ranked-matches">Open Opportunities</a></p>
-      {run.discovery.matches.map((item) => <article className="conversation-result space-y-1" key={item.id}>
-        <p className="font-medium">{item.title ?? "Untitled listing"} · {item.company ?? "Unknown employer"}</p>
+      {run.discovery.matches.map((item, index) => <article className="conversation-result space-y-1" key={item.id}>
+        <p className="font-medium">{index + 1}. {item.title ?? "Untitled listing"} · {item.company ?? "Unknown employer"}</p>
         <p className="supporting-text">Fit {item.score}/100 · Eligibility {item.eligibility}</p>
         <div className="flex flex-wrap items-center gap-3">
           <button type="button" className={button} onClick={() => choose(item)}>Use this job in conversation</button>

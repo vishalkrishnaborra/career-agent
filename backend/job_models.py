@@ -335,6 +335,7 @@ class OpportunitySearch(JobModel):
 
 class DiscoveryScope(JobModel):
     search: OpportunitySearch = Field(default_factory=OpportunitySearch)
+    limit: int = Field(default=20, strict=True, ge=1, le=20, exclude_if=lambda value: value == 20)
     source_ids: list[UUID] = Field(default_factory=list, max_length=4)
     job_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     career_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)

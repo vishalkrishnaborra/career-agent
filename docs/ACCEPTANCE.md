@@ -18,6 +18,12 @@ The live Worker uses the shared dashboard, owner password and existing D1 state.
 
 Keep the release untagged until the owner has exercised the production session and completed the device and profile review. Public Python exposure and tenant isolation are outside the single-owner deployment.
 
+### Conversation acceptance follow-up
+
+The original internship request was split into two command phrases and stopped before ranking. The conversation path now uses real local Ollama interpretation and executes a validated supervisor plan. Search job keywords, locations and employers must come from the request or explicitly inherited filters. A completed search supplies the result positions for follow-up turns. Explicit compound reads recover omitted review tasks, and recruitment review still follows the existing approval policy.
+
+The production backend interpreted the original request with real Ollama, dispatched ranking against the owner catalogue and returned ten of 52 internship matches without asking for approval. Fresh Chrome on the production hostname verified the password boundary. Signed-in headless acceptance ran against isolated Workers deployments with the shared UI, actual outbound relay, real Ollama and synthetic records. Twenty distinct requests passed across the hosted acceptance runs. They covered greetings, general and contextual questions, filtered searches, evaluation of a numbered result, resume drafts, career guidance, evidence and resume inventories, compound reads and a protected submission handoff. Failures in the earlier runs were reproduced, corrected and retested. The production owner’s browser session remains outside automated acceptance.
+
 ## M0–M10 baseline
 
 Baseline `5cd1ca5`. Validation used synthetic records, controlled portals and isolated local storage. Verified means the stated local capability passed. Partially verified means a boundary was exercised with fixtures or emulation and a live part remains. Blocked means a known issue prevents release. Unverified means no acceptance run was performed for that environment or action.

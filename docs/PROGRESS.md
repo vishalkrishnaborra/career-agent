@@ -659,3 +659,9 @@ This file records milestone status only; it does not define requirements for pen
 - [x] M12.5 documentation. Updated the implementation map, deployment guide, acceptance matrix and repository overview. Kept the private engineering and interview guide outside Git.
 - [x] M12.6 repository preparation. The README points to operational guidance and synthetic desktop and mobile screenshots.
 - [ ] M12.6 release. Keep the v1.0 tag and release pending owner acceptance. Existing controls continue to block publicly exposing Python while the dependency advisory is unresolved.
+
+### Conversation acceptance repair
+
+- Replaced command-first routing with a closed Ollama interpretation schema when routine local inference is enabled. The supervisor resolves results against encrypted conversation history and runs its existing specialist workflows. Deterministic fallback, exact approvals and the cloud privacy boundary remain in place.
+- Fixed the find-and-rank parser failure, unwanted inferred filters, ambiguous employer/location duplication, and omitted tasks in explicit compound reviews. Production used Ollama to rank 52 internship matches and returned ten for the original request.
+- Verified twenty distinct requests in the real hosted interface with an isolated Debian backend and Ollama. Kept the existing production owner login and the v1.0 release gate.
