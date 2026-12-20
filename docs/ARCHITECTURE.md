@@ -24,6 +24,30 @@ FRIDAY is a future public product currently designed for one owner. Finish and v
 
 The independent Worker and D1 database provide a focused cloud dashboard, bounded public discovery, credential-gated recruitment counts, and durable local-review tasks. The owner host remains authoritative for private records, exact approvals, and sensitive execution. Optional Tailscale ingress provides private remote access to the full local dashboard. See [deployment and worker boundaries](./DEPLOYMENT.md) for free-plan limits, manifests, activation, and recovery.
 
+## Implementation map
+
+| Area | Entry points and state |
+| --- | --- |
+| Dashboard | `frontend/app/dashboard.tsx` selects the workspaces. `session.tsx` centralizes authenticated fetches. Workspace components own their forms and state. The Next.js cloud export shares the local dashboard and navigation. |
+| Private API | `backend/main.py` assembles FastAPI routes and service dependencies. Local stores use SQLite. Sensitive field storage and authenticated encryption are implemented in `profile.py` and `vault.py`. |
+| Hosted runtime | `cloud/worker.mjs` serves the browser session and cloud APIs. `cloud/migrations/` defines D1 state. `cloud/workspace-routes.json` constrains relay endpoints. `cloud_workspace.py` handles private relay calls, and `cloud_sync.py` handles the independently versioned sync stream. |
+| Agents and workflow state | `workflows.py` assembles the LangGraph supervisor. `specialists.py` and `specialist_tools.py` bind existing services to scoped tools. `goal_planning.py` models supported compound goals. `workflow_store.py` persists the execution, approval and recovery state. |
+| Models | `ai.py` stores provider configuration. `providers.py`, `gemini.py` and `provider_http.py` isolate external API behavior. `routing.py` applies constraints, quotas, context budgets, and recorded fallback decisions. |
+| Evidence and personalization | `documents.py` stores uploads and extraction candidates. `knowledge.py` retrieves confirmed evidence with provenance. `memory.py` retrieves scoped contextual records and `learning.py` stages proposed behavior changes for approval. |
+| Career discovery and advice | `job_sources.py`, `jobs.py` and `job_workspace.py` ingest and organize listings. `job_matching.py` computes estimated fit. `career_guidance.py` and `career_workflows.py` combine job demand and confirmed evidence with tracked outcomes. |
+| Documents and applications | `resume_templates.py` stores template revisions, `template_latex.py` validates editable slots, `resume_tailoring.py` selects grounded content, and `resume_compiler.py` invokes the isolated renderer. `applications.py`, `application_answers.py` and `application_batches.py` link approved documents, verified answers and execution records. |
+| Operations | `scheduler.py` claims due work and `scheduled_tasks.py` supplies implementations. `briefings.py` summarizes stored records. `deploy/` contains service definitions, Windows startup tooling and hosted credential provisioning. |
+
+## Request, execution, and recovery
+
+The browser posts an owner-authenticated request to Cloudflare. A private request is encrypted, scoped by method and endpoint, and queued for the enrolled outbound worker. The worker forwards only supported requests to loopback. Polling returns the reply to its originating session. Public discovery runs against its own lease and D1 state even when no private worker is available.
+
+The supervisor classifies supported requests and uses specialist tools to work with existing records. Compound work can run independent reads in parallel and resume from completed checkpoints. Relevant evidence is selected before inference, external content stays data, and model output is validated before it reaches a tool or draft. Capability and privacy checks precede model selection. HTTP success at the provider does not grant permission to apply its output.
+
+Prepare, review and authorization are distinct state transitions. A resume revision and a rendered PDF have separate approval states. Submission uses its approved destination, verified answers and exact documents. A cancellation can stop unclaimed work. Claimed writes with uncertain outcomes require reconciliation. The same rule applies to interrupted browser submissions and external messages.
+
+SQLite keeps the owner setup portable and operationally small. D1 handles narrow public work without coupling it to the local vault. Changes to owner data rely on local backups and their matching keys. Deployment rollback and database restoration have separate procedures and can require reconciliation of actions that happened after the recovery point. See [operational procedures](./DEPLOYMENT.md) and [measured evaluations](./EVALUATION.md).
+
 ## Security review boundaries
 
 - Local dashboard writes require an exact origin and session proof. Loopback mode remains an explicit option for the shipped same-origin frontend. Cloud logout records a revocation digest through cookie expiry. Apply D1 migration `0005_session_revocation.sql` before upgrading the Worker. Rotate cloud signing and enrollment secrets after restoring D1 so restored session or worker state cannot restore access.

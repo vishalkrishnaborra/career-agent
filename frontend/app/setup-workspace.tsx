@@ -55,6 +55,10 @@ export function SettingsDirectory({ active, integrationsOnly }: { active: boolea
     ] as const);
     return all;
   });
+  useEffect(() => {
+    window.addEventListener("friday-onboarding-confirmed", reload);
+    return () => window.removeEventListener("friday-onboarding-confirmed", reload);
+  }, [reload]);
   function value<T>(result: PromiseSettledResult<T> | undefined) { return result?.status === "fulfilled" ? result.value : null; }
   const onboarding = value(data?.[0]);
   const review = value(data?.[1]);

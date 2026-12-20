@@ -21,3 +21,7 @@ env -u DISPLAY -u WAYLAND_DISPLAY FRIDAY_TEST_COMPILER=1 FRIDAY_TEST_OLLAMA=qwen
 The five labeling cases and fixed recovery scenarios are regression checks. They do not estimate real-world model accuracy, hiring outcomes or typical employer behavior. Recorded cohort associations can reflect differences in roles, employers, timing and tracking. Resume versions identify what was recorded at submission.
 
 M11.4 remeasured context efficiency on the six-slot synthetic wording case from M11.3. The expanded prompt contained 3,190 UTF-8 bytes and the compact prompt 2,583. All six current wordings and their alternatives reconstructed exactly. The earlier paired Ollama token counts and timing are recorded separately in [Progress](./PROGRESS.md#m113-intelligent-model-routing-and-context-optimization).
+
+## Release candidate checks
+
+The full backend suite ran 307 tests in 180.56 seconds with the real LaTeX compiler and loopback Ollama enabled. The Worker's five-board pagination regression processed 455 fixture rows in 25 requests and reported 83.8 ms in its local SQLite harness. Those figures describe the test environments. Hosted execution time varies with Cloudflare, the worker and the selected providers.

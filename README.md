@@ -4,13 +4,15 @@
 
 FRIDAY (`career-agent`) is a personal-first project for career research and application assistance. Its long-term direction is described in the [project blueprint](./docs/BLUEPRINT.md).
 
-## Status
+## Status and setup
 
-**M9.3 cloud frontend and remote accessibility.**
+FRIDAY runs as a single-owner web application. The hosted dashboard and the local app share the same workspaces. The hosted dashboard uses a revocable password session and an outbound Debian worker for private workflows. Public discovery and its cloud queue run independently. Private records, document generation, browser activity and local inference remain on the owner host. See [deployment and recovery](./docs/DEPLOYMENT.md).
 
-The cloud dashboard uses the same navigation, themes and mascot as the local app. Use **Explore** for public listings, **Notifications** for scheduled results and recruitment subject counts, **Local queue** for worker handoffs, and **Diagnostics** for worker contact and synchronization. The full workspace, vault and exact approvals stay local, with optional private HTTPS through Tailscale. See [deployment, free-tier limits, and activation](./docs/DEPLOYMENT.md).
+Open **Settings → General → Guided onboarding** to review extracted skills and professional evidence alongside the required profile fields. The Approval center opens the exact preview and authorization controls for consequential actions.
 
-Open Guided onboarding from Conversation or Settings. Upload evidence for local extraction, review the proposed details, and map a saved LaTeX master to a working template. Settings shows integration readiness and the background activation checklist. The Approval center brings review queues together and opens the exact approval controls for each action.
+For a demonstration, use a separate data directory, a synthetic resume and a controlled application portal. Start with Opportunities, prepare a tailored resume, compare the rendered PDF, and review the application in the tracker. The [acceptance matrix](./docs/ACCEPTANCE.md) lists tested capabilities and environment limits. The [architecture guide](./docs/ARCHITECTURE.md) maps the implementation and trust boundaries.
+
+[Desktop onboarding preview](./docs/images/guided-onboarding-desktop.png) · [Mobile onboarding preview](./docs/images/guided-onboarding-mobile.png). Both use synthetic data.
 
 In Opportunities, open a listing to review its requirements and match evidence. Shortlist jobs or select up to six to plan document or application preparation. The Application tracker groups records by status and links to communication history, preparation progress, and unresolved work. Resume preparation shows FRIDAY's estimated match change, the original and tailored PDFs, and the exact PDF approval controls.
 
@@ -479,9 +481,9 @@ Configuration, quotas, and costs are stored locally. Keys use AES-GCM with a DPA
 
 ## Guided onboarding
 
-Open Guided onboarding. Use the links in each step to add private details, enter career preferences, manage professional entries, or review documents. Return to the wizard and select **Refresh review** after changes. Your saved step and skipped fields are restored when you reopen onboarding.
+Open Guided onboarding in **Settings → General**. Complete the missing fields, review the named skills with the selection controls, and edit or remove evidence on the same page. Expand the supporting evidence section to upload a document or map a saved LaTeX master.
 
-Final confirmation requires a name, email address, country of residence, target roles, employment types, work modes, and at least one professional entry. Confirm professional entries in Knowledge Base and approve or reject any pending document candidates. Uploads and other fields are optional. Profile edits after confirmation require a new final review. Use **Close onboarding** to return to the dashboard without the open review.
+Final confirmation requires a name, email address, country of residence, target roles, employment types, work modes, and at least one professional entry. Use **Review and confirm** to save your decisions together. Uploads and other fields are optional. Profile edits after confirmation require a new final review.
 
 ## Profile and document data
 
@@ -491,7 +493,7 @@ Professional entries use the existing profile database and cover education, skil
 
 Document files, extracted text, filenames and candidate evidence are encrypted with AES-GCM. The profile and document encryption keys are stored separately at `data\private\vault.key` and `data\private\documents.key`. On Windows, each key file is protected with DPAPI for the current Windows user. Back up the complete `data\` directory and retain access to the original Windows account and DPAPI context; losing a key or that context makes the corresponding encrypted data unrecoverable.
 
-Run FRIDAY on loopback for a single local user. The dashboard session protects the profile, onboarding, documents, knowledge, and other workspace routes. Professional information and preferences are stored in the existing local profile database. Private profile fields retain their existing vault encryption. Onboarding responses report missing fields and document conflicts without returning private profile values or raw candidate values. Operating-system access controls protect the local files.
+Run the Python backend on loopback. The dashboard session protects the profile, onboarding, documents, knowledge, and other workspace routes. Professional information and preferences use the local profile database. Private profile fields retain their vault encryption. The authorized onboarding editor returns only the values needed for review and sends them with `Cache-Control: no-store`. Operating-system access controls protect local files.
 
 ## Principles
 

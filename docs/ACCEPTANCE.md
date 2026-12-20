@@ -1,4 +1,24 @@
-# M0–M10 functional acceptance
+# Functional acceptance
+
+## v1.0 release candidate
+
+The live Worker uses the shared dashboard, owner password and existing D1 state. Isolated hosted acceptance used the deployed Cloudflare runtime and a real Debian backend with synthetic records. Production checks used redacted metadata, the owner's authorized loopback control plane and fresh signed-out Chrome.
+
+| Capability | Evidence | Remaining boundary |
+| --- | --- | --- |
+| Home and Opportunities | Production background discovery and alerts completed. Career-ranked internship filtering returned 52 saved results at the time of the check. The production cloud scheduler recorded 14 Wikimedia listings while Debian was stopped. A hosted synthetic session loaded its personalized greeting, briefing and ranked records. | The owner's final review is pending. Coverage depends on enabled boards and published listings. |
+| Conversations and Agent Activity | The isolated hosted workflow reached specialist execution, ran real Ollama and read persisted activity. The production router completed a separately approved synthetic Gemini request using the saved Free-tier configuration. | Production owner-browser conversation was outside this run. |
+| Resume Studio | Isolated hosted acceptance generated a real one-page LaTeX PDF, approved the exact render and retrieved its bytes. | Owner document generation and exact final approval remain separate actions. |
+| Applications | Isolated hosted preparation and tracking used real services. The regression covers controlled submission, batch isolation and uncertain outcomes. | Employer-site access and manual intervention depend on the destination. No real application was submitted. |
+| Communications and Career Intelligence | Isolated hosted reads reached real services. Local regression covers follow-ups, recruitment fixtures, career analysis and evidence. | Live Gmail, Calendar and sending remain deferred. |
+| Knowledge and Settings | Isolated hosted onboarding exercised editable fields, named skills, evidence corrections and final save. Read-only production verification confirmed prefill and outstanding review items. | Only the owner can confirm identity, residence, target roles, work modes and extracted evidence. |
+| Authentication and Privacy | Production rejected fresh anonymous access. Isolated hosted sign-in and Worker tests covered session persistence, revocation, CSRF and replay fencing. Python stayed on loopback. | No production owner credentials were used in automated Chrome. |
+| Recovery and PWA | The live deployment passed mobile Chrome offline fallback and reconnect with empty Cache Storage. Isolated hosted relay processing resumed after a worker connected. The production watchdog restored Debian and both heartbeats in 91 seconds after a deliberate stop. All 14 cloud listings synchronized after reconnect. Systemd replaced a deliberately killed worker and restored both heartbeats in 32.6 seconds. A 135-second watchdog window observation found no new visible terminals. | This run did not reboot Windows, restore production data or install on a physical phone. |
+| Dependencies | The production build, Worker and frontend tests and Python dependency consistency passed. | The transitive `orjson` advisory still gates public Python exposure. See [deployment security](./DEPLOYMENT.md). |
+
+Keep the release untagged until the owner has exercised the production session and completed the device and profile review. Public Python exposure and tenant isolation are outside the single-owner deployment.
+
+## M0–M10 baseline
 
 Baseline `5cd1ca5`. Validation used synthetic records, controlled portals and isolated local storage. Verified means the stated local capability passed. Partially verified means a boundary was exercised with fixtures or emulation and a live part remains. Blocked means a known issue prevents release. Unverified means no acceptance run was performed for that environment or action.
 

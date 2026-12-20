@@ -739,6 +739,11 @@ class ProfileStore:
             if row is None:
                 raise ProfileNotFoundError("Profile has not been created.")
             current = self._public_data(row)
+            changed_paths = _leaf_paths(patch)
+            preferences = patch.get("preferences", {})
+            if "preferred_country_weights" in preferences:
+                current["preferences"]["preferred_country_weights"] = {}
+                changed_paths.add("preferences.preferred_country_weights")
             try:
                 updated = ProfilePublicData.model_validate(
                     _merge_dicts(current, patch)
@@ -750,7 +755,7 @@ class ProfileStore:
             )
             confirmed = self._apply_confirmations(
                 self._confirmed_fields(row),
-                _leaf_paths(patch),
+                changed_paths,
                 requested,
             )
             connection.execute(

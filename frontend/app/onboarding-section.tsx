@@ -132,8 +132,12 @@ export default function OnboardingSection() {
           }),
         })),
       });
-      setEditor({ ...editor, complete: true });
+      setEditor(null);
+      setDecisions({});
+      setNames({});
+      setChanges({});
       setMessage("Onboarding confirmed.");
+      window.dispatchEvent(new Event("friday-onboarding-confirmed"));
     });
   }
 

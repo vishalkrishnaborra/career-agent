@@ -118,6 +118,22 @@ def test_editor_prefills_reviews_and_preserves_private_profile(tmp_path: Path) -
     assert corrected["evidence"] == []
 
 
+def test_profile_country_weights_can_replace_previous_regions(tmp_path: Path) -> None:
+    http = client(tmp_path)
+    create_profile(http)
+    url = "/api/profile"
+    assert http.patch(url, headers=AUTH, json={
+        "preferences": {"preferred_country_weights": {"Canada": 1}},
+        "confirmed_fields": ["preferences.preferred_country_weights.Canada"],
+    }).status_code == 200
+    weights = {"USA": 0.5, "India": 0.35, "Other": 0.15}
+    response = http.patch(url, headers=AUTH, json={"preferences": {"preferred_country_weights": weights}})
+    profile = response.json()
+    assert profile["preferences"]["preferred_country_weights"] == weights
+    assert profile["preferences"]["target_roles"] == ["Analyst"]
+    assert "preferences.preferred_country_weights.Canada" not in profile["confirmed_fields"]
+
+
 def test_review_document_conflicts_and_qualifications_before_confirming(tmp_path: Path) -> None:
     http = client(tmp_path)
     create_profile(http)
